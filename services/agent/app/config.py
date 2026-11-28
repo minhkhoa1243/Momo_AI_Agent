@@ -19,6 +19,30 @@ class Settings(BaseSettings):
     # When non-empty, ALL /v1/* endpoints require `Authorization: Bearer <AGENT_API_KEY>`.
     agent_api_key: str = ""
 
+    # 3-Mode LLM Runtime: full_local | hybrid | full_cloud
+    # `disable_gemini_api=True` (or `llm_mode="full_local"`) guarantees zero Gemini API calls.
+    llm_mode: str = "full_cloud"
+    disable_gemini_api: bool = False
+
+    # Local LLM Runtime (Ollama — auto-downloaded by local app installer)
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "gemma3:4b"
+    ollama_vision_model: str = ""
+    ollama_embedding_model: str = "nomic-embed-text"
+    ollama_timeout_seconds: float = 60.0
+    auto_pull_local_model: bool = False
+
+    # Opt-in Experimental Modules (DEACTIVATED by default so cloud A/C deployment stays unaffected)
+    enable_harness2: bool = False
+    harness2_mode: str = "parallel"
+    harness2_recursion_k: int = 1
+    harness2_store_dir: str = "data/harness2"
+
+    enable_visual_browser_agent: bool = False
+    browser_headless: bool = True
+    browser_max_steps: int = 12
+    browser_timeout_ms: int = 20000
+
     # Gemini API (google-genai)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
@@ -74,8 +98,31 @@ class Settings(BaseSettings):
         return bool(self.upstash_redis_rest_url and self.upstash_redis_rest_token)
 
     @property
+    def normalized_llm_mode(self) -> str:
+        mode = (self.llm_mode or "full_cloud").strip().lower()
+        return mode if mode in {"full_local", "hybrid", "full_cloud"} else "full_cloud"
+
+    @property
     def uses_gemini(self) -> bool:
+        if self.disable_gemini_api or self.normalized_llm_mode == "full_local":
+            return False
         return bool(self.gemini_api_key)
+
+    @property
+    def uses_ollama(self) -> bool:
+        return self.normalized_llm_mode in {"full_local", "hybrid"}
+
+    @property
+    def effective_ollama_vision_model(self) -> str:
+        return self.ollama_vision_model.strip() or self.ollama_model
+
+    @property
+    def resolved_harness2_store_dir(self) -> Path:
+        p = Path(self.harness2_store_dir)
+        if not p.is_absolute():
+            p = Path(__file__).resolve().parent.parent / p
+        p.mkdir(parents=True, exist_ok=True)
+        return p
 
     @property
     def resolved_sqlite_path(self) -> Path:

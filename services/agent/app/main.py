@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import chat, extract, health, outfit, products
+from app.api import chat, extract, health, local_agent, outfit, products
 from app.config import Settings, get_settings
 from app.container import build_container
 from app.jobs.seed_demo import get_demo_products
@@ -32,9 +32,10 @@ def create_app(
         o_cfg = outfit_settings
     elif settings is not None:
         # Keep explicit Settings(...) overrides isolated in tests (avoid leaking ambient env keys)
+        effective_gemini_key = cfg.gemini_api_key if cfg.uses_gemini else ""
         o_cfg = get_outfit_settings().model_copy(
             update={
-                "gemini_api_key": cfg.gemini_api_key,
+                "gemini_api_key": effective_gemini_key,
                 "gemini_model": cfg.gemini_model,
                 "supabase_url": cfg.supabase_url,
                 "supabase_service_role_key": cfg.supabase_service_role_key,
@@ -44,6 +45,16 @@ def create_app(
         )
     else:
         o_cfg = get_outfit_settings()
+        if not cfg.uses_gemini:
+            # Enforce DISABLE_GEMINI_API / LLM_MODE=full_local across Role C as well
+            o_cfg = o_cfg.model_copy(
+                update={
+                    "gemini_api_key": "",
+                    "vision_provider": "heuristic"
+                    if o_cfg.vision_provider in ("auto", "gemini")
+                    else o_cfg.vision_provider,
+                }
+            )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -116,6 +127,8 @@ def create_app(
     app.include_router(products.router)
     app.include_router(extract.router)
     app.include_router(outfit.router)
+    # Opt-in Local Agent (Harness² + Full Visual Browser Agent — deactivated by default)
+    app.include_router(local_agent.router)
     # Role C routes (decompose, compose, render, mannequins, config, dev/upload)
     app.include_router(outfit_studio_router)
 
