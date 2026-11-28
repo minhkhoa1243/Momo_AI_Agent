@@ -1,0 +1,1739 @@
+[
+ {
+  "scenario": "bomber_nam_170_62",
+  "combo": {
+   "id": "44ee340f4096c12a",
+   "items": [
+    {
+     "slot": "outerwear",
+     "locked": true,
+     "source_item": {
+      "id": "outerwear_0",
+      "category": "outerwear",
+      "color": "olive",
+      "color_hex": null,
+      "material": null,
+      "fit": null,
+      "style": "street",
+      "pattern": null,
+      "gender": null,
+      "bbox": null,
+      "image_url": "http://localhost:8001/static/products/m_bomber_olive.png",
+      "confidence": 1.0,
+      "locked": true,
+      "product": {
+       "id": "m_bomber_olive",
+       "source": "shopee",
+       "title": "Áo khoác bomber nam xanh rêu",
+       "brand": "Degrey",
+       "category": "outerwear",
+       "gender": "male",
+       "price": 459000,
+       "original_price": 590000,
+       "url": "https://example.com/demo/m_bomber_olive",
+       "affiliate_url": null,
+       "images": [
+        "http://localhost:8001/static/products/m_bomber_olive.png"
+       ],
+       "rating": 4.8,
+       "rating_count": 3100,
+       "sold_count": 12400,
+       "attributes": {
+        "color": "olive",
+        "style": "street",
+        "material": "nylon"
+       }
+      }
+     },
+     "product": {
+      "id": "m_bomber_olive",
+      "source": "shopee",
+      "title": "Áo khoác bomber nam xanh rêu",
+      "brand": "Degrey",
+      "category": "outerwear",
+      "gender": "male",
+      "price": 459000,
+      "original_price": 590000,
+      "url": "https://example.com/demo/m_bomber_olive",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_bomber_olive.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 3100,
+      "sold_count": 12400,
+      "attributes": {
+       "color": "olive",
+       "style": "street",
+       "material": "nylon"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "tops",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_tee_white",
+      "source": "shopee",
+      "title": "Áo thun cotton trắng basic",
+      "brand": "Coolmate",
+      "category": "tops",
+      "gender": "male",
+      "price": 149000,
+      "original_price": 199000,
+      "url": "https://example.com/demo/m_tee_white",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_tee_white.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 5200,
+      "sold_count": 28500,
+      "attributes": {
+       "color": "white",
+       "style": "casual",
+       "material": "cotton"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bottoms",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_jeans_denim",
+      "source": "shopee",
+      "title": "Quần jean slim xanh nhạt",
+      "brand": "Routine",
+      "category": "bottoms",
+      "gender": "male",
+      "price": 399000,
+      "original_price": 499000,
+      "url": "https://example.com/demo/m_jeans_denim",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_jeans_denim.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 2600,
+      "sold_count": 10200,
+      "attributes": {
+       "color": "denim",
+       "style": "casual",
+       "material": "denim"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_sneaker_white",
+      "source": "local_brand",
+      "title": "Giày sneaker trắng đế bằng",
+      "brand": "Ananas",
+      "category": "shoes",
+      "gender": "unisex",
+      "price": 520000,
+      "original_price": 580000,
+      "url": "https://example.com/demo/m_sneaker_white",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_sneaker_white.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 6100,
+      "sold_count": 22000,
+      "attributes": {
+       "color": "white",
+       "style": "casual",
+       "material": "canvas"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1527000,
+   "within_budget": true,
+   "score": {
+    "color": 0.95,
+    "formality": 0.875,
+    "occasion": 0.953,
+    "total": 0.9283
+   },
+   "reason": "Nền trung tính với điểm nhấn xanh rêu; độ trang trọng đồng đều; hợp đi chơi",
+   "flatlay_url": "http://localhost:8001/static/flatlays/44ee340f4096c12a.png"
+  },
+  "render": {
+   "render_id": "c0909ca2e852480f",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "male_medium_regular",
+   "combo_id": "44ee340f4096c12a",
+   "image_url": "http://localhost:8001/static/renders/a0a8b13950a5e8c7500d.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/44ee340f4096c12a.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 131.5,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 35.9,
+     "ok": true,
+     "detail": {
+      "n": 4
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 6.2,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 86.4,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 2.5,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "bomber_nam_170_62",
+  "combo": {
+   "id": "8f258bdb9367c2dd",
+   "items": [
+    {
+     "slot": "outerwear",
+     "locked": true,
+     "source_item": {
+      "id": "outerwear_0",
+      "category": "outerwear",
+      "color": "olive",
+      "color_hex": null,
+      "material": null,
+      "fit": null,
+      "style": "street",
+      "pattern": null,
+      "gender": null,
+      "bbox": null,
+      "image_url": "http://localhost:8001/static/products/m_bomber_olive.png",
+      "confidence": 1.0,
+      "locked": true,
+      "product": {
+       "id": "m_bomber_olive",
+       "source": "shopee",
+       "title": "Áo khoác bomber nam xanh rêu",
+       "brand": "Degrey",
+       "category": "outerwear",
+       "gender": "male",
+       "price": 459000,
+       "original_price": 590000,
+       "url": "https://example.com/demo/m_bomber_olive",
+       "affiliate_url": null,
+       "images": [
+        "http://localhost:8001/static/products/m_bomber_olive.png"
+       ],
+       "rating": 4.8,
+       "rating_count": 3100,
+       "sold_count": 12400,
+       "attributes": {
+        "color": "olive",
+        "style": "street",
+        "material": "nylon"
+       }
+      }
+     },
+     "product": {
+      "id": "m_bomber_olive",
+      "source": "shopee",
+      "title": "Áo khoác bomber nam xanh rêu",
+      "brand": "Degrey",
+      "category": "outerwear",
+      "gender": "male",
+      "price": 459000,
+      "original_price": 590000,
+      "url": "https://example.com/demo/m_bomber_olive",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_bomber_olive.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 3100,
+      "sold_count": 12400,
+      "attributes": {
+       "color": "olive",
+       "style": "street",
+       "material": "nylon"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "tops",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_tee_olive",
+      "source": "local_brand",
+      "title": "Áo thun xanh rêu wash",
+      "brand": "DirtyCoins",
+      "category": "tops",
+      "gender": "male",
+      "price": 320000,
+      "original_price": null,
+      "url": "https://example.com/demo/m_tee_olive",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_tee_olive.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 640,
+      "sold_count": 2100,
+      "attributes": {
+       "color": "olive",
+       "style": "street",
+       "material": "cotton"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bottoms",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_chino_beige",
+      "source": "tiki",
+      "title": "Quần chino be",
+      "brand": "Coolmate",
+      "category": "bottoms",
+      "gender": "male",
+      "price": 299000,
+      "original_price": 349000,
+      "url": "https://example.com/demo/m_chino_beige",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_chino_beige.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 3400,
+      "sold_count": 15000,
+      "attributes": {
+       "color": "beige",
+       "style": "smart_casual",
+       "material": "cotton twill"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_sneaker_white",
+      "source": "local_brand",
+      "title": "Giày sneaker trắng đế bằng",
+      "brand": "Ananas",
+      "category": "shoes",
+      "gender": "unisex",
+      "price": 520000,
+      "original_price": 580000,
+      "url": "https://example.com/demo/m_sneaker_white",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_sneaker_white.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 6100,
+      "sold_count": 22000,
+      "attributes": {
+       "color": "white",
+       "style": "casual",
+       "material": "canvas"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1598000,
+   "within_budget": true,
+   "score": {
+    "color": 0.95,
+    "formality": 0.625,
+    "occasion": 1.0,
+    "total": 0.865
+   },
+   "reason": "Nền trung tính với điểm nhấn xanh rêu; hợp đi chơi",
+   "flatlay_url": "http://localhost:8001/static/flatlays/8f258bdb9367c2dd.png"
+  },
+  "render": {
+   "render_id": "746991536c664d3f",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "male_medium_regular",
+   "combo_id": "8f258bdb9367c2dd",
+   "image_url": "http://localhost:8001/static/renders/686de3046f2a148b8a22.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/8f258bdb9367c2dd.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 135.3,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 27.4,
+     "ok": true,
+     "detail": {
+      "n": 4
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 4.4,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 100.6,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 2.5,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "bomber_nam_170_62",
+  "combo": {
+   "id": "dcafba569e6baece",
+   "items": [
+    {
+     "slot": "outerwear",
+     "locked": true,
+     "source_item": {
+      "id": "outerwear_0",
+      "category": "outerwear",
+      "color": "olive",
+      "color_hex": null,
+      "material": null,
+      "fit": null,
+      "style": "street",
+      "pattern": null,
+      "gender": null,
+      "bbox": null,
+      "image_url": "http://localhost:8001/static/products/m_bomber_olive.png",
+      "confidence": 1.0,
+      "locked": true,
+      "product": {
+       "id": "m_bomber_olive",
+       "source": "shopee",
+       "title": "Áo khoác bomber nam xanh rêu",
+       "brand": "Degrey",
+       "category": "outerwear",
+       "gender": "male",
+       "price": 459000,
+       "original_price": 590000,
+       "url": "https://example.com/demo/m_bomber_olive",
+       "affiliate_url": null,
+       "images": [
+        "http://localhost:8001/static/products/m_bomber_olive.png"
+       ],
+       "rating": 4.8,
+       "rating_count": 3100,
+       "sold_count": 12400,
+       "attributes": {
+        "color": "olive",
+        "style": "street",
+        "material": "nylon"
+       }
+      }
+     },
+     "product": {
+      "id": "m_bomber_olive",
+      "source": "shopee",
+      "title": "Áo khoác bomber nam xanh rêu",
+      "brand": "Degrey",
+      "category": "outerwear",
+      "gender": "male",
+      "price": 459000,
+      "original_price": 590000,
+      "url": "https://example.com/demo/m_bomber_olive",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_bomber_olive.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 3100,
+      "sold_count": 12400,
+      "attributes": {
+       "color": "olive",
+       "style": "street",
+       "material": "nylon"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "tops",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_tee_white",
+      "source": "shopee",
+      "title": "Áo thun cotton trắng basic",
+      "brand": "Coolmate",
+      "category": "tops",
+      "gender": "male",
+      "price": 149000,
+      "original_price": 199000,
+      "url": "https://example.com/demo/m_tee_white",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_tee_white.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 5200,
+      "sold_count": 28500,
+      "attributes": {
+       "color": "white",
+       "style": "casual",
+       "material": "cotton"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bottoms",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_chino_beige",
+      "source": "tiki",
+      "title": "Quần chino be",
+      "brand": "Coolmate",
+      "category": "bottoms",
+      "gender": "male",
+      "price": 299000,
+      "original_price": 349000,
+      "url": "https://example.com/demo/m_chino_beige",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_chino_beige.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 3400,
+      "sold_count": 15000,
+      "attributes": {
+       "color": "beige",
+       "style": "smart_casual",
+       "material": "cotton twill"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_loafer_brown",
+      "source": "lazada",
+      "title": "Giày loafer da lộn nâu",
+      "brand": "Banuli",
+      "category": "shoes",
+      "gender": "male",
+      "price": 750000,
+      "original_price": null,
+      "url": "https://example.com/demo/m_loafer_brown",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_loafer_brown.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 350,
+      "sold_count": 980,
+      "attributes": {
+       "color": "brown",
+       "style": "smart_casual",
+       "material": "suede"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1657000,
+   "within_budget": true,
+   "score": {
+    "color": 0.95,
+    "formality": 0.625,
+    "occasion": 0.859,
+    "total": 0.8298
+   },
+   "reason": "Nền trung tính với điểm nhấn xanh rêu; hợp đi chơi",
+   "flatlay_url": "http://localhost:8001/static/flatlays/dcafba569e6baece.png"
+  },
+  "render": {
+   "render_id": "7adbe5ec38554db0",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "male_medium_regular",
+   "combo_id": "dcafba569e6baece",
+   "image_url": "http://localhost:8001/static/renders/e51ec9c1d05631fb90ac.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/dcafba569e6baece.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 120.0,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 27.0,
+     "ok": true,
+     "detail": {
+      "n": 4
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 3.5,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 86.9,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 2.2,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "cong_so_nu_160_52",
+  "combo": {
+   "id": "75ac85644cda35e6",
+   "items": [
+    {
+     "slot": "tops",
+     "locked": true,
+     "source_item": {
+      "id": "tops_0",
+      "category": "tops",
+      "color": "cream",
+      "color_hex": null,
+      "material": null,
+      "fit": null,
+      "style": "smart_casual",
+      "pattern": null,
+      "gender": null,
+      "bbox": null,
+      "image_url": "http://localhost:8001/static/products/f_blouse_cream.png",
+      "confidence": 1.0,
+      "locked": true,
+      "product": {
+       "id": "f_blouse_cream",
+       "source": "tiki",
+       "title": "Áo blouse lụa kem cổ nơ",
+       "brand": "Elise",
+       "category": "tops",
+       "gender": "female",
+       "price": 450000,
+       "original_price": 560000,
+       "url": "https://example.com/demo/f_blouse_cream",
+       "affiliate_url": null,
+       "images": [
+        "http://localhost:8001/static/products/f_blouse_cream.png"
+       ],
+       "rating": 4.7,
+       "rating_count": 700,
+       "sold_count": 2400,
+       "attributes": {
+        "color": "cream",
+        "style": "smart_casual",
+        "material": "silk blend"
+       }
+      }
+     },
+     "product": {
+      "id": "f_blouse_cream",
+      "source": "tiki",
+      "title": "Áo blouse lụa kem cổ nơ",
+      "brand": "Elise",
+      "category": "tops",
+      "gender": "female",
+      "price": 450000,
+      "original_price": 560000,
+      "url": "https://example.com/demo/f_blouse_cream",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_blouse_cream.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 700,
+      "sold_count": 2400,
+      "attributes": {
+       "color": "cream",
+       "style": "smart_casual",
+       "material": "silk blend"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bottoms",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_pants_beige",
+      "source": "tiki",
+      "title": "Quần ống suông be",
+      "brand": "Elise",
+      "category": "bottoms",
+      "gender": "female",
+      "price": 420000,
+      "original_price": null,
+      "url": "https://example.com/demo/f_pants_beige",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_pants_beige.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 800,
+      "sold_count": 2200,
+      "attributes": {
+       "color": "beige",
+       "style": "smart_casual",
+       "material": "linen"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_flats_beige",
+      "source": "shopee",
+      "title": "Giày búp bê be",
+      "brand": "Juno",
+      "category": "shoes",
+      "gender": "female",
+      "price": 390000,
+      "original_price": 450000,
+      "url": "https://example.com/demo/f_flats_beige",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_flats_beige.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 1700,
+      "sold_count": 6100,
+      "attributes": {
+       "color": "beige",
+       "style": "smart_casual",
+       "material": "pu leather"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bags",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_tote_brown",
+      "source": "lazada",
+      "title": "Túi tote da nâu",
+      "brand": "Juno",
+      "category": "bags",
+      "gender": "female",
+      "price": 490000,
+      "original_price": 590000,
+      "url": "https://example.com/demo/f_tote_brown",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_tote_brown.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 1300,
+      "sold_count": 5000,
+      "attributes": {
+       "color": "brown",
+       "style": "smart_casual",
+       "material": "pu leather"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1750000,
+   "within_budget": true,
+   "score": {
+    "color": 0.85,
+    "formality": 1.0,
+    "occasion": 0.888,
+    "total": 0.9044
+   },
+   "reason": "Toàn tông trung tính, dễ mặc; độ trang trọng đồng đều; hợp đi làm",
+   "flatlay_url": "http://localhost:8001/static/flatlays/75ac85644cda35e6.png"
+  },
+  "render": {
+   "render_id": "0f9d93e2b0994ce7",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "female_medium_regular",
+   "combo_id": "75ac85644cda35e6",
+   "image_url": "http://localhost:8001/static/renders/4bf1531168d5fd0180de.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/75ac85644cda35e6.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 134.6,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 27.0,
+     "ok": true,
+     "detail": {
+      "n": 4
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 2.8,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 101.8,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 2.7,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "cong_so_nu_160_52",
+  "combo": {
+   "id": "8dfd903d0f584be5",
+   "items": [
+    {
+     "slot": "tops",
+     "locked": true,
+     "source_item": {
+      "id": "tops_0",
+      "category": "tops",
+      "color": "cream",
+      "color_hex": null,
+      "material": null,
+      "fit": null,
+      "style": "smart_casual",
+      "pattern": null,
+      "gender": null,
+      "bbox": null,
+      "image_url": "http://localhost:8001/static/products/f_blouse_cream.png",
+      "confidence": 1.0,
+      "locked": true,
+      "product": {
+       "id": "f_blouse_cream",
+       "source": "tiki",
+       "title": "Áo blouse lụa kem cổ nơ",
+       "brand": "Elise",
+       "category": "tops",
+       "gender": "female",
+       "price": 450000,
+       "original_price": 560000,
+       "url": "https://example.com/demo/f_blouse_cream",
+       "affiliate_url": null,
+       "images": [
+        "http://localhost:8001/static/products/f_blouse_cream.png"
+       ],
+       "rating": 4.7,
+       "rating_count": 700,
+       "sold_count": 2400,
+       "attributes": {
+        "color": "cream",
+        "style": "smart_casual",
+        "material": "silk blend"
+       }
+      }
+     },
+     "product": {
+      "id": "f_blouse_cream",
+      "source": "tiki",
+      "title": "Áo blouse lụa kem cổ nơ",
+      "brand": "Elise",
+      "category": "tops",
+      "gender": "female",
+      "price": 450000,
+      "original_price": 560000,
+      "url": "https://example.com/demo/f_blouse_cream",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_blouse_cream.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 700,
+      "sold_count": 2400,
+      "attributes": {
+       "color": "cream",
+       "style": "smart_casual",
+       "material": "silk blend"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bottoms",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_skirt_black",
+      "source": "lazada",
+      "title": "Chân váy chữ A đen",
+      "brand": "Ivy Moda",
+      "category": "bottoms",
+      "gender": "female",
+      "price": 350000,
+      "original_price": 420000,
+      "url": "https://example.com/demo/f_skirt_black",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_skirt_black.png"
+      ],
+      "rating": 4.6,
+      "rating_count": 1200,
+      "sold_count": 4300,
+      "attributes": {
+       "color": "black",
+       "style": "smart_casual",
+       "material": "polyester"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_flats_beige",
+      "source": "shopee",
+      "title": "Giày búp bê be",
+      "brand": "Juno",
+      "category": "shoes",
+      "gender": "female",
+      "price": 390000,
+      "original_price": 450000,
+      "url": "https://example.com/demo/f_flats_beige",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_flats_beige.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 1700,
+      "sold_count": 6100,
+      "attributes": {
+       "color": "beige",
+       "style": "smart_casual",
+       "material": "pu leather"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bags",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_tote_brown",
+      "source": "lazada",
+      "title": "Túi tote da nâu",
+      "brand": "Juno",
+      "category": "bags",
+      "gender": "female",
+      "price": 490000,
+      "original_price": 590000,
+      "url": "https://example.com/demo/f_tote_brown",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_tote_brown.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 1300,
+      "sold_count": 5000,
+      "attributes": {
+       "color": "brown",
+       "style": "smart_casual",
+       "material": "pu leather"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1680000,
+   "within_budget": true,
+   "score": {
+    "color": 0.85,
+    "formality": 1.0,
+    "occasion": 0.888,
+    "total": 0.9044
+   },
+   "reason": "Toàn tông trung tính, dễ mặc; độ trang trọng đồng đều; hợp đi làm",
+   "flatlay_url": "http://localhost:8001/static/flatlays/8dfd903d0f584be5.png"
+  },
+  "render": {
+   "render_id": "b003d114379f465a",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "female_medium_regular",
+   "combo_id": "8dfd903d0f584be5",
+   "image_url": "http://localhost:8001/static/renders/13c0e3ec66f51874239f.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/8dfd903d0f584be5.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 111.1,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 27.1,
+     "ok": true,
+     "detail": {
+      "n": 4
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 2.5,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 79.4,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 1.7,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "cong_so_nu_160_52",
+  "combo": {
+   "id": "67bbaa7cfcea5cf9",
+   "items": [
+    {
+     "slot": "tops",
+     "locked": true,
+     "source_item": {
+      "id": "tops_0",
+      "category": "tops",
+      "color": "cream",
+      "color_hex": null,
+      "material": null,
+      "fit": null,
+      "style": "smart_casual",
+      "pattern": null,
+      "gender": null,
+      "bbox": null,
+      "image_url": "http://localhost:8001/static/products/f_blouse_cream.png",
+      "confidence": 1.0,
+      "locked": true,
+      "product": {
+       "id": "f_blouse_cream",
+       "source": "tiki",
+       "title": "Áo blouse lụa kem cổ nơ",
+       "brand": "Elise",
+       "category": "tops",
+       "gender": "female",
+       "price": 450000,
+       "original_price": 560000,
+       "url": "https://example.com/demo/f_blouse_cream",
+       "affiliate_url": null,
+       "images": [
+        "http://localhost:8001/static/products/f_blouse_cream.png"
+       ],
+       "rating": 4.7,
+       "rating_count": 700,
+       "sold_count": 2400,
+       "attributes": {
+        "color": "cream",
+        "style": "smart_casual",
+        "material": "silk blend"
+       }
+      }
+     },
+     "product": {
+      "id": "f_blouse_cream",
+      "source": "tiki",
+      "title": "Áo blouse lụa kem cổ nơ",
+      "brand": "Elise",
+      "category": "tops",
+      "gender": "female",
+      "price": 450000,
+      "original_price": 560000,
+      "url": "https://example.com/demo/f_blouse_cream",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_blouse_cream.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 700,
+      "sold_count": 2400,
+      "attributes": {
+       "color": "cream",
+       "style": "smart_casual",
+       "material": "silk blend"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bottoms",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_jeans_blue",
+      "source": "shopee",
+      "title": "Quần jean ống rộng xanh",
+      "brand": "Routine",
+      "category": "bottoms",
+      "gender": "female",
+      "price": 399000,
+      "original_price": 459000,
+      "url": "https://example.com/demo/f_jeans_blue",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_jeans_blue.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 3000,
+      "sold_count": 11000,
+      "attributes": {
+       "color": "denim",
+       "style": "casual",
+       "material": "denim"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_sneaker_white",
+      "source": "local_brand",
+      "title": "Giày sneaker trắng đế bằng",
+      "brand": "Ananas",
+      "category": "shoes",
+      "gender": "unisex",
+      "price": 520000,
+      "original_price": 580000,
+      "url": "https://example.com/demo/m_sneaker_white",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_sneaker_white.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 6100,
+      "sold_count": 22000,
+      "attributes": {
+       "color": "white",
+       "style": "casual",
+       "material": "canvas"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bags",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_backpack_black",
+      "source": "shopee",
+      "title": "Balo laptop đen chống nước",
+      "brand": "Mikkor",
+      "category": "bags",
+      "gender": "unisex",
+      "price": 390000,
+      "original_price": 450000,
+      "url": "https://example.com/demo/m_backpack_black",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_backpack_black.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 2900,
+      "sold_count": 9700,
+      "attributes": {
+       "color": "black",
+       "style": "casual",
+       "material": "polyester"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1759000,
+   "within_budget": true,
+   "score": {
+    "color": 0.85,
+    "formality": 0.75,
+    "occasion": 0.606,
+    "total": 0.7591
+   },
+   "reason": "Toàn tông trung tính, dễ mặc; độ trang trọng đồng đều",
+   "flatlay_url": "http://localhost:8001/static/flatlays/67bbaa7cfcea5cf9.png"
+  },
+  "render": {
+   "render_id": "0335d7f806a141c7",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "female_medium_regular",
+   "combo_id": "67bbaa7cfcea5cf9",
+   "image_url": "http://localhost:8001/static/renders/1657b4049127681e7e73.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/67bbaa7cfcea5cf9.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 108.4,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 25.2,
+     "ok": true,
+     "detail": {
+      "n": 4
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 2.8,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 78.3,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 1.8,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "hen_ho_nu_size_M",
+  "combo": {
+   "id": "ac9487ff9717bdbb",
+   "items": [
+    {
+     "slot": "dresses",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_dress_yellow",
+      "source": "shopee",
+      "title": "Đầm hoa nhí vàng",
+      "brand": "Hades",
+      "category": "dresses",
+      "gender": "female",
+      "price": 450000,
+      "original_price": 520000,
+      "url": "https://example.com/demo/f_dress_yellow",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_dress_yellow.png"
+      ],
+      "rating": 4.6,
+      "rating_count": 900,
+      "sold_count": 3300,
+      "attributes": {
+       "color": "yellow",
+       "style": "casual",
+       "material": "rayon"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_sneaker_white",
+      "source": "local_brand",
+      "title": "Giày sneaker trắng đế bằng",
+      "brand": "Ananas",
+      "category": "shoes",
+      "gender": "unisex",
+      "price": 520000,
+      "original_price": 580000,
+      "url": "https://example.com/demo/m_sneaker_white",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_sneaker_white.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 6100,
+      "sold_count": 22000,
+      "attributes": {
+       "color": "white",
+       "style": "casual",
+       "material": "canvas"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bags",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "m_backpack_black",
+      "source": "shopee",
+      "title": "Balo laptop đen chống nước",
+      "brand": "Mikkor",
+      "category": "bags",
+      "gender": "unisex",
+      "price": 390000,
+      "original_price": 450000,
+      "url": "https://example.com/demo/m_backpack_black",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/m_backpack_black.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 2900,
+      "sold_count": 9700,
+      "attributes": {
+       "color": "black",
+       "style": "casual",
+       "material": "polyester"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1360000,
+   "within_budget": true,
+   "score": {
+    "color": 0.95,
+    "formality": 1.0,
+    "occasion": 0.625,
+    "total": 0.8838
+   },
+   "reason": "Nền trung tính với điểm nhấn vàng; độ trang trọng đồng đều",
+   "flatlay_url": "http://localhost:8001/static/flatlays/ac9487ff9717bdbb.png"
+  },
+  "render": {
+   "render_id": "67c3f14daf0d434b",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "female_medium_regular",
+   "combo_id": "ac9487ff9717bdbb",
+   "image_url": "http://localhost:8001/static/renders/0ed02b5952eaa4b966b9.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/ac9487ff9717bdbb.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 90.0,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 17.7,
+     "ok": true,
+     "detail": {
+      "n": 3
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 1.9,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 68.4,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 1.7,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "hen_ho_nu_size_M",
+  "combo": {
+   "id": "ec18da0c5a063f0e",
+   "items": [
+    {
+     "slot": "dresses",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_dress_red",
+      "source": "tiki",
+      "title": "Đầm midi đỏ cổ vuông",
+      "brand": "Elise",
+      "category": "dresses",
+      "gender": "female",
+      "price": 690000,
+      "original_price": 850000,
+      "url": "https://example.com/demo/f_dress_red",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_dress_red.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 500,
+      "sold_count": 1600,
+      "attributes": {
+       "color": "red",
+       "style": "formal",
+       "material": "satin"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_heels_black",
+      "source": "tiki",
+      "title": "Giày cao gót mũi nhọn đen",
+      "brand": "Vascara",
+      "category": "shoes",
+      "gender": "female",
+      "price": 590000,
+      "original_price": 690000,
+      "url": "https://example.com/demo/f_heels_black",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_heels_black.png"
+      ],
+      "rating": 4.6,
+      "rating_count": 1100,
+      "sold_count": 4200,
+      "attributes": {
+       "color": "black",
+       "style": "formal",
+       "material": "leather"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bags",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_bag_black",
+      "source": "tiki",
+      "title": "Túi đeo vai đen mini",
+      "brand": "Vascara",
+      "category": "bags",
+      "gender": "female",
+      "price": 650000,
+      "original_price": null,
+      "url": "https://example.com/demo/f_bag_black",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_bag_black.png"
+      ],
+      "rating": 4.8,
+      "rating_count": 600,
+      "sold_count": 2000,
+      "attributes": {
+       "color": "black",
+       "style": "formal",
+       "material": "leather"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1930000,
+   "within_budget": true,
+   "score": {
+    "color": 0.95,
+    "formality": 1.0,
+    "occasion": 0.438,
+    "total": 0.8369
+   },
+   "reason": "Nền trung tính với điểm nhấn đỏ; độ trang trọng đồng đều",
+   "flatlay_url": "http://localhost:8001/static/flatlays/ec18da0c5a063f0e.png"
+  },
+  "render": {
+   "render_id": "b4d6c037f4fe4a1c",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "female_medium_regular",
+   "combo_id": "ec18da0c5a063f0e",
+   "image_url": "http://localhost:8001/static/renders/6859f9f93d98f6619a2c.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/ec18da0c5a063f0e.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 94.8,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 20.0,
+     "ok": true,
+     "detail": {
+      "n": 3
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 2.1,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 69.2,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 3.0,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ },
+ {
+  "scenario": "hen_ho_nu_size_M",
+  "combo": {
+   "id": "5cf28d9aba527b1c",
+   "items": [
+    {
+     "slot": "dresses",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_dress_yellow",
+      "source": "shopee",
+      "title": "Đầm hoa nhí vàng",
+      "brand": "Hades",
+      "category": "dresses",
+      "gender": "female",
+      "price": 450000,
+      "original_price": 520000,
+      "url": "https://example.com/demo/f_dress_yellow",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_dress_yellow.png"
+      ],
+      "rating": 4.6,
+      "rating_count": 900,
+      "sold_count": 3300,
+      "attributes": {
+       "color": "yellow",
+       "style": "casual",
+       "material": "rayon"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "shoes",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_flats_beige",
+      "source": "shopee",
+      "title": "Giày búp bê be",
+      "brand": "Juno",
+      "category": "shoes",
+      "gender": "female",
+      "price": 390000,
+      "original_price": 450000,
+      "url": "https://example.com/demo/f_flats_beige",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_flats_beige.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 1700,
+      "sold_count": 6100,
+      "attributes": {
+       "color": "beige",
+       "style": "smart_casual",
+       "material": "pu leather"
+      }
+     },
+     "owned": false
+    },
+    {
+     "slot": "bags",
+     "locked": false,
+     "source_item": null,
+     "product": {
+      "id": "f_tote_brown",
+      "source": "lazada",
+      "title": "Túi tote da nâu",
+      "brand": "Juno",
+      "category": "bags",
+      "gender": "female",
+      "price": 490000,
+      "original_price": 590000,
+      "url": "https://example.com/demo/f_tote_brown",
+      "affiliate_url": null,
+      "images": [
+       "http://localhost:8001/static/products/f_tote_brown.png"
+      ],
+      "rating": 4.7,
+      "rating_count": 1300,
+      "sold_count": 5000,
+      "attributes": {
+       "color": "brown",
+       "style": "smart_casual",
+       "material": "pu leather"
+      }
+     },
+     "owned": false
+    }
+   ],
+   "total_price": 1330000,
+   "within_budget": true,
+   "score": {
+    "color": 0.95,
+    "formality": 0.75,
+    "occasion": 0.875,
+    "total": 0.8712
+   },
+   "reason": "Nền trung tính với điểm nhấn vàng; độ trang trọng đồng đều; hợp hẹn hò",
+   "flatlay_url": "http://localhost:8001/static/flatlays/5cf28d9aba527b1c.png"
+  },
+  "render": {
+   "render_id": "82c9cb8df25f4e72",
+   "status": "done",
+   "step": "done",
+   "mannequin_id": "female_medium_regular",
+   "combo_id": "5cf28d9aba527b1c",
+   "image_url": "http://localhost:8001/static/renders/c3c6672cbdd62dd8623c.png",
+   "fallback_flatlay_url": "http://localhost:8001/static/flatlays/5cf28d9aba527b1c.png",
+   "provider": "local",
+   "cached": false,
+   "duration_ms": 97.3,
+   "error": null,
+   "ai_label": "Ảnh minh họa do AI tạo — độ vừa thực tế hãy xem bảng size của shop",
+   "trace": [
+    {
+     "name": "load_images",
+     "ms": 20.9,
+     "ok": true,
+     "detail": {
+      "n": 3
+     }
+    },
+    {
+     "name": "remove_background",
+     "ms": 2.2,
+     "ok": true,
+     "detail": {
+      "provider": "none"
+     }
+    },
+    {
+     "name": "render:local",
+     "ms": 71.7,
+     "ok": true,
+     "detail": {}
+    },
+    {
+     "name": "upload",
+     "ms": 2.2,
+     "ok": true,
+     "detail": {}
+    }
+   ]
+  }
+ }
+]

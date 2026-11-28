@@ -1,0 +1,8 @@
+# Bản Word sinh từ các file .md bằng tools/md2docx.py (trùng nội dung) — giữ lại 2 file gốc
+docs-word/*.docx
+!docs-word/Overview.docx
+!docs-word/Phân công.docx
+# Dữ liệu runtime do code C tự sinh (ảnh, cache, báo cáo)
+role-c-outfit/.data/
+# Ảnh outfit tổng hợp dùng cho eval
+role-c-outfit/eval/outfits/*.png

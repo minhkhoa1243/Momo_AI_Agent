@@ -1,0 +1,43 @@
+[
+  {
+    "name": "bomber_nam_170_62",
+    "note": "Kịch bản demo chính §14.1: khóa áo bomber từ thẻ sản phẩm, shuffle 3 combo, render trên hình nhân 1m70/62kg",
+    "body": {"gender": "male", "height_cm": 170, "weight_kg": 62},
+    "items": [
+      {"id": "outerwear_0", "category": "outerwear", "color": "olive", "style": "street", "locked": true, "product_id": "m_bomber_olive"},
+      {"id": "tops_1", "category": "tops", "color": "white", "style": "casual"},
+      {"id": "bottoms_2", "category": "bottoms", "color": "black", "style": "street"},
+      {"id": "shoes_3", "category": "shoes", "color": "white", "style": "casual"}
+    ],
+    "constraints": {"budget": 1200000, "occasion": "casual"},
+    "seed": 1,
+    "num_combos": 3
+  },
+  {
+    "name": "cong_so_nu_160_52",
+    "note": "Nữ đi làm: giữ áo blouse, phối phần còn lại",
+    "body": {"gender": "female", "height_cm": 160, "weight_kg": 52},
+    "items": [
+      {"id": "tops_0", "category": "tops", "color": "cream", "style": "smart_casual", "locked": true, "product_id": "f_blouse_cream"},
+      {"id": "bottoms_1", "category": "bottoms", "color": "black", "style": "smart_casual"},
+      {"id": "shoes_2", "category": "shoes", "color": "beige", "style": "smart_casual"},
+      {"id": "bags_3", "category": "bags", "color": "brown", "style": "smart_casual"}
+    ],
+    "constraints": {"budget": 1500000, "occasion": "work"},
+    "seed": 1,
+    "num_combos": 3
+  },
+  {
+    "name": "hen_ho_nu_size_M",
+    "note": "Nữ chỉ chọn size M, đi hẹn hò, không khóa món nào",
+    "body": {"gender": "female", "size": "M"},
+    "items": [
+      {"id": "dresses_0", "category": "dresses", "color": "red", "style": "formal"},
+      {"id": "shoes_1", "category": "shoes", "color": "black", "style": "formal"},
+      {"id": "bags_2", "category": "bags", "color": "black", "style": "formal"}
+    ],
+    "constraints": {"budget": 2000000, "occasion": "date"},
+    "seed": 1,
+    "num_combos": 3
+  }
+]

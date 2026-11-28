@@ -1,0 +1,87 @@
+{
+ "sample_01.png": {
+  "gender": "male",
+  "items": [
+   {
+    "category": "tops",
+    "color": "white"
+   },
+   {
+    "category": "bottoms",
+    "color": "denim"
+   },
+   {
+    "category": "shoes",
+    "color": "black"
+   }
+  ]
+ },
+ "sample_02.png": {
+  "gender": "male",
+  "items": [
+   {
+    "category": "tops",
+    "color": "black"
+   },
+   {
+    "category": "bottoms",
+    "color": "beige"
+   },
+   {
+    "category": "shoes",
+    "color": "white"
+   }
+  ]
+ },
+ "sample_03.png": {
+  "gender": "female",
+  "items": [
+   {
+    "category": "tops",
+    "color": "pink"
+   },
+   {
+    "category": "bottoms",
+    "color": "denim"
+   },
+   {
+    "category": "shoes",
+    "color": "white"
+   }
+  ]
+ },
+ "sample_04.png": {
+  "gender": "female",
+  "items": [
+   {
+    "category": "tops",
+    "color": "white"
+   },
+   {
+    "category": "bottoms",
+    "color": "black"
+   },
+   {
+    "category": "shoes",
+    "color": "black"
+   }
+  ]
+ },
+ "sample_05.png": {
+  "gender": "male",
+  "items": [
+   {
+    "category": "tops",
+    "color": "red"
+   },
+   {
+    "category": "bottoms",
+    "color": "navy"
+   },
+   {
+    "category": "shoes",
+    "color": "brown"
+   }
+  ]
+ }
+}

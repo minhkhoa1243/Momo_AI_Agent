@@ -1,0 +1,55 @@
+# Chép file này vào .github/workflows/outfit-jobs.yml trong repo chung.
+# Giả định code C đã ghép vào services/agent theo mục 9 của "04 - Kiến trúc & Framework vai trò C.md":
+#   app/outfit/        ← module
+#   app/jobs/outfit/   ← các job (thư mục jobs/ của role-c-outfit)
+name: Outfit jobs (C)
+
+on:
+  # Sau mỗi lần B đồng bộ kho xong → tính embedding ảnh cho sản phẩm mới (C5)
+  workflow_run:
+    workflows: ["Cloud Catalog Sync"]   # đúng tên workflow trong sync-catalog.yml của B
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      job:
+        type: choice
+        options: [embed_images, generate_mannequins, prerender_demo, benchmark_render, eval_decompose]
+        default: embed_images
+      args:
+        type: string
+        default: ""
+        description: "vd: --source supabase --limit 500   |   --ai --force   |   --runs 3"
+
+jobs:
+  run:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: services/agent
+    env:
+      STORAGE_PROVIDER: supabase
+      JOB_STORE: upstash                 # dùng chung cache render với service trên Railway
+      IMAGE_EMBEDDER: clip
+      BG_REMOVER: rembg
+      RENDER_PROVIDERS: nano_banana,fashn
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+      UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_VISION_MODEL: ${{ vars.GEMINI_VISION_MODEL }}
+      GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL }}
+      FASHN_API_KEY: ${{ secrets.FASHN_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Cài thư viện (có torch CPU cho CLIP/rembg)
+        run: uv sync --extra cloud --extra ml
+      - name: Chạy job
+        run: |
+          JOB="${{ inputs.job || 'embed_images' }}"
+          ARGS="${{ inputs.args }}"
+          if [ "$JOB" = "embed_images" ] && [ -z "$ARGS" ]; then ARGS="--source supabase --limit 2000"; fi
+          uv run python -m app.jobs.outfit.$JOB $ARGS | tee "$GITHUB_STEP_SUMMARY"

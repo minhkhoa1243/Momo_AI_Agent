@@ -1,0 +1,41 @@
+[project]
+name = "momo-outfit"
+version = "0.1.0"
+description = "MOMO AI Agent — Vai trò C: tách món, hình nhân, phối outfit, flat-lay, render"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.3",
+  "httpx>=0.27",
+  "pillow>=10.4",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+# Gọi model/dịch vụ cloud: Gemini (vision + Nano Banana), Supabase Storage/DB, Upstash Redis
+cloud = ["google-genai>=1.0", "supabase>=2.5", "upstash-redis>=1.1"]
+# Chỉ dùng trong job cron (C5): tách nền + CLIP. Nặng (~2 GB), không cài vào service luôn bật.
+ml = ["rembg[cpu]>=2.0.57", "open_clip_torch>=2.24", "torch>=2.3"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Depends/Query/Header trong tham số mặc định là cách dùng chuẩn của FastAPI
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header"]
