@@ -1,0 +1,60 @@
+{
+  "chat_stream_demo": [
+    {
+      "event": "status",
+      "data": { "step": "parsing_intent", "message": "Đang phân tích yêu cầu của bạn..." }
+    },
+    {
+      "event": "intent",
+      "data": {
+        "raw_query": "áo khoác bomber nam dưới 500k, đánh giá cao",
+        "category": "outerwear",
+        "keywords_vi": ["áo khoác bomber", "bomber nam"],
+        "keywords_en": ["men bomber jacket"],
+        "gender": "male",
+        "price_max": 500000,
+        "chips": ["top_rated"],
+        "needs_clarification": false
+      }
+    },
+    {
+      "event": "status",
+      "data": { "step": "searching_sources", "message": "Đang tìm trên Shopee, Lazada, Tiki, TikTok Shop và Local Brand..." }
+    },
+    {
+      "event": "products",
+      "data": {
+        "items": [
+          {
+            "id": "shopee:cm-bomber-01",
+            "source": "shopee",
+            "title": "Áo Khoác Bomber Nam Coolmate Excool Chống Nước Nhẹ Màu Rêu",
+            "brand": "Coolmate",
+            "category": "outerwear",
+            "price": 429000,
+            "original_price": 549000,
+            "currency": "VND",
+            "rating": 4.9,
+            "rating_count": 1840,
+            "sold_count": 5200,
+            "shop_name": "Coolmate Official Store",
+            "shop_badge": "Shopee Mall",
+            "url": "https://shopee.vn/ao-khoac-bomber-nam-coolmate-excool",
+            "why_recommended": "4.9★ (1.840 đánh giá), dưới 500k, có giá tốt hơn ở Tiki (419.000đ)",
+            "price_comparison_summary": "Từ 419.000đ ở Tiki · 429.000đ ở Shopee · 1 nơi khác"
+          }
+        ],
+        "failed_sources": [],
+        "relaxed_constraints": []
+      }
+    },
+    {
+      "event": "token",
+      "data": { "text": "Mình tìm được các mẫu áo khoác bomber nam dưới 500k được đánh giá cao nhất từ Shopee, Tiki và các local brand." }
+    },
+    {
+      "event": "done",
+      "data": { "latency_ms": 620, "estimated_cost_vnd": 145, "total_found": 6 }
+    }
+  ]
+}

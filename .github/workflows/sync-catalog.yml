@@ -1,0 +1,51 @@
+# Workflow name MUST stay "Cloud Catalog Sync" so `.github/workflows/outfit-jobs.yml`
+# (`workflow_run.workflows: ["Cloud Catalog Sync"]`) automatically runs C5 embed_images afterwards.
+name: Cloud Catalog Sync
+
+on:
+  schedule:
+    # Run every 6 hours on cloud — zero dependency on team laptops (G4)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      include_demo:
+        description: "Also upsert curated demo dataset into catalog"
+        type: boolean
+        default: true
+      sync_all_public:
+        description: "Sync all verified non-affiliate connectors (Haravan/Sapo/WooCommerce/Yody/Tiki)"
+        type: boolean
+        default: true
+
+jobs:
+  sync-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: services/agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra cloud
+      - name: Run non-affiliate cloud catalog sync
+        env:
+          APP_ENV: cloud
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_EMBEDDING_MODEL: ${{ vars.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001' }}
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+          APIFY_API_TOKEN: ${{ secrets.APIFY_API_TOKEN }}
+          ENABLE_LIVE_TIKI: "true"
+          ENABLE_AFFILIATE_CONNECTORS: "false"
+        run: |
+          FLAGS=""
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.include_demo }}" = "true" ]; then
+            FLAGS="$FLAGS --include-demo"
+          fi
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.sync_all_public }}" = "true" ]; then
+            FLAGS="$FLAGS --sync-all-public"
+          fi
+          uv run python -m app.jobs.sync_catalog $FLAGS

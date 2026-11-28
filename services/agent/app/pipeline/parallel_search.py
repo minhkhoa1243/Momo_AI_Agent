@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+from dataclasses import dataclass, field
+
+from app.connectors.base import BaseConnector
+from app.providers.cache import CacheProvider
+from app.schemas.intent import ParsedIntent
+from app.schemas.product import Product
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ParallelSearchResult:
+    products: list[Product] = field(default_factory=list)
+    failed_sources: list[str] = field(default_factory=list)
+    cache_hit: bool = False
+
+
+class ParallelSearchEngine:
+    """
+    B7: Queries all enabled connectors concurrently with strict per-source timeout (5s).
+    A single failing or slow marketplace never blocks results from the remaining sources.
+    """
+
+    def __init__(
+        self,
+        connectors: list[BaseConnector],
+        cache: CacheProvider,
+        timeout_seconds: float = 5.0,
+        cache_ttl_seconds: int = 300,
+    ):
+        self._connectors = connectors
+        self._cache = cache
+        self._timeout = timeout_seconds
+        self._cache_ttl = cache_ttl_seconds
+
+    @staticmethod
+    def _cache_key(intent: ParsedIntent) -> str:
+        key_payload = {
+            "category": intent.category,
+            "keywords_vi": intent.keywords_vi,
+            "keywords_en": intent.keywords_en,
+            "brand": intent.brand,
+            "gender": intent.gender,
+            "color": intent.color,
+            "style": intent.style,
+            "price_min": intent.price_min,
+            "price_max": intent.price_max,
+            "include_sources": [s.value for s in intent.include_sources],
+            "exclude_sources": [s.value for s in intent.exclude_sources],
+        }
+        digest = hashlib.sha256(json.dumps(key_payload, sort_keys=True).encode("utf-8")).hexdigest()[:20]
+        return f"momo:search:{digest}"
+
+    async def _run_connector(
+        self, connector: BaseConnector, intent: ParsedIntent, limit: int
+    ) -> tuple[str, list[Product] | None]:
+        try:
+            items = await asyncio.wait_for(connector.search(intent, limit=limit), timeout=self._timeout)
+            return connector.name, items
+        except TimeoutError:
+            logger.warning("Connector '%s' timed out after %.1fs", connector.name, self._timeout)
+            return connector.name, None
+        except Exception as exc:
+            logger.warning("Connector '%s' failed: %s", connector.name, exc)
+            return connector.name, None
+
+    async def search(
+        self, intent: ParsedIntent, limit_per_source: int = 60, use_cache: bool = True
+    ) -> ParallelSearchResult:
+        cache_key = self._cache_key(intent)
+        if use_cache:
+            cached = await self._cache.get_json(cache_key)
+            if cached is not None:
+                return ParallelSearchResult(
+                    products=[Product.model_validate(p) for p in cached.get("products", [])],
+                    failed_sources=cached.get("failed_sources", []),
+                    cache_hit=True,
+                )
+
+        active = [c for c in self._connectors if c.is_enabled]
+        tasks = [self._run_connector(c, intent, limit_per_source) for c in active]
+        outcomes = await asyncio.gather(*tasks)
+
+        deduped: dict[str, Product] = {}
+        failed_sources: list[str] = []
+        for name, items in outcomes:
+            if items is None:
+                failed_sources.append(name)
+                continue
+            for p in items:
+                if p.id not in deduped:
+                    deduped[p.id] = p
+
+        products = list(deduped.values())
+        if use_cache and products:
+            await self._cache.set_json(
+                cache_key,
+                {
+                    "products": [p.model_dump(mode="json") for p in products],
+                    "failed_sources": failed_sources,
+                },
+                ttl_seconds=self._cache_ttl,
+            )
+
+        return ParallelSearchResult(products=products, failed_sources=failed_sources, cache_hit=False)

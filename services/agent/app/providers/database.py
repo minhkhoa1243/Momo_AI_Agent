@@ -1,0 +1,660 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sqlite3
+import unicodedata
+from abc import ABC, abstractmethod
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from app.config import Settings
+from app.schemas.product import MatchType, Product, ProductGroup, ProductSource
+
+logger = logging.getLogger(__name__)
+
+
+def normalize_vi(text: str) -> str:
+    """Fold Vietnamese accents & lower-case for reliable keyword matching."""
+    text = text.replace("đ", "d").replace("Đ", "D")
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
+
+
+class CatalogRepository(ABC):
+    name: str = "abstract"
+
+    @abstractmethod
+    async def upsert_products(self, products: list[Product]) -> int:
+        """Insert or update products keyed by (source, external_id)."""
+
+    @abstractmethod
+    async def search_products(
+        self,
+        query_terms: list[str],
+        category: str | None = None,
+        sources: list[ProductSource] | None = None,
+        exclude_sources: list[ProductSource] | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        query_embedding: list[float] | None = None,
+        limit: int = 80,
+    ) -> list[Product]:
+        """Retrieve candidate products from the indexed catalog."""
+
+    @abstractmethod
+    async def get_product(self, product_id: str) -> Product | None:
+        """Retrieve a single product by ID."""
+
+    @abstractmethod
+    async def get_products_by_ids(self, product_ids: list[str]) -> list[Product]:
+        """Retrieve multiple products by IDs."""
+
+    @abstractmethod
+    async def count_products(self) -> int:
+        """Return total indexed catalog count."""
+
+    @abstractmethod
+    async def upsert_product_group(self, group: ProductGroup) -> None:
+        """Persist a cross-marketplace price comparison group (B10)."""
+
+    @abstractmethod
+    async def get_product_group(self, group_id: str) -> ProductGroup | None:
+        """Fetch a price comparison group by ID."""
+
+    @abstractmethod
+    async def record_event(
+        self,
+        event_type: str,
+        payload: dict[str, Any],
+        user_id: str | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        """Persist an analytics/unit-economics event (B13, B15)."""
+
+    @abstractmethod
+    async def get_event_summary(self) -> dict[str, Any]:
+        """Aggregate event counts and average cost/latency for pitch slide 13.2."""
+
+
+class LocalSQLiteCatalogRepo(CatalogRepository):
+    """Zero-config local SQLite catalog mirroring the exact Supabase schema (B3)."""
+
+    name = "sqlite"
+
+    def __init__(self, db_path: Path):
+        self._db_path = db_path
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS products (
+                    id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    search_blob TEXT NOT NULL,
+                    brand TEXT,
+                    category TEXT NOT NULL,
+                    attributes TEXT NOT NULL DEFAULT '{}',
+                    price INTEGER NOT NULL,
+                    original_price INTEGER,
+                    currency TEXT NOT NULL DEFAULT 'VND',
+                    rating REAL,
+                    rating_count INTEGER NOT NULL DEFAULT 0,
+                    sold_count INTEGER NOT NULL DEFAULT 0,
+                    shop_name TEXT NOT NULL,
+                    shop_badge TEXT,
+                    url TEXT NOT NULL,
+                    affiliate_url TEXT,
+                    images TEXT NOT NULL DEFAULT '[]',
+                    fetched_at TEXT NOT NULL,
+                    UNIQUE(source, external_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_sqlite_products_category ON products(category);
+                CREATE INDEX IF NOT EXISTS idx_sqlite_products_source ON products(source);
+                CREATE INDEX IF NOT EXISTS idx_sqlite_products_price ON products(price);
+
+                CREATE TABLE IF NOT EXISTS product_groups (
+                    id TEXT PRIMARY KEY,
+                    canonical_title TEXT NOT NULL,
+                    brand TEXT,
+                    match_type TEXT NOT NULL DEFAULT 'exact_product',
+                    product_ids TEXT NOT NULL DEFAULT '[]',
+                    match_confidence REAL NOT NULL,
+                    min_price INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT,
+                    session_id TEXT,
+                    type TEXT NOT NULL,
+                    payload TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+
+    @staticmethod
+    def _row_to_product(row: sqlite3.Row) -> Product:
+        return Product(
+            id=row["id"],
+            source=ProductSource(row["source"]),
+            external_id=row["external_id"],
+            title=row["title"],
+            brand=row["brand"],
+            category=row["category"],
+            attributes=json.loads(row["attributes"] or "{}"),
+            price=row["price"],
+            original_price=row["original_price"],
+            currency=row["currency"],
+            rating=row["rating"],
+            rating_count=row["rating_count"],
+            sold_count=row["sold_count"],
+            shop_name=row["shop_name"],
+            shop_badge=row["shop_badge"],
+            url=row["url"],
+            affiliate_url=row["affiliate_url"],
+            images=json.loads(row["images"] or "[]"),
+            fetched_at=datetime.fromisoformat(row["fetched_at"]),
+        )
+
+    async def upsert_products(self, products: list[Product]) -> int:
+        if not products:
+            return 0
+
+        def _write() -> int:
+            with self._connect() as conn:
+                for p in products:
+                    attr_text = " ".join(str(v) for v in p.attributes.values() if v is not None)
+                    search_blob = normalize_vi(f"{p.title} {p.brand or ''} {p.category} {p.shop_name} {attr_text}")
+                    conn.execute(
+                        """
+                        INSERT INTO products (
+                            id, source, external_id, title, search_blob, brand, category,
+                            attributes, price, original_price, currency, rating, rating_count,
+                            sold_count, shop_name, shop_badge, url, affiliate_url, images, fetched_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(source, external_id) DO UPDATE SET
+                            title = excluded.title,
+                            search_blob = excluded.search_blob,
+                            brand = excluded.brand,
+                            category = excluded.category,
+                            attributes = excluded.attributes,
+                            price = excluded.price,
+                            original_price = excluded.original_price,
+                            rating = excluded.rating,
+                            rating_count = excluded.rating_count,
+                            sold_count = excluded.sold_count,
+                            shop_name = excluded.shop_name,
+                            shop_badge = excluded.shop_badge,
+                            url = excluded.url,
+                            affiliate_url = COALESCE(excluded.affiliate_url, products.affiliate_url),
+                            images = excluded.images,
+                            fetched_at = excluded.fetched_at
+                        """,
+                        (
+                            p.id,
+                            p.source.value,
+                            p.external_id,
+                            p.title,
+                            search_blob,
+                            p.brand,
+                            p.category,
+                            json.dumps(p.attributes, ensure_ascii=False),
+                            p.price,
+                            p.original_price,
+                            p.currency,
+                            p.rating,
+                            p.rating_count,
+                            p.sold_count,
+                            p.shop_name,
+                            p.shop_badge,
+                            p.url,
+                            p.affiliate_url,
+                            json.dumps(p.images, ensure_ascii=False),
+                            p.fetched_at.isoformat(),
+                        ),
+                    )
+            return len(products)
+
+        return await asyncio.to_thread(_write)
+
+    async def search_products(
+        self,
+        query_terms: list[str],
+        category: str | None = None,
+        sources: list[ProductSource] | None = None,
+        exclude_sources: list[ProductSource] | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        query_embedding: list[float] | None = None,
+        limit: int = 80,
+    ) -> list[Product]:
+        def _query() -> list[Product]:
+            sql = "SELECT * FROM products WHERE 1=1"
+            params: list[Any] = []
+            if category:
+                sql += " AND lower(category) = ?"
+                params.append(category.lower())
+            if sources:
+                placeholders = ",".join("?" for _ in sources)
+                sql += f" AND source IN ({placeholders})"
+                params.extend(s.value for s in sources)
+            if exclude_sources:
+                placeholders = ",".join("?" for _ in exclude_sources)
+                sql += f" AND source NOT IN ({placeholders})"
+                params.extend(s.value for s in exclude_sources)
+            if price_min is not None:
+                sql += " AND price >= ?"
+                params.append(price_min)
+            if price_max is not None:
+                sql += " AND price <= ?"
+                params.append(price_max)
+
+            with self._connect() as conn:
+                rows = conn.execute(sql, params).fetchall()
+
+            norm_terms = [normalize_vi(t) for t in query_terms if t and t.strip()]
+            scored: list[tuple[float, Product]] = []
+            for row in rows:
+                blob = row["search_blob"]
+                if not norm_terms:
+                    hit_score = 1.0
+                else:
+                    hits = sum(1 for t in norm_terms if t in blob)
+                    # Also check individual tokens of multi-word terms
+                    token_hits = 0
+                    total_tokens = 0
+                    for term in norm_terms:
+                        for tok in term.split():
+                            if len(tok) >= 2:
+                                total_tokens += 1
+                                if tok in blob:
+                                    token_hits += 1
+                    hit_score = hits * 2.0 + (token_hits / max(1, total_tokens))
+                    if hit_score <= 0 and not category:
+                        continue
+                scored.append((hit_score, self._row_to_product(row)))
+
+            scored.sort(key=lambda x: (x[0], x[1].sold_count), reverse=True)
+            return [p for _, p in scored[:limit]]
+
+        return await asyncio.to_thread(_query)
+
+    async def get_product(self, product_id: str) -> Product | None:
+        def _get() -> Product | None:
+            with self._connect() as conn:
+                row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+            return self._row_to_product(row) if row else None
+
+        return await asyncio.to_thread(_get)
+
+    async def get_products_by_ids(self, product_ids: list[str]) -> list[Product]:
+        if not product_ids:
+            return []
+
+        def _get() -> list[Product]:
+            placeholders = ",".join("?" for _ in product_ids)
+            with self._connect() as conn:
+                rows = conn.execute(f"SELECT * FROM products WHERE id IN ({placeholders})", product_ids).fetchall()
+            return [self._row_to_product(r) for r in rows]
+
+        return await asyncio.to_thread(_get)
+
+    async def count_products(self) -> int:
+        def _count() -> int:
+            with self._connect() as conn:
+                row = conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()
+            return int(row["c"]) if row else 0
+
+        return await asyncio.to_thread(_count)
+
+    async def upsert_product_group(self, group: ProductGroup) -> None:
+        def _write() -> None:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO product_groups (id, canonical_title, brand, match_type, product_ids, match_confidence, min_price, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        canonical_title = excluded.canonical_title,
+                        brand = excluded.brand,
+                        match_type = excluded.match_type,
+                        product_ids = excluded.product_ids,
+                        match_confidence = excluded.match_confidence,
+                        min_price = excluded.min_price,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        group.id,
+                        group.canonical_title,
+                        group.brand,
+                        group.match_type.value,
+                        json.dumps(group.product_ids),
+                        group.match_confidence,
+                        group.min_price,
+                        datetime.now(UTC).isoformat(),
+                    ),
+                )
+
+        await asyncio.to_thread(_write)
+
+    async def get_product_group(self, group_id: str) -> ProductGroup | None:
+        def _get() -> ProductGroup | None:
+            with self._connect() as conn:
+                row = conn.execute("SELECT * FROM product_groups WHERE id = ?", (group_id,)).fetchone()
+            if not row:
+                return None
+            return ProductGroup(
+                id=row["id"],
+                canonical_title=row["canonical_title"],
+                brand=row["brand"],
+                match_type=MatchType(row["match_type"]),
+                product_ids=json.loads(row["product_ids"] or "[]"),
+                match_confidence=row["match_confidence"],
+                min_price=row["min_price"],
+            )
+
+        return await asyncio.to_thread(_get)
+
+    async def record_event(
+        self,
+        event_type: str,
+        payload: dict[str, Any],
+        user_id: str | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        def _write() -> None:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT INTO events (user_id, session_id, type, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        user_id,
+                        session_id,
+                        event_type,
+                        json.dumps(payload, ensure_ascii=False, default=str),
+                        datetime.now(UTC).isoformat(),
+                    ),
+                )
+
+        await asyncio.to_thread(_write)
+
+    async def get_event_summary(self) -> dict[str, Any]:
+        def _agg() -> dict[str, Any]:
+            with self._connect() as conn:
+                rows = conn.execute("SELECT type, payload FROM events").fetchall()
+            counts: dict[str, int] = {}
+            latencies: list[int] = []
+            costs: list[int] = []
+            for r in rows:
+                t = r["type"]
+                counts[t] = counts.get(t, 0) + 1
+                data = json.loads(r["payload"] or "{}")
+                if "latency_ms" in data:
+                    latencies.append(int(data["latency_ms"]))
+                if "estimated_cost_vnd" in data:
+                    costs.append(int(data["estimated_cost_vnd"]))
+            searches = counts.get("search", 0)
+            click_outs = counts.get("click_out", 0)
+            return {
+                "counts": counts,
+                "ctr_percent": round((click_outs / searches) * 100, 2) if searches else 0.0,
+                "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
+                "avg_cost_vnd": round(sum(costs) / len(costs), 1) if costs else 0.0,
+            }
+
+        return await asyncio.to_thread(_agg)
+
+
+class SupabaseCatalogRepo(CatalogRepository):
+    """Cloud Postgres + pgvector repository via Supabase Python SDK (B3)."""
+
+    name = "supabase"
+
+    def __init__(self, url: str, service_role_key: str):
+        from supabase import create_client
+
+        self._client = create_client(url, service_role_key)
+
+    @staticmethod
+    def _parse_vector(raw: Any) -> list[float] | None:
+        if raw is None:
+            return None
+        if isinstance(raw, list):
+            return [float(x) for x in raw]
+        if isinstance(raw, str):
+            s = raw.strip()
+            if not s or s == "[]":
+                return None
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    return [float(x) for x in parsed]
+            except json.JSONDecodeError:
+                return None
+        return None
+
+    @staticmethod
+    def _dict_to_product(row: dict[str, Any]) -> Product:
+        fetched_raw = row.get("fetched_at")
+        fetched_at = (
+            datetime.fromisoformat(fetched_raw.replace("Z", "+00:00"))
+            if isinstance(fetched_raw, str)
+            else datetime.now(UTC)
+        )
+        return Product(
+            id=row["id"],
+            source=ProductSource(row["source"]),
+            external_id=row["external_id"],
+            title=row["title"],
+            brand=row.get("brand"),
+            category=row["category"],
+            attributes=row.get("attributes") or {},
+            price=int(row["price"]),
+            original_price=int(row["original_price"]) if row.get("original_price") is not None else None,
+            currency=row.get("currency", "VND"),
+            rating=float(row["rating"]) if row.get("rating") is not None else None,
+            rating_count=int(row.get("rating_count") or 0),
+            sold_count=int(row.get("sold_count") or 0),
+            shop_name=row["shop_name"],
+            shop_badge=row.get("shop_badge"),
+            url=row["url"],
+            affiliate_url=row.get("affiliate_url"),
+            images=row.get("images") or [],
+            image_embedding=SupabaseCatalogRepo._parse_vector(row.get("image_embedding")),
+            fetched_at=fetched_at,
+        )
+
+    async def upsert_products(self, products: list[Product]) -> int:
+        if not products:
+            return 0
+        # Deduplicate by (source, external_id) to prevent Postgres 21000 ON CONFLICT errors
+        deduped: dict[tuple[str, str], Product] = {}
+        for p in products:
+            deduped[(p.source.value, p.external_id)] = p
+
+        # Group by exact key set so PostgREST never raises PGRST102 (All object keys must match)
+        buckets: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        for p in deduped.values():
+            data = p.model_dump(mode="json", exclude={"text_embedding", "image_embedding"})
+            if p.text_embedding is not None:
+                data["text_embedding"] = p.text_embedding
+            if p.image_embedding is not None:
+                data["image_embedding"] = p.image_embedding
+            key_sig = tuple(sorted(data.keys()))
+            buckets.setdefault(key_sig, []).append(data)
+
+        batch_size = 100
+
+        def _write() -> int:
+            written = 0
+            for rows in buckets.values():
+                for i in range(0, len(rows), batch_size):
+                    chunk = rows[i : i + batch_size]
+                    self._client.table("products").upsert(chunk, on_conflict="source,external_id").execute()
+                    written += len(chunk)
+            return written
+
+        return await asyncio.to_thread(_write)
+
+    async def search_products(
+        self,
+        query_terms: list[str],
+        category: str | None = None,
+        sources: list[ProductSource] | None = None,
+        exclude_sources: list[ProductSource] | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        query_embedding: list[float] | None = None,
+        limit: int = 80,
+    ) -> list[Product]:
+        query_text = " ".join(query_terms).strip()
+
+        def _query():
+            rpc_params = {
+                "query_text": query_text,
+                "query_embedding": query_embedding,
+                "filter_category": category,
+                "filter_sources": [s.value for s in sources] if sources else None,
+                "price_min": price_min,
+                "price_max": price_max,
+                "match_count": limit,
+            }
+            return self._client.rpc("hybrid_search_products", rpc_params).execute()
+
+        try:
+            res = await asyncio.to_thread(_query)
+            items = [self._dict_to_product(r) for r in (res.data or [])]
+        except Exception as exc:
+            logger.warning("Supabase hybrid_search_products RPC failed (%s); falling back to table filter", exc)
+
+            def _fallback():
+                q = self._client.table("products").select("*")
+                if category:
+                    q = q.eq("category", category)
+                if sources:
+                    q = q.in_("source", [s.value for s in sources])
+                if price_min is not None:
+                    q = q.gte("price", price_min)
+                if price_max is not None:
+                    q = q.lte("price", price_max)
+                return q.limit(limit).execute()
+
+            res = await asyncio.to_thread(_fallback)
+            items = [self._dict_to_product(r) for r in (res.data or [])]
+
+        if exclude_sources:
+            excluded = set(exclude_sources)
+            items = [p for p in items if p.source not in excluded]
+        return items
+
+    async def get_product(self, product_id: str) -> Product | None:
+        def _get():
+            return self._client.table("products").select("*").eq("id", product_id).maybe_single().execute()
+
+        res = await asyncio.to_thread(_get)
+        return self._dict_to_product(res.data) if res and res.data else None
+
+    async def get_products_by_ids(self, product_ids: list[str]) -> list[Product]:
+        if not product_ids:
+            return []
+
+        def _get():
+            return self._client.table("products").select("*").in_("id", product_ids).execute()
+
+        res = await asyncio.to_thread(_get)
+        return [self._dict_to_product(r) for r in (res.data or [])]
+
+    async def count_products(self) -> int:
+        def _count():
+            return self._client.table("products").select("id", count="exact").limit(1).execute()
+
+        res = await asyncio.to_thread(_count)
+        return int(res.count or 0)
+
+    async def upsert_product_group(self, group: ProductGroup) -> None:
+        data = group.model_dump(mode="json")
+
+        def _write():
+            return self._client.table("product_groups").upsert(data, on_conflict="id").execute()
+
+        await asyncio.to_thread(_write)
+
+    async def get_product_group(self, group_id: str) -> ProductGroup | None:
+        def _get():
+            return self._client.table("product_groups").select("*").eq("id", group_id).maybe_single().execute()
+
+        res = await asyncio.to_thread(_get)
+        return ProductGroup.model_validate(res.data) if res and res.data else None
+
+    async def record_event(
+        self,
+        event_type: str,
+        payload: dict[str, Any],
+        user_id: str | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        def _write():
+            return (
+                self._client.table("events")
+                .insert(
+                    {
+                        "user_id": user_id,
+                        "session_id": session_id,
+                        "type": event_type,
+                        "payload": payload,
+                    }
+                )
+                .execute()
+            )
+
+        await asyncio.to_thread(_write)
+
+    async def get_event_summary(self) -> dict[str, Any]:
+        def _fetch():
+            return self._client.table("events").select("type,payload").limit(5000).execute()
+
+        res = await asyncio.to_thread(_fetch)
+        counts: dict[str, int] = {}
+        latencies: list[int] = []
+        costs: list[int] = []
+        for row in res.data or []:
+            t = row["type"]
+            counts[t] = counts.get(t, 0) + 1
+            data = row.get("payload") or {}
+            if "latency_ms" in data:
+                latencies.append(int(data["latency_ms"]))
+            if "estimated_cost_vnd" in data:
+                costs.append(int(data["estimated_cost_vnd"]))
+        searches = counts.get("search", 0)
+        click_outs = counts.get("click_out", 0)
+        return {
+            "counts": counts,
+            "ctr_percent": round((click_outs / searches) * 100, 2) if searches else 0.0,
+            "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
+            "avg_cost_vnd": round(sum(costs) / len(costs), 1) if costs else 0.0,
+        }
+
+
+def build_catalog_repository(settings: Settings) -> CatalogRepository:
+    if settings.uses_supabase:
+        try:
+            return SupabaseCatalogRepo(
+                url=settings.supabase_url,
+                service_role_key=settings.supabase_service_role_key,
+            )
+        except Exception as exc:
+            logger.warning("Could not initialize SupabaseCatalogRepo (%s); using local SQLite.", exc)
+    return LocalSQLiteCatalogRepo(settings.resolved_sqlite_path)

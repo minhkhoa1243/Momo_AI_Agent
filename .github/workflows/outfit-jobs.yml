@@ -1,0 +1,83 @@
+# Role C Cloud Jobs (aligned with services/agent + Role B's "Cloud Catalog Sync").
+# Also runs hourly 24h retention cleanup for private `user-uploads` bucket (NĐ 356/2025).
+name: Outfit jobs (C)
+
+on:
+  workflow_run:
+    workflows: ["Cloud Catalog Sync"]
+    types: [completed]
+  schedule:
+    # Hourly privacy cleanup for `user-uploads` photos older than 24h
+    - cron: "15 * * * *"
+  workflow_dispatch:
+    inputs:
+      job:
+        type: choice
+        options:
+          - embed_images
+          - generate_mannequins
+          - prerender_demo
+          - benchmark_render
+          - eval_decompose
+          - cleanup_uploads
+        default: embed_images
+      args:
+        type: string
+        default: ""
+        description: "vd: --source supabase --limit 500 | --ai --force | --runs 3"
+
+jobs:
+  cleanup-uploads:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.job == 'cleanup_uploads')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/agent
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra cloud
+      - run: uv run python -m app.jobs.outfit.cleanup_uploads --max-age-hours 24
+
+  run-outfit-job:
+    if: |
+      (github.event_name == 'workflow_dispatch' && inputs.job != 'cleanup_uploads') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: services/agent
+    env:
+      STORAGE_PROVIDER: supabase
+      JOB_STORE: upstash
+      PRODUCT_SEARCH: b_pipeline
+      IMAGE_EMBEDDER: clip
+      BG_REMOVER: rembg
+      RENDER_PROVIDERS: nano_banana,fashn
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+      UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+      GEMINI_VISION_MODEL: ${{ vars.GEMINI_VISION_MODEL }}
+      GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL }}
+      FASHN_API_KEY: ${{ secrets.FASHN_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install cloud + ML extras (torch CPU / OpenCLIP / rembg)
+        run: uv sync --extra cloud --extra ml
+      - name: Run outfit job
+        shell: bash
+        run: |
+          set -euo pipefail
+          JOB="${{ inputs.job || 'embed_images' }}"
+          ARGS="${{ inputs.args }}"
+          if [ "$JOB" = "embed_images" ] && [ -z "$ARGS" ]; then ARGS="--source supabase --limit 2000"; fi
+          uv run python -m app.jobs.outfit.$JOB $ARGS | tee "$GITHUB_STEP_SUMMARY"

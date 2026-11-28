@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import math
+import re
+from datetime import UTC, datetime
+
+from app.providers.database import normalize_vi
+from app.schemas.intent import ChipType, ParsedIntent
+from app.schemas.product import Product, ProductCard
+
+# Overview §3.3 Bayesian rating prior
+BAYESIAN_C = 20.0
+BAYESIAN_M = 4.5
+RELEVANCE_THRESHOLD = 0.35
+
+# Color keyword synonyms so Vietnamese product titles match canonical English colors (B + C)
+COLOR_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "olive": ("reu", "olive", "xanh reu"),
+    "black": ("den", "black"),
+    "white": ("trang", "white"),
+    "beige": ("be", "kem", "beige", "cream"),
+    "cream": ("kem", "cream", "ivory", "beige"),
+    "grey": ("xam", "ghi", "grey", "gray"),
+    "gray": ("xam", "ghi", "grey", "gray"),
+    "brown": ("nau", "brown"),
+    "navy": ("navy", "xanh than"),
+    "denim": ("denim", "xanh denim", "jean", "jeans"),
+    "blue": ("xanh", "blue", "denim"),
+    "green": ("xanh la", "green", "mint"),
+    "red": ("do", "red"),
+    "pink": ("hong", "pink"),
+    "yellow": ("vang", "yellow"),
+    "orange": ("cam", "orange"),
+    "purple": ("tim", "purple"),
+}
+
+
+# Core garment subtype tokens — matched on whole-word boundaries so e.g. "mu" never matches "muon"/"mua"
+SUBTYPE_TOKENS = {
+    "bomber",
+    "hoodie",
+    "blazer",
+    "cardigan",
+    "denim",
+    "polo",
+    "thun",
+    "so mi",
+    "linen",
+    "jean",
+    "jeans",
+    "cargo",
+    "short",
+    "shorts",
+    "chan vay",
+    "quan tay",
+    "midi",
+    "sneaker",
+    "sneakers",
+    "loafer",
+    "boots",
+    "boot",
+    "tote",
+    "balo",
+    "kinh",
+    "that lung",
+    "mu",
+}
+
+_SUBTYPE_EQUIV: dict[str, tuple[str, ...]] = {
+    "jean": ("jean", "jeans"),
+    "jeans": ("jean", "jeans"),
+    "short": ("short", "shorts"),
+    "shorts": ("short", "shorts"),
+    "sneaker": ("sneaker", "sneakers"),
+    "sneakers": ("sneaker", "sneakers"),
+    "boot": ("boot", "boots"),
+    "boots": ("boot", "boots"),
+}
+
+
+def _pad_tokens(text: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9]+", " ", normalize_vi(text)).strip()
+    return f" {cleaned} " if cleaned else " "
+
+
+def compute_chip_weights(chips: list[ChipType]) -> tuple[float, float, float]:
+    """
+    Returns (w_price, w_rating, w_sold) summing to 1.0 (Overview §3.2 & §3.3).
+    """
+    if not chips:
+        return (0.34, 0.33, 0.33)
+
+    wp, wr, ws = 0.12, 0.12, 0.12
+    for chip in chips:
+        if chip in (ChipType.CHEAPEST, ChipType.PREMIUM):
+            wp += 0.64
+        elif chip == ChipType.TOP_RATED:
+            wr += 0.64
+        elif chip == ChipType.BEST_SELLING:
+            ws += 0.64
+
+    total = wp + wr + ws
+    return (wp / total, wr / total, ws / total)
+
+
+def compute_relevance(product: Product, intent: ParsedIntent) -> float:
+    """
+    Step 1 — Mandatory Relevance Gate R in [0, 1] (Overview §3.3).
+    Ticking 'cheapest' must NEVER push a wrong category or wrong gender item to the top.
+    """
+    title_norm = normalize_vi(product.title)
+    brand_norm = normalize_vi(product.brand or "")
+    attr_blob = normalize_vi(" ".join(str(v) for v in product.attributes.values() if v is not None))
+    full_blob = f"{title_norm} {brand_norm} {attr_blob}"
+    padded_blob = _pad_tokens(full_blob)
+
+    # Hard category gate
+    if intent.category and product.category.lower() != intent.category.lower():
+        return 0.0
+
+    # Hard gender mismatch gate (unisex matches both male & female)
+    prod_gender = str(product.attributes.get("gender") or "").lower()
+    if intent.gender in ("male", "female") and prod_gender in ("male", "female") and prod_gender != intent.gender:
+        return 0.0
+
+    # Hard brand gate when explicitly requested
+    if intent.brand and normalize_vi(intent.brand) not in full_blob:
+        return 0.0
+
+    # Hard subtype gate (whole-word boundaries so "mu" never matches "muon"/"mua", "short" ignores "short sleeve")
+    padded_query = _pad_tokens(intent.raw_query).replace(" short sleeve ", " ")
+    required_subtypes = [st for st in SUBTYPE_TOKENS if f" {st} " in padded_query]
+    if required_subtypes:
+        matches_any = any(
+            any(f" {eq} " in padded_blob for eq in _SUBTYPE_EQUIV.get(st, (st,))) for st in required_subtypes
+        )
+        if not matches_any:
+            return 0.0
+
+    score = 0.35 if (intent.category and product.category.lower() == intent.category.lower()) else 0.15
+
+    # Keyword matching on title + attributes
+    keywords = [normalize_vi(k) for k in [*intent.keywords_vi, *intent.keywords_en] if k and len(k.strip()) >= 2]
+    if keywords:
+        token_set = {tok for kw in keywords for tok in kw.split() if len(tok) >= 2}
+        # Remove generic modifier words that are handled separately
+        generic = {"nam", "nu", "unisex", "men", "women", "mau", "ao", "quan", "giay", "tui"}
+        specific_tokens = [t for t in token_set if t not in generic]
+        if specific_tokens:
+            matched = sum(1 for t in specific_tokens if t in full_blob)
+            ratio = matched / len(specific_tokens)
+            score += 0.45 * ratio
+            # Penalize heavily if zero specific item tokens match (e.g. searching "bomber" shouldn't return "cardigan")
+            if matched == 0:
+                score *= 0.4
+        else:
+            score += 0.30
+    else:
+        score += 0.30
+
+    # Attribute bonuses
+    if intent.gender:
+        if prod_gender == intent.gender:
+            score += 0.08
+        elif prod_gender == "unisex":
+            score += 0.04
+
+    if intent.color:
+        syns = COLOR_SYNONYMS.get(intent.color, (intent.color,))
+        prod_color = str(product.attributes.get("color") or "").lower()
+        color_blob = padded_blob.replace(" thoi trang ", " ")
+        if prod_color in syns or any(f" {s} " in color_blob for s in syns):
+            score += 0.10
+        else:
+            score -= 0.08
+
+    if intent.material and normalize_vi(intent.material) in full_blob:
+        score += 0.06
+
+    if intent.brand and normalize_vi(intent.brand) in full_blob:
+        score += 0.08
+
+    return max(0.0, min(1.0, round(score, 4)))
+
+
+def build_why_recommended(product: Product, intent: ParsedIntent) -> str:
+    """Strictly factual recommendation line built only from verified source fields (Overview §3.5)."""
+    parts: list[str] = []
+    if product.rating and product.rating_count > 0:
+        parts.append(f"{product.rating:.1f}★ ({product.rating_count:,} đánh giá)".replace(",", "."))
+    if product.sold_count >= 100:
+        parts.append(f"đã bán {product.sold_count:,}".replace(",", "."))
+    if product.shop_badge:
+        parts.append(product.shop_badge)
+    if intent.price_max and product.price <= intent.price_max:
+        parts.append(f"trong ngân sách ≤ {intent.price_max // 1000}k")
+    if not parts:
+        parts.append(f"Phù hợp từ {product.shop_name}")
+    return " · ".join(parts[:3])
+
+
+class RankingEngine:
+    """
+    B8: Two-stage Relevance Gate + Multi-criteria Bayesian/Chip Ranking Engine (Overview §3.3).
+    """
+
+    def rank(
+        self,
+        products: list[Product],
+        intent: ParsedIntent,
+        relevance_threshold: float = RELEVANCE_THRESHOLD,
+        sort_by: str = "relevance",
+    ) -> list[ProductCard]:
+        # Step 1: Hard price & source filter + Mandatory Relevance Gate
+        relevant: list[tuple[Product, float]] = []
+        for p in products:
+            if intent.include_sources and p.source not in intent.include_sources:
+                continue
+            if intent.exclude_sources and p.source in intent.exclude_sources:
+                continue
+            if intent.price_min is not None and p.price < intent.price_min:
+                continue
+            if intent.price_max is not None and p.price > intent.price_max:
+                continue
+
+            rel = compute_relevance(p, intent)
+            if rel >= relevance_threshold:
+                relevant.append((p, rel))
+
+        if not relevant:
+            return []
+
+        # Compute normalization bounds + per-category Bayesian prior m (Review #10 / Overview §3.3)
+        prices = [p.price for p, _ in relevant]
+        min_price, max_price = min(prices), max(prices)
+        price_span = max(1, max_price - min_price)
+        max_sold = max(1, max(p.sold_count for p, _ in relevant))
+        log_max_sold = math.log1p(max_sold)
+
+        cat_ratings: dict[str, list[float]] = {}
+        for p, _ in relevant:
+            if p.rating is not None and p.rating_count > 0:
+                cat_ratings.setdefault(p.category.lower(), []).append(p.rating)
+        category_priors: dict[str, float] = {
+            cat: max(3.8, min(4.9, sum(vals) / len(vals))) for cat, vals in cat_ratings.items() if len(vals) >= 3
+        }
+
+        wp, wr, ws = compute_chip_weights(intent.chips)
+        is_premium = ChipType.PREMIUM in intent.chips
+        now = datetime.now(UTC)
+
+        cards: list[ProductCard] = []
+        for p, rel in relevant:
+            # S_price in [0, 1]
+            norm_price = (p.price - min_price) / price_span
+            if is_premium:
+                s_price = 0.65 * norm_price + (0.35 if p.is_official_shop else 0.0)
+            else:
+                # Default & cheapest prefer lower price
+                s_price = 1.0 - norm_price
+
+            # Bayesian adjusted rating using per-category prior m (fallback BAYESIAN_M = 4.5)
+            n = p.rating_count
+            prior_m = category_priors.get(p.category.lower(), BAYESIAN_M)
+            rating_val = p.rating if p.rating is not None else prior_m
+            bayesian_rating = ((BAYESIAN_C * prior_m) + (rating_val * n)) / (BAYESIAN_C + n)
+            s_rating = max(0.0, min(1.0, (bayesian_rating - 3.5) / 1.5))
+
+            # Log-scaled sold count in [0, 1]
+            s_sold = math.log1p(max(0, p.sold_count)) / log_max_sold if log_max_sold > 0 else 0.0
+
+            # Overview §3.3 core formula: score = R * (w_p * S_price + w_r * S_rating + w_s * S_sold)
+            final_score = round(rel * (wp * s_price + wr * s_rating + ws * s_sold), 4)
+
+            fetched = p.fetched_at if p.fetched_at.tzinfo else p.fetched_at.replace(tzinfo=UTC)
+            updated_mins = max(0, int((now - fetched).total_seconds() // 60))
+
+            cards.append(
+                ProductCard(
+                    id=p.id,
+                    source=p.source,
+                    external_id=p.external_id,
+                    title=p.title,
+                    brand=p.brand,
+                    category=p.category,
+                    price=p.price,
+                    original_price=p.original_price,
+                    currency=p.currency,
+                    rating=p.rating,
+                    rating_count=p.rating_count,
+                    sold_count=p.sold_count,
+                    shop_name=p.shop_name,
+                    shop_badge=p.shop_badge,
+                    url=p.url,
+                    affiliate_url=p.affiliate_url,
+                    images=p.images,
+                    attributes=p.attributes,
+                    why_recommended=build_why_recommended(p, intent),
+                    relevance_score=rel,
+                    final_score=final_score,
+                    fetched_at=fetched,
+                    updated_minutes_ago=updated_mins,
+                )
+            )
+
+        if sort_by == "price_asc":
+            cards.sort(key=lambda c: (c.price, -c.final_score))
+        elif sort_by == "price_desc":
+            cards.sort(key=lambda c: (-c.price, -c.final_score))
+        elif sort_by == "rating":
+            cards.sort(key=lambda c: (-(c.rating or 0.0), -c.rating_count))
+        elif sort_by == "sold":
+            cards.sort(key=lambda c: (-c.sold_count, -c.final_score))
+        else:
+            cards.sort(key=lambda c: (-c.final_score, -c.sold_count))
+
+        return cards

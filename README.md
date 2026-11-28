@@ -1,36 +1,88 @@
-# MOMO AI Agent — Mục lục tài liệu
+# MOMO AI Agent — Monorepo & Mục lục tài liệu
 
-Trợ lý mua sắm dạng chat. Hai tính năng chính:
-1. Tìm sản phẩm trên nhiều sàn và so sánh giá.
-2. Phối outfit từ ảnh mẫu, rồi xem thử trên hình nhân.
+Trợ lý mua sắm thời trang dạng chat (Non-Affiliate-First). Hai tính năng chính:
+1. Tìm sản phẩm đa nguồn (Tiki + 18+ Local Brand VN + Google Shopping/Web Extractor) và so sánh giá.
+2. Phối outfit từ ảnh mẫu, shuffle combo trong ngân sách, rồi mặc thử trên hình nhân theo số đo.
 
-Đội 3 người: A làm web, B làm agent và dữ liệu, C làm ảnh và outfit.
+Đội 3 người: **A** làm web/tài khoản (Next.js + Supabase Auth), **B** làm agent/dữ liệu/cloud (FastAPI), **C** làm ảnh/hình nhân/outfit (tích hợp trực tiếp trong cùng service `services/agent/`).
+
+---
 
 ## Đọc theo thứ tự
 
 | # | Tài liệu | Nội dung | Dành cho |
 | --- | --- | --- | --- |
-| — | `Overview.docx` | Đặc tả sản phẩm (P0/P1, kiến trúc 4 lớp, ngân sách AI, rủi ro, kinh doanh) | Cả đội |
-| — | `Phân công.docx` | Việc của A, B, C, kèm hạn và phụ thuộc | Cả đội |
+| — | `docs-word/Overview.docx` | Đặc tả sản phẩm (P0/P1, kiến trúc 4 lớp, ngân sách AI, rủi ro, kinh doanh) | Cả đội |
+| — | `docs-word/Phân công.docx` | Việc của A, B, C, kèm hạn và phụ thuộc | Cả đội |
 | — | [ARCHITECTURE.md](ARCHITECTURE.md) | Kiến trúc chung, công cụ, CI/CD, hợp đồng giữa các phần, lịch ghép | Cả đội |
-| 00–02 | `00 - … Docs Hub.pdf`, `01 - Pipeline & Ranking…pdf`, `02 - Hybrid Ingestion…pdf` | Tài liệu B viết về agent đã build | Cả đội |
-| 03 | [03 - Phân tích vai trò B.md](03%20-%20Phân%20tích%20vai%20trò%20B.md) | Phân tích, rà soát và câu hỏi cho phần của B; hợp đồng B ↔ C | B, C |
-| 04 | [04 - Kiến trúc & Framework vai trò C.md](04%20-%20Kiến%20trúc%20&%20Framework%20vai%20trò%20C.md) | Kiến trúc, từng pipeline, API, debug, ghép repo, cải tiến, kết quả rà soát | C (và A cho API) |
-| — | [role-c-outfit/README.md](role-c-outfit/README.md) | **Hướng dẫn cài và chạy** code của C | C |
+| 00–02 | `document/00…02*.pdf` | Tài liệu B viết về pipeline tìm kiếm, xếp hạng và kiến trúc lai | Cả đội |
+| 03 | [docs-word/03 - Phân tích vai trò B.md](docs-word/03%20-%20Phân%20tích%20vai%20trò%20B.md) | Phân tích, rà soát và câu hỏi cho phần của B; hợp đồng B ↔ C | B, C |
+| 04 | [docs-word/04 - Kiến trúc & Framework vai trò C.md](docs-word/04%20-%20Kiến%20trúc%20&%20Framework%20vai%20trò%20C.md) | Kiến trúc, từng pipeline, API, debug, ghép repo của C | C, A, B |
+| 05 | [docs-word/05 - Cloud Handoff & Non-Affiliate Connectors.md](docs-word/05%20-%20Cloud%20Handoff%20&%20Non-Affiliate%20Connectors.md) | **Trả lời checklist 03 §7, danh sách 20+ connector không cần affiliate đã kiểm chứng, và hướng dẫn bàn giao Cloud cho C** | **B ↔ C** |
+| — | [services/agent/README.md](services/agent/README.md) | **Hướng dẫn đầy đủ cài đặt, chạy local, Non-Affiliate Connectors, deploy Railway/Supabase/Upstash và bàn giao cho A & C** | **B, C, A** |
+| — | [contracts/openapi.yaml](contracts/openapi.yaml) | Hợp đồng API thống nhất A ↔ (B + C) | Cả đội |
+| — | [role-c-outfit/README.md](role-c-outfit/README.md) | Bản standalone gốc của C (giữ nguyên tham chiếu; code đã ghép vào `services/agent/`) | C |
 
-Bản Word của các file `.md` nằm trong [`docs-word/`](docs-word/). Sửa `.md` xong thì xuất lại bằng lệnh:
+Bản Word của các file `.md` nằm trong [`docs-word/`](docs-word/). Xuất lại bằng lệnh:
 
 ```bash
-uv run --no-project --with python-docx python tools/md2docx.py docs-word ARCHITECTURE.md "03 - Phân tích vai trò B.md" "04 - Kiến trúc & Framework vai trò C.md"
+uv run --no-project --with python-docx python tools/md2docx.py docs-word ARCHITECTURE.md "docs-word/03 - Phân tích vai trò B.md" "docs-word/04 - Kiến trúc & Framework vai trò C.md" "docs-word/05 - Cloud Handoff & Non-Affiliate Connectors.md"
 ```
 
-## Chạy nhanh phần của C
+---
+
+## Cấu trúc Repo Thống Nhất (B + C trong 1 FastAPI service)
+
+```text
+Momo_AI_Agent/
+├── contracts/
+│   ├── openapi.yaml                   # Hợp đồng API thống nhất B (search/chat) + C (outfit/mannequins)
+│   └── mock_responses.json            # Mock SSE cho A dev song song
+├── eval/
+│   ├── eval_queries.json              # G3: 30 câu truy vấn kiểm thử (VN + EN)
+│   └── outfits/                       # G3: 5 ảnh outfit mẫu + expected.json
+├── supabase/migrations/
+│   ├── 001_init_products_and_events.sql  # B3: products (768d text + 512d image), product_groups, events, hybrid_search RPC
+│   └── 002_outfit.sql                    # C2/C5: mannequins, outfits, wardrobe_items, buckets outfit-public & user-uploads
+├── .github/workflows/
+│   ├── ci.yml                         # Ruff + Pytest cho cả B và C trên mỗi push/PR
+│   ├── sync-catalog.yml               # "Cloud Catalog Sync" (6h/lần) — nạp kho không cần affiliate
+│   └── outfit-jobs.yml                # Tự chạy C5 embed_images sau khi sync xong + dọn user-uploads mỗi giờ
+├── services/agent/                    # Service FastAPI duy nhất deploy lên Railway (B + C)
+│   ├── app/
+│   │   ├── api/                       # /health, /v1/chat/stream (SSE), /v1/search, /v1/products/*, /v1/extract/url, /v1/outfit/alternatives
+│   │   ├── connectors/                # Non-affiliate: IndexedCatalog, Tiki, Haravan/Sapo/Shopify (16+ brands), WooCommerce, Yody, Serper, AgenticWebExtractor
+│   │   ├── pipeline/                  # IntentParser, ParallelSearch, Ranking (per-cat Bayesian), PriceCompare (+ C5 cosine), Orchestrator (+ SSE error)
+│   │   ├── outfit/                    # Module Role C đã tích hợp + BPipelineProductSearch nối thẳng vào B
+│   │   ├── providers/                 # Gemini (gemini-embedding-001 768d), Supabase/SQLite, Upstash/Memory, Langfuse
+│   │   └── jobs/                      # sync_catalog, seed_demo, bootstrap_cloud, outfit/* (embed_images, generate_mannequins, prerender_demo, cleanup_uploads)
+│   ├── tests/                         # Bộ test thống nhất (B + C)
+│   ├── Dockerfile                     # Python 3.12 + fonts-dejavu-core (không cài ml/crawler)
+│   └── railway.toml                   # Deploy always-on trên Railway
+└── role-c-outfit/                     # Bản standalone gốc của C (giữ nguyên để không xung đột nhánh của C)
+```
+
+---
+
+## Chạy nhanh Service Thống Nhất (B + C, 0 API key)
 
 ```bash
-cd role-c-outfit
+cd services/agent
 uv sync --extra dev
-uv run pytest -q                                   # 15 test
-uv run uvicorn app.main:app --reload --port 8001   # http://localhost:8001/docs
+uv run pytest -v                                   # Chạy toàn bộ test B + C + tích hợp BPipelineProductSearch
+uv run ruff check app tests                        # Lint
+uv run uvicorn app.main:app --reload --port 8000   # http://localhost:8000/docs
 ```
 
-Chi tiết: [role-c-outfit/README.md](role-c-outfit/README.md).
+- **Health (cả B + C):** `http://localhost:8000/health`
+- **Outfit provider config:** `http://localhost:8000/v1/outfit/config`
+- **Kiểm tra & bootstrap Cloud (Supabase + Upstash + Gemini):**
+  ```bash
+  uv run --extra cloud python -m app.jobs.bootstrap_cloud --seed --init-mannequins
+  ```
+- **Đồng bộ kho thật không cần Affiliate:**
+  ```bash
+  uv run python -m app.jobs.sync_catalog --include-demo --sync-all-public
+  ```
+
+Chi tiết kiến trúc Non-Affiliate Connectors và hướng dẫn bàn giao Cloud cho vai trò C xem tại [05 - Cloud Handoff & Non-Affiliate Connectors.md](docs-word/05%20-%20Cloud%20Handoff%20&%20Non-Affiliate%20Connectors.md).

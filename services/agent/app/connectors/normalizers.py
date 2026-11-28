@@ -1,0 +1,431 @@
+"""Canonical fashion attribute normalizers shared across Role B connectors and Role C outfit rules.
+
+Keys match Role C's `app/outfit/colors.py` (16 English color keys) and `app/outfit/rules.py`
+(5 formality style keys: sporty, street, casual, smart_casual, formal) so synced catalog
+products plug directly into outfit composition without translation mismatches.
+"""
+
+from __future__ import annotations
+
+import re
+
+from app.providers.database import normalize_vi
+
+CANONICAL_COLORS: frozenset[str] = frozenset(
+    {
+        "black",
+        "white",
+        "gray",
+        "beige",
+        "cream",
+        "navy",
+        "denim",
+        "brown",
+        "olive",
+        "green",
+        "blue",
+        "red",
+        "pink",
+        "yellow",
+        "orange",
+        "purple",
+    }
+)
+
+CANONICAL_STYLES: frozenset[str] = frozenset({"sporty", "street", "casual", "smart_casual", "formal"})
+
+_COLOR_ALIASES: dict[str, str] = {
+    "grey": "gray",
+    "charcoal": "gray",
+    "silver": "gray",
+    "ivory": "cream",
+    "khaki": "beige",
+    "sand": "beige",
+    "camel": "brown",
+    "tan": "brown",
+    "maroon": "red",
+    "burgundy": "red",
+    "wine": "red",
+    "lavender": "purple",
+    "violet": "purple",
+    "mint": "green",
+    "moss": "olive",
+    "army": "olive",
+}
+
+# Accented Vietnamese whole-word color patterns (avoids homograph collisions:
+# "trắng" != "thời trang", "đen" != "đến", "hồng" != "chống/không", "đỏ" != "đồ", "tím" != "tìm", "cát" != "cắt").
+_ACCENTED_VI_COLORS: list[tuple[str, tuple[str, ...]]] = [
+    ("olive", ("xanh rêu", "màu rêu", "rêu")),
+    ("navy", ("xanh navy", "xanh than", "xanh đen")),
+    ("denim", ("xanh denim",)),
+    ("cream", ("trắng kem", "màu kem", "kem")),
+    ("beige", ("màu be", "be nhạt", "be đậm", "màu cát")),
+    ("black", ("màu đen", "đen tuyền", "đen")),
+    ("white", ("màu trắng", "trắng")),
+    ("gray", ("màu xám", "xám", "màu ghi")),
+    ("brown", ("màu nâu", "nâu")),
+    ("green", ("xanh lá", "xanh ngọc", "xanh lục")),
+    ("blue", ("xanh dương", "xanh nhạt", "xanh đậm", "xanh da trời", "xanh biển")),
+    ("red", ("màu đỏ", "đỏ đô", "đỏ đậm", "đỏ tươi", "đỏ")),
+    ("pink", ("màu hồng", "hồng")),
+    ("yellow", ("màu vàng", "vàng")),
+    ("orange", ("màu cam", "cam đất", "cam cháy")),
+    ("purple", ("màu tím", "tím")),
+]
+
+# Token-padded accentless Vietnamese explicit phrases + English exact color tokens.
+_PADDED_COLORS: list[tuple[str, tuple[str, ...]]] = [
+    ("olive", (" xanh reu ", " mau reu ", " olive ", " army ", " moss ")),
+    ("navy", (" xanh navy ", " navy ", " xanh than ", " xanh den ")),
+    ("denim", (" xanh denim ", " denim ", " wash blue ", " indigo ")),
+    ("cream", (" mau kem ", " trang kem ", " cream ", " ivory ")),
+    ("beige", (" mau be ", " beige ", " be nhat ", " be dam ", " mau cat ", " sand ", " camel ")),
+    ("black", (" mau den ", " black ", " wash black ", " jet black ")),
+    ("white", (" mau trang ", " white ", " off white ")),
+    ("gray", (" mau xam ", " mau ghi ", " grey ", " gray ", " washed grey ", " washed gray ", " charcoal ")),
+    ("brown", (" mau nau ", " brown ", " chocolate ", " mocha ", " tan ")),
+    ("green", (" xanh la ", " green ", " mint ", " emerald ")),
+    ("blue", (" xanh duong ", " xanh nhat ", " xanh dam ", " xanh da troi ", " blue ", " sky blue ", " cobalt ")),
+    ("red", (" mau do ", " do do ", " do dam ", " do tuoi ", " red ", " burgundy ", " maroon ", " wine ")),
+    ("pink", (" mau hong ", " pink ", " pastel pink ", " rose ")),
+    ("yellow", (" mau vang ", " yellow ", " mustard ")),
+    ("orange", (" mau cam ", " orange ", " terracotta ")),
+    ("purple", (" mau tim ", " purple ", " violet ", " lavender ")),
+]
+
+_STYLE_ALIASES: dict[str, str] = {
+    "sport": "sporty",
+    "athletic": "sporty",
+    "gym": "sporty",
+    "active": "sporty",
+    "streetwear": "street",
+    "hiphop": "street",
+    "oversize": "street",
+    "basic": "casual",
+    "minimal": "casual",
+    "minimalist": "casual",
+    "daily": "casual",
+    "vintage": "casual",
+    "office": "smart_casual",
+    "work": "smart_casual",
+    "cong_so": "smart_casual",
+    "business_casual": "smart_casual",
+    "elegant": "formal",
+    "luxury": "formal",
+    "party": "formal",
+    "suit": "formal",
+}
+
+
+def _pad_ascii(text: str) -> str:
+    """Fold accents and replace punctuation with spaces for exact token/phrase boundary matching."""
+    cleaned = re.sub(r"[^a-z0-9]+", " ", normalize_vi(text)).strip()
+    return f" {cleaned} " if cleaned else " "
+
+
+def _pad_lower(text: str) -> str:
+    """Keep Vietnamese diacritics intact while normalizing punctuation to spaces for boundary matching."""
+    cleaned = re.sub(r"[^\w]+", " ", text.lower(), flags=re.UNICODE).replace("_", " ").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return f" {cleaned} " if cleaned else " "
+
+
+def _match_color(text: str) -> str | None:
+    vi_padded = _pad_lower(text)
+    for key, phrases in _ACCENTED_VI_COLORS:
+        if any(f" {p} " in vi_padded for p in phrases):
+            return key
+    ascii_padded = _pad_ascii(text)
+    for key, patterns in _PADDED_COLORS:
+        if any(p in ascii_padded for p in patterns):
+            return key
+    return None
+
+
+def normalize_color(raw: str | None) -> str | None:
+    """Normalize a raw color name (VN or EN) into one of Role C's 16 canonical color keys."""
+    if not raw:
+        return None
+    norm = normalize_vi(raw)
+    if norm in CANONICAL_COLORS:
+        return norm
+    if norm in _COLOR_ALIASES:
+        return _COLOR_ALIASES[norm]
+    # Also accept bare Vietnamese color names passed directly as a color field (e.g. "den", "trang", "xam")
+    bare_vi = {
+        "den": "black",
+        "trang": "white",
+        "xam": "gray",
+        "ghi": "gray",
+        "be": "beige",
+        "kem": "cream",
+        "nau": "brown",
+        "reu": "olive",
+        "do": "red",
+        "hong": "pink",
+        "vang": "yellow",
+        "cam": "orange",
+        "tim": "purple",
+    }
+    if norm in bare_vi:
+        return bare_vi[norm]
+    return _match_color(raw)
+
+
+def infer_color(text: str, fallback: str | None = None) -> str | None:
+    """Infer canonical English color key from Vietnamese/English product title & tags."""
+    found = _match_color(text)
+    if found:
+        return found
+    return normalize_color(fallback)
+
+
+def normalize_style(raw: str | None, fallback: str = "casual") -> str:
+    """Normalize style into Role C's 5 formality levels: sporty, street, casual, smart_casual, formal."""
+    if not raw:
+        return fallback
+    norm = normalize_vi(raw).replace(" ", "_").replace("-", "_")
+    if norm in CANONICAL_STYLES:
+        return norm
+    if norm in _STYLE_ALIASES:
+        return _STYLE_ALIASES[norm]
+    return fallback
+
+
+def infer_style(text: str, default: str = "casual") -> str:
+    """Infer canonical formality style from Vietnamese/English product title, tags & type."""
+    t = _pad_ascii(text)
+    if any(
+        k in t for k in (" vest ", " suit ", " tuxedo ", " da hoi ", " du tiec ", " formal ", " ca vat ", " cravat ")
+    ):
+        return "formal"
+    if any(
+        k in t
+        for k in (
+            " cong so ",
+            " blazer ",
+            " so mi ",
+            " quan tay ",
+            " loafer ",
+            " oxford ",
+            " polo ",
+            " smart ",
+            " lich lam ",
+            " office ",
+        )
+    ):
+        return "smart_casual"
+    if any(
+        k in t
+        for k in (
+            " the thao ",
+            " chay bo ",
+            " gym ",
+            " running ",
+            " active ",
+            " sport ",
+            " sporty ",
+            " chong uv ",
+            " excool ",
+            " tap luyen ",
+        )
+    ):
+        return "sporty"
+    if any(
+        k in t
+        for k in (
+            " streetwear ",
+            " oversize ",
+            " oversized ",
+            " boxy ",
+            " cargo ",
+            " hoodie ",
+            " bomber ",
+            " washed ",
+            " graphic ",
+            " jort ",
+            " street ",
+        )
+    ):
+        return "street"
+    return normalize_style(default)
+
+
+def infer_category(text: str, fallback: str = "tops") -> str:
+    """Infer canonical 7-category value shared by Role B and Role C using token-boundary matching."""
+    t = _pad_ascii(text)
+    # Remove known false-positive modifiers before category classification
+    t_clean = t.replace(" short sleeve ", " ").replace(" cao cap ", " ").replace(" cap cao ", " ")
+
+    if any(
+        k in t_clean
+        for k in (
+            " bomber ",
+            " ao khoac ",
+            " khoac ",
+            " jacket ",
+            " hoodie ",
+            " blazer ",
+            " cardigan ",
+            " coat ",
+            " mang to ",
+            " gile ",
+            " windbreaker ",
+            " varsity ",
+            " parka ",
+            " trench ",
+        )
+    ):
+        return "outerwear"
+    if any(
+        k in t_clean
+        for k in (
+            " chan vay ",
+            " skirt ",
+            " quan jean ",
+            " quan jeans ",
+            " quan tay ",
+            " quan cargo ",
+            " quan short ",
+            " quan kaki ",
+            " quan dai ",
+            " quan ngan ",
+            " quan au ",
+            " quan ong ",
+            " quan ",
+            " jeans ",
+            " trouser ",
+            " trousers ",
+            " pants ",
+            " jort ",
+            " jorts ",
+            " short ",
+            " shorts ",
+        )
+    ):
+        return "bottoms"
+    if any(k in t_clean for k in (" dam ", " vay ", " dress ", " maxi ", " midi ")):
+        return "dresses"
+    if any(
+        k in t_clean
+        for k in (
+            " giay ",
+            " sneaker ",
+            " sneakers ",
+            " loafer ",
+            " loafers ",
+            " boot ",
+            " boots ",
+            " sandal ",
+            " sandals ",
+            " dep ",
+            " shoe ",
+            " shoes ",
+            " oxford ",
+            " derby ",
+            " heel ",
+            " heels ",
+            " flats ",
+        )
+    ):
+        return "shoes"
+    if any(
+        k in t_clean
+        for k in (
+            " tui ",
+            " balo ",
+            " bag ",
+            " bags ",
+            " tote ",
+            " vi da ",
+            " vi nam ",
+            " vi nu ",
+            " clutch ",
+            " crossbody ",
+            " bowler ",
+            " backpack ",
+        )
+    ):
+        return "bags"
+    if any(
+        k in t_clean
+        for k in (
+            " ao ",
+            " shirt ",
+            " shirts ",
+            " polo ",
+            " tee ",
+            " tees ",
+            " so mi ",
+            " thun ",
+            " tank ",
+            " sweatshirt ",
+            " sweater ",
+            " blouse ",
+            " knit ",
+            " longsleeve ",
+            " croptop ",
+            " top ",
+        )
+    ):
+        return "tops"
+    if any(
+        k in t_clean
+        for k in (
+            " kinh mat ",
+            " kinh ",
+            " mu ",
+            " non ",
+            " that lung ",
+            " day lung ",
+            " belt ",
+            " cap ",
+            " hat ",
+            " sunglasses ",
+            " sunglass ",
+            " ca vat ",
+            " khan ",
+            " vo ",
+            " tat ",
+            " socks ",
+        )
+    ):
+        return "accessories"
+    return fallback
+
+
+def infer_gender(text: str, default: str = "unisex") -> str:
+    """Infer male / female / unisex from Vietnamese/English product text."""
+    t = _pad_ascii(text)
+    has_male = any(k in t for k in (" nam ", " men ", " mens ", " male ", " boy ", " quy ong "))
+    has_female = any(
+        k in t
+        for k in (" nu ", " women ", " womens ", " female ", " lady ", " dam ", " vay ", " chan vay ", " blouse ")
+    )
+    if " unisex " in t or (has_male and has_female):
+        return "unisex"
+    if has_female:
+        return "female"
+    if has_male:
+        return "male"
+    return default
+
+
+def infer_material(text: str) -> str | None:
+    """Infer common fashion fabric/material from text."""
+    t = _pad_ascii(text)
+    for mat, kws in (
+        ("cotton", (" cotton ",)),
+        ("linen", (" linen ", " vai dui ", " dui ")),
+        ("denim", (" denim ", " vai bo ", " jean ", " jeans ")),
+        ("leather", (" da bo ", " da that ", " da pu ", " leather ")),
+        ("fleece", (" ni bong ", " ni chan cua ", " fleece ")),
+        ("wool", (" len ", " det kim ", " wool ", " knit ")),
+        ("khaki", (" kaki ", " khaki ")),
+        ("canvas", (" canvas ",)),
+        ("polyester", (" polyester ", " vai du ", " chong nuoc ", " gio ")),
+    ):
+        if any(k in t for k in kws):
+            return mat
+    return None

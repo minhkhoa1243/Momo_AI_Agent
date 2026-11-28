@@ -1,0 +1,433 @@
+openapi: 3.1.0
+info:
+  title: MOMO AI Agent — Unified Backend API Contract (Node BFF ↔ Python Agent B + C)
+  version: 0.2.0
+  description: |
+    API contract thống nhất cho G1 / B9 / C9 giữa:
+    - A (Next.js BFF + Web UI)
+    - B (FastAPI Agent + Non-Affiliate Multi-Source Search + Price Compare + Web Extractor)
+    - C (AI/ML Outfit Studio: Decompose + Compose + Mannequins + Flat-lay + Render + Embeddings)
+
+    Xác thực ở môi trường cloud (`AGENT_API_KEY` đã đặt): mọi endpoint `/v1/*` bắt buộc header
+    `Authorization: Bearer <AGENT_API_KEY>`. `/health` và `/` luôn công khai cho Railway/UptimeRobot.
+servers:
+  - url: http://localhost:8000
+    description: Local unified FastAPI server (Role B + Role C)
+  - url: https://momo-agent.up.railway.app
+    description: Production always-on deployment (Railway)
+
+security:
+  - BearerAuth: []
+
+paths:
+  /health:
+    get:
+      summary: Health check tổng hợp B + C cho Railway / UptimeRobot (B2)
+      security: []
+      responses:
+        "200":
+          description: Service healthy (includes search backend + Role C outfit provider config)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  mode: { type: string, example: cloud }
+                  non_affiliate_mode: { type: boolean, example: true }
+                  auth_enabled: { type: boolean, example: true }
+                  llm_provider: { type: string, example: gemini }
+                  db_backend: { type: string, example: supabase }
+                  cache_backend: { type: string, example: upstash_redis }
+                  enabled_connectors: { type: array, items: { type: string } }
+                  catalog_count: { type: integer, example: 640 }
+                  outfit: { type: object }
+                  uptime_seconds: { type: number }
+
+  /v1/chat/stream:
+    post:
+      summary: Stream câu trả lời chat + thẻ sản phẩm dạng SSE (B9)
+      description: |
+        Trả về `text/event-stream`. Các loại event chuẩn:
+        - `status`: tiến độ từng bước (`parsing_intent`, `searching_sources`)
+        - `intent`: JSON ý định đã bóc tách (B6)
+        - `clarify`: câu hỏi làm rõ tối đa 1 câu kèm chip trả lời nhanh
+        - `products`: top 5–10 thẻ sản phẩm kèm so sánh giá (nếu có) và cảnh báo nguồn timeout
+        - `token`: từng đoạn text tóm tắt/dẫn dắt của agent (không bịa số)
+        - `error`: lỗi giữa stream `{code, message, retryable, trace_id}`
+        - `done`: metadata kết thúc `{latency_ms, estimated_cost_vnd, total_found, trace_id, needs_clarification}`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatStreamRequest"
+      responses:
+        "200":
+          description: Server-Sent Events stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /v1/search:
+    post:
+      summary: Tìm kiếm JSON cho trang "Xem tất cả" (A7) và rerank tức thì khi tick chip
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchRequest"
+      responses:
+        "200":
+          description: Danh sách sản phẩm đã lọc, gom giá và xếp hạng
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+
+  /v1/products/{product_id}:
+    get:
+      summary: Lấy chi tiết 1 sản phẩm (bao gồm attributes & size_chart nếu đã extract)
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Chi tiết sản phẩm
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductCard"
+
+  /v1/products/groups/{group_id}/compare:
+    get:
+      summary: Lấy bảng so sánh giá của cùng một sản phẩm giữa các sàn (B10 + C5)
+      parameters:
+        - name: group_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Danh sách ưu đãi theo sàn sắp từ rẻ nhất
+
+  /v1/extract/url:
+    post:
+      summary: On-demand Agentic Web Extractor (SSRF-hardened + Bearer Auth)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+                save_to_catalog: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Dữ liệu sản phẩm chuẩn hóa kèm bảng size trích xuất bằng Web Agent
+        "400":
+          description: URL bị chặn bởi bộ lọc chống SSRF
+
+  /v1/outfit/alternatives:
+    post:
+      summary: Tool find_alternatives (B11) — tìm ứng viên thay thế từ tủ đồ + kho sản phẩm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FindAlternativesRequest"
+      responses:
+        "200":
+          description: Ứng viên từ tủ đồ cá nhân + từ các sàn
+
+  /v1/outfit/decompose:
+    post:
+      summary: Tách món đồ từ ảnh outfit mẫu bằng Vision LLM (C4)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image_url]
+              properties:
+                image_url: { type: string }
+                gender: { type: string, enum: [male, female, unisex], nullable: true }
+      responses:
+        "200":
+          description: Danh sách GarmentItem kèm bbox, màu chuẩn, style và ảnh cắt
+        "422":
+          description: Không đọc được ảnh
+
+  /v1/outfit/compose:
+    post:
+      summary: Phối & shuffle 3–4 combo hợp màu, hợp dịp, trong ngân sách + flat-lay (C6, C7, B11)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, items: { type: object } }
+                constraints:
+                  type: object
+                  properties:
+                    budget: { type: integer, nullable: true }
+                    occasion: { type: string, enum: [work, casual, date, party, sport], nullable: true }
+                    prefer_wardrobe: { type: boolean, default: false }
+                gender: { type: string, enum: [male, female, unisex], nullable: true }
+                num_combos: { type: integer, default: 3, minimum: 1, maximum: 4 }
+                seed: { type: integer, nullable: true }
+      responses:
+        "200":
+          description: 3–4 combo kèm điểm, lý do tiếng Việt, flatlay_url và tổng giá mua thêm
+
+  /v1/outfit/render:
+    post:
+      summary: Tạo job render combo lên hình nhân (202 Accepted + polling — C8, C10)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mannequin_id]
+              properties:
+                combo_id: { type: string, nullable: true }
+                combo: { type: object, nullable: true }
+                mannequin_id: { type: string, example: male_medium_regular }
+                force: { type: boolean, default: false }
+      responses:
+        "202":
+          description: RenderJob (queued | done nếu trúng cache) + fallback_flatlay_url
+        "404":
+          description: Không tìm thấy combo hoặc mannequin
+
+  /v1/outfit/render/{render_id}:
+    get:
+      summary: Poll tiến độ render (web hỏi mỗi ~2s — C8)
+      parameters:
+        - name: render_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: debug
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: RenderJob với status, step, image_url, fallback_flatlay_url, ai_label
+        "404":
+          description: render_id không tồn tại hoặc đã hết hạn (1 giờ)
+
+  /v1/mannequins:
+    get:
+      summary: Danh sách 24 hình nhân (C2)
+      responses:
+        "200":
+          description: Mảng Mannequin
+
+  /v1/mannequins/match:
+    get:
+      summary: Chọn hình nhân gần nhất từ số đo hoặc size (C3)
+      parameters:
+        - name: gender
+          in: query
+          schema: { type: string, enum: [male, female, unisex] }
+        - name: height_cm
+          in: query
+          schema: { type: number, minimum: 120, maximum: 220 }
+        - name: weight_kg
+          in: query
+          schema: { type: number, minimum: 30, maximum: 200 }
+        - name: size
+          in: query
+          schema: { type: string, enum: [S, M, L, XL] }
+      responses:
+        "200":
+          description: Mannequin khớp nhất
+
+  /v1/outfit/config:
+    get:
+      summary: Xem provider đang kích hoạt của module Outfit (debug cloud)
+      responses:
+        "200":
+          description: Map provider names
+
+  /v1/events:
+    post:
+      summary: Ghi nhận sự kiện (search / click_out / render / share / extract_url) cho Unit Economics (B13, B15)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                user_id: { type: string, nullable: true }
+                session_id: { type: string, nullable: true }
+                type: { type: string, enum: [search, click_out, render, share, extract_url] }
+                payload: { type: object }
+      responses:
+        "201":
+          description: Event recorded
+
+  /v1/metrics/unit-economics:
+    get:
+      summary: Tổng hợp chi phí/lượt & CTR thực tế (nội bộ, yêu cầu Bearer AGENT_API_KEY trên cloud)
+      responses:
+        "200":
+          description: Unit economics summary
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Shared AGENT_API_KEY (required when configured on cloud; open in local dev)
+
+  schemas:
+    ChipType:
+      type: string
+      enum: [cheapest, premium, top_rated, best_selling]
+
+    UserProfileContext:
+      type: object
+      properties:
+        gender: { type: string, enum: [male, female, unisex], nullable: true }
+        height_cm: { type: integer, nullable: true }
+        weight_kg: { type: integer, nullable: true }
+        size: { type: string, enum: [XS, S, M, L, XL, XXL], nullable: true }
+        styles: { type: array, items: { type: string } }
+        default_budget: { type: integer, nullable: true }
+        preferred_sources: { type: array, items: { type: string } }
+
+    ChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+
+    ChatStreamRequest:
+      type: object
+      required: [message]
+      properties:
+        conversation_id: { type: string, nullable: true }
+        user_id: { type: string, nullable: true }
+        message: { type: string }
+        history:
+          type: array
+          items: { $ref: "#/components/schemas/ChatMessage" }
+        previous_intent: { type: object, nullable: true }
+        chips:
+          type: array
+          items: { $ref: "#/components/schemas/ChipType" }
+        price_min: { type: integer, nullable: true }
+        price_max: { type: integer, nullable: true }
+        sources:
+          type: array
+          items: { type: string }
+        locale: { type: string, enum: [vi, en], default: vi }
+        profile: { $ref: "#/components/schemas/UserProfileContext", nullable: true }
+        limit: { type: integer, default: 8, minimum: 1, maximum: 20 }
+
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string }
+        chips:
+          type: array
+          items: { $ref: "#/components/schemas/ChipType" }
+        price_min: { type: integer, nullable: true }
+        price_max: { type: integer, nullable: true }
+        sources: { type: array, items: { type: string } }
+        category: { type: string, nullable: true }
+        gender: { type: string, nullable: true }
+        sort_by: { type: string, enum: [relevance, price_asc, price_desc, rating, sold], default: relevance }
+        group_by_product: { type: boolean, default: true }
+        page: { type: integer, default: 1, minimum: 1 }
+        page_size: { type: integer, default: 20, minimum: 1, maximum: 50 }
+        locale: { type: string, enum: [vi, en], default: vi }
+
+    PriceComparisonOffer:
+      type: object
+      properties:
+        product_id: { type: string }
+        source: { type: string }
+        price: { type: integer }
+        url: { type: string }
+        shop_name: { type: string }
+        shop_badge: { type: string, nullable: true }
+
+    ProductCard:
+      type: object
+      properties:
+        id: { type: string }
+        source: { type: string }
+        external_id: { type: string }
+        title: { type: string }
+        brand: { type: string, nullable: true }
+        category: { type: string }
+        price: { type: integer }
+        original_price: { type: integer, nullable: true }
+        currency: { type: string, default: VND }
+        rating: { type: number, nullable: true }
+        rating_count: { type: integer, default: 0 }
+        sold_count: { type: integer, default: 0 }
+        shop_name: { type: string }
+        shop_badge: { type: string, nullable: true }
+        url: { type: string }
+        affiliate_url: { type: string, nullable: true }
+        images: { type: array, items: { type: string } }
+        attributes: { type: object }
+        why_recommended: { type: string }
+        relevance_score: { type: number }
+        final_score: { type: number }
+        fetched_at: { type: string, format: date-time }
+        updated_minutes_ago: { type: integer }
+        price_group_id: { type: string, nullable: true }
+        match_type: { type: string, enum: [exact_product, similar_style, none], default: none }
+        price_comparison_summary: { type: string, nullable: true }
+        other_offers:
+          type: array
+          items: { $ref: "#/components/schemas/PriceComparisonOffer" }
+
+    SearchResponse:
+      type: object
+      properties:
+        intent: { type: object }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ProductCard" }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+        relaxed_constraints: { type: array, items: { type: string } }
+        failed_sources: { type: array, items: { type: string } }
+        latency_ms: { type: integer }
+
+    FindAlternativesRequest:
+      type: object
+      required: [slot, target_attributes]
+      properties:
+        slot: { type: string, example: bottoms }
+        target_attributes: { type: object }
+        budget_max: { type: integer, nullable: true }
+        occasion: { type: string, nullable: true }
+        gender: { type: string, nullable: true }
+        prefer_wardrobe: { type: boolean, default: true }
+        wardrobe_items: { type: array, items: { type: object } }
+        limit: { type: integer, default: 6 }

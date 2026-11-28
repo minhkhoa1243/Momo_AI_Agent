@@ -1,0 +1,69 @@
+name: Agent CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-agent:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra dev
+      - run: uv run ruff check app tests
+      - run: uv run ruff format --check app tests
+      - run: uv run pytest -v
+
+  test-postgres-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply Supabase 001 + 002 migrations & smoke-test hybrid_search_products RPC
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          create schema if not exists auth;
+          create table if not exists auth.users (id uuid primary key);
+          create or replace function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+          create schema if not exists storage;
+          create table if not exists storage.buckets (id text primary key, name text, public boolean);
+          SQL
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f supabase/migrations/001_init_products_and_events.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f supabase/migrations/002_outfit.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          insert into public.products (id, source, external_id, title, brand, category, attributes, price, shop_name, url, images, text_embedding, image_embedding)
+          values
+            ('lb:1', 'local_brand', '1', 'Áo Khoác Bomber Nam Đen', 'Coolmate', 'outerwear', '{"color":"black","style":"street","gender":"male"}'::jsonb, 429000, 'Coolmate', 'https://coolmate.me/1', array['https://ex/1.png'], array_fill(0.1::float4, array[768])::extensions.vector, array_fill(0.2::float4, array[512])::extensions.vector),
+            ('lb:2', 'local_brand', '2', 'DirtyCoins Varsity Jacket', 'DirtyCoins', 'outerwear', '{"color":"black","style":"street","gender":"unisex"}'::jsonb, 650000, 'DirtyCoins', 'https://dirtycoins.vn/2', array['https://ex/2.png'], null, null);
+          do $$
+          declare
+            c1 int;
+            c2 int;
+            c3 int;
+          begin
+            select count(*) into c1 from public.hybrid_search_products('ao khoac', null, 'outerwear', null, null, 700000, 10);
+            select count(*) into c2 from public.hybrid_search_products('', null, 'outerwear', null, null, 700000, 10);
+            select count(*) into c3 from public.hybrid_search_products('bomber', array_fill(0.1::float4, array[768])::extensions.vector, 'outerwear', null, null, 700000, 10) where image_embedding is not null;
+            if c1 < 2 or c2 < 2 or c3 < 1 then
+              raise exception 'Unexpected hybrid_search_products counts: c1=%, c2=%, c3=%', c1, c2, c3;
+            end if;
+          end $$;
+          SQL

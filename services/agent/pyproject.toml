@@ -1,0 +1,58 @@
+[project]
+name = "momo-ai-agent"
+version = "0.2.0"
+description = "MOMO AI Agent — Unified Python backend (Role B search/ranking/connectors/extractor + Role C outfit/mannequin/render)."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "httpx>=0.27.2",
+    "beautifulsoup4>=4.12.3",
+    "html2text>=2024.2.26",
+    "python-dotenv>=1.0.1",
+    "pillow>=10.4.0",
+    "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+# Cloud runtime: Gemini (LLM + Vision + Nano Banana), Supabase Postgres/Storage, Upstash Redis, Langfuse
+cloud = [
+    "google-genai>=1.0.0",
+    "supabase>=2.10.0",
+    "upstash-redis>=1.2.0",
+    "langfuse>=2.50.0",
+]
+# Offline GitHub Actions crawler only (Playwright/Chromium ~500MB — NOT installed on Railway)
+crawler = [
+    "crawl4ai>=0.4.247",
+]
+# Offline GitHub Actions ML jobs only (rembg + OpenCLIP ~2GB — NOT installed on Railway)
+ml = [
+    "rembg[cpu]>=2.0.57",
+    "open_clip_torch>=2.24",
+    "torch>=2.3",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header"]

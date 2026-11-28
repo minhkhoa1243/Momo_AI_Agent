@@ -1,0 +1,389 @@
+[
+  {
+    "id": "Q01",
+    "query": "áo khoác bomber nam dưới 500k, đánh giá cao",
+    "locale": "vi",
+    "expected": {
+      "category": "outerwear",
+      "gender": "male",
+      "price_max": 500000,
+      "chips": ["top_rated"],
+      "needs_clarification": false,
+      "must_match_keywords": ["bomber"]
+    }
+  },
+  {
+    "id": "Q02",
+    "query": "áo khoác bomber nam màu rêu dưới 500k bán chạy nhất",
+    "locale": "vi",
+    "expected": {
+      "category": "outerwear",
+      "gender": "male",
+      "color": "olive",
+      "price_max": 500000,
+      "chips": ["best_selling"],
+      "needs_clarification": false,
+      "must_match_keywords": ["bomber"]
+    }
+  },
+  {
+    "id": "Q03",
+    "query": "áo thun trắng basic nam cotton 100% rẻ thôi",
+    "locale": "vi",
+    "expected": {
+      "category": "tops",
+      "gender": "male",
+      "color": "white",
+      "material": "cotton",
+      "chips": ["cheapest"],
+      "needs_clarification": false,
+      "must_match_keywords": ["áo thun"]
+    }
+  },
+  {
+    "id": "Q04",
+    "query": "quần jean ống rộng nữ lưng cao dưới 400k",
+    "locale": "vi",
+    "expected": {
+      "category": "bottoms",
+      "gender": "female",
+      "price_max": 400000,
+      "chips": [],
+      "needs_clarification": false,
+      "must_match_keywords": ["jean"]
+    }
+  },
+  {
+    "id": "Q05",
+    "query": "váy midi đi tiệc nữ màu đen thanh lịch cao cấp",
+    "locale": "vi",
+    "expected": {
+      "category": "dresses",
+      "gender": "female",
+      "color": "black",
+      "chips": ["premium"],
+      "needs_clarification": false,
+      "must_match_keywords": ["váy"]
+    }
+  },
+  {
+    "id": "Q06",
+    "query": "giày sneaker trắng nam đi học dưới 800k review tốt",
+    "locale": "vi",
+    "expected": {
+      "category": "shoes",
+      "gender": "male",
+      "color": "white",
+      "price_max": 800000,
+      "chips": ["top_rated"],
+      "needs_clarification": false,
+      "must_match_keywords": ["sneaker"]
+    }
+  },
+  {
+    "id": "Q07",
+    "query": "áo sơ mi công sở nam chống nhăn hàng chính hãng",
+    "locale": "vi",
+    "expected": {
+      "category": "tops",
+      "gender": "male",
+      "chips": ["premium"],
+      "needs_clarification": false,
+      "must_match_keywords": ["sơ mi"]
+    }
+  },
+  {
+    "id": "Q08",
+    "query": "quần tây nam đen dáng slim đi làm 300k đến 600k",
+    "locale": "vi",
+    "expected": {
+      "category": "bottoms",
+      "gender": "male",
+      "color": "black",
+      "price_min": 300000,
+      "price_max": 600000,
+      "chips": [],
+      "needs_clarification": false,
+      "must_match_keywords": ["quần tây"]
+    }
+  },
+  {
+    "id": "Q09",
+    "query": "áo hoodie oversize unisex nỉ bông màu xám dưới 450k",
+    "locale": "vi",
+    "expected": {
+      "category": "outerwear",
+      "gender": "unisex",
+      "color": "grey",
+      "price_max": 450000,
+      "chips": [],
+      "needs_clarification": false,
+      "must_match_keywords": ["hoodie"]
+    }
+  },
+  {
+    "id": "Q10",
+    "query": "túi tote vải canvas đi học nhiều người mua dưới 200k",
+    "locale": "vi",
+    "expected": {
+      "category": "bags",
+      "price_max": 200000,
+      "chips": ["best_selling"],
+      "needs_clarification": false,
+      "must_match_keywords": ["tote"]
+    }
+  },
+  {
+    "id": "Q11",
+    "query": "áo polo nam Coolmate chỉ Shopee",
+    "locale": "vi",
+    "expected": {
+      "category": "tops",
+      "gender": "male",
+      "brand": "Coolmate",
+      "include_sources": ["shopee"],
+      "needs_clarification": false,
+      "must_match_keywords": ["polo"]
+    }
+  },
+  {
+    "id": "Q12",
+    "query": "chân váy xếp ly ngắn nữ màu be dưới 300k",
+    "locale": "vi",
+    "expected": {
+      "category": "bottoms",
+      "gender": "female",
+      "color": "beige",
+      "price_max": 300000,
+      "needs_clarification": false,
+      "must_match_keywords": ["chân váy"]
+    }
+  },
+  {
+    "id": "Q13",
+    "query": "áo blazer nữ công sở màu kem form rộng dưới 700k",
+    "locale": "vi",
+    "expected": {
+      "category": "outerwear",
+      "gender": "female",
+      "color": "beige",
+      "price_max": 700000,
+      "needs_clarification": false,
+      "must_match_keywords": ["blazer"]
+    }
+  },
+  {
+    "id": "Q14",
+    "query": "quần cargo túi hộp nam streetwear dưới 500k",
+    "locale": "vi",
+    "expected": {
+      "category": "bottoms",
+      "gender": "male",
+      "price_max": 500000,
+      "needs_clarification": false,
+      "must_match_keywords": ["cargo"]
+    }
+  },
+  {
+    "id": "Q15",
+    "query": "giày loafer da nam đi làm uy tín dưới 1 triệu",
+    "locale": "vi",
+    "expected": {
+      "category": "shoes",
+      "gender": "male",
+      "price_max": 1000000,
+      "chips": ["top_rated"],
+      "needs_clarification": false,
+      "must_match_keywords": ["loafer"]
+    }
+  },
+  {
+    "id": "Q16",
+    "query": "áo cardigan len nữ màu nâu mặc thu đông rẻ thôi",
+    "locale": "vi",
+    "expected": {
+      "category": "outerwear",
+      "gender": "female",
+      "color": "brown",
+      "chips": ["cheapest"],
+      "needs_clarification": false,
+      "must_match_keywords": ["cardigan"]
+    }
+  },
+  {
+    "id": "Q17",
+    "query": "kính mát unisex gọng đen local brand dưới 500k",
+    "locale": "vi",
+    "expected": {
+      "category": "accessories",
+      "gender": "unisex",
+      "color": "black",
+      "price_max": 500000,
+      "needs_clarification": false,
+      "must_match_keywords": ["kính"]
+    }
+  },
+  {
+    "id": "Q18",
+    "query": "áo khoác denim nam xanh đậm không lấy Lazada",
+    "locale": "vi",
+    "expected": {
+      "category": "outerwear",
+      "gender": "male",
+      "color": "blue",
+      "exclude_sources": ["lazada"],
+      "needs_clarification": false,
+      "must_match_keywords": ["denim"]
+    }
+  },
+  {
+    "id": "Q19",
+    "query": "quần short kaki nam đi biển dưới 250k bán chạy",
+    "locale": "vi",
+    "expected": {
+      "category": "bottoms",
+      "gender": "male",
+      "price_max": 250000,
+      "chips": ["best_selling"],
+      "needs_clarification": false,
+      "must_match_keywords": ["short"]
+    }
+  },
+  {
+    "id": "Q20",
+    "query": "túi đeo chéo da nữ đi chơi màu đen dưới 600k",
+    "locale": "vi",
+    "expected": {
+      "category": "bags",
+      "gender": "female",
+      "color": "black",
+      "price_max": 600000,
+      "needs_clarification": false,
+      "must_match_keywords": ["túi"]
+    }
+  },
+  {
+    "id": "Q21",
+    "query": "áo thun local brand Levents hoặc DirtyCoins dưới 500k",
+    "locale": "vi",
+    "expected": {
+      "category": "tops",
+      "price_max": 500000,
+      "needs_clarification": false,
+      "must_match_keywords": ["áo thun"]
+    }
+  },
+  {
+    "id": "Q22",
+    "query": "men black bomber jacket under 500k top rated",
+    "locale": "en",
+    "expected": {
+      "category": "outerwear",
+      "gender": "male",
+      "color": "black",
+      "price_max": 500000,
+      "chips": ["top_rated"],
+      "needs_clarification": false,
+      "must_match_keywords": ["bomber"]
+    }
+  },
+  {
+    "id": "Q23",
+    "query": "women white minimalist sneaker best selling under 900k",
+    "locale": "en",
+    "expected": {
+      "category": "shoes",
+      "gender": "female",
+      "color": "white",
+      "price_max": 900000,
+      "chips": ["best_selling"],
+      "needs_clarification": false,
+      "must_match_keywords": ["sneaker"]
+    }
+  },
+  {
+    "id": "Q24",
+    "query": "giày boots da nữ cổ thấp màu đen dưới 700k",
+    "locale": "vi",
+    "expected": {
+      "category": "shoes",
+      "gender": "female",
+      "color": "black",
+      "price_max": 700000,
+      "needs_clarification": false,
+      "must_match_keywords": ["boots"]
+    }
+  },
+  {
+    "id": "Q25",
+    "query": "thắt lưng da nam mặt khóa kim loại cao cấp dưới 500k",
+    "locale": "vi",
+    "expected": {
+      "category": "accessories",
+      "gender": "male",
+      "price_max": 500000,
+      "chips": ["premium"],
+      "needs_clarification": false,
+      "must_match_keywords": ["thắt lưng"]
+    }
+  },
+  {
+    "id": "Q26",
+    "query": "áo sơ mi linen nữ màu trắng đi biển dưới 350k",
+    "locale": "vi",
+    "expected": {
+      "category": "tops",
+      "gender": "female",
+      "color": "white",
+      "material": "linen",
+      "price_max": 350000,
+      "needs_clarification": false,
+      "must_match_keywords": ["linen"]
+    }
+  },
+  {
+    "id": "Q27",
+    "query": "balo laptop 15 inch chống nước màu đen dưới 600k đánh giá cao",
+    "locale": "vi",
+    "expected": {
+      "category": "bags",
+      "color": "black",
+      "price_max": 600000,
+      "chips": ["top_rated"],
+      "needs_clarification": false,
+      "must_match_keywords": ["balo"]
+    }
+  },
+  {
+    "id": "Q28",
+    "query": "mũ lưỡi trai unisex màu xanh navy rẻ thôi",
+    "locale": "vi",
+    "expected": {
+      "category": "accessories",
+      "gender": "unisex",
+      "color": "navy",
+      "chips": ["cheapest"],
+      "needs_clarification": false,
+      "must_match_keywords": ["mũ"]
+    }
+  },
+  {
+    "id": "Q29",
+    "query": "tìm giúp mình một bộ đồ đi đám cưới",
+    "locale": "vi",
+    "expected": {
+      "needs_clarification": true,
+      "clarify_reason": "missing_gender_and_budget"
+    }
+  },
+  {
+    "id": "Q30",
+    "query": "muốn mua áo khoác mặc đi Đà Lạt",
+    "locale": "vi",
+    "expected": {
+      "category": "outerwear",
+      "needs_clarification": true,
+      "clarify_reason": "missing_gender_and_budget"
+    }
+  }
+]
