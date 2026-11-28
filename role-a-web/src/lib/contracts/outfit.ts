@@ -1,0 +1,131 @@
+/**
+ * Hợp đồng A ↔ C (C9) — khớp 1-1 với role-c-outfit/app/outfit/schemas.py.
+ * Đổi ở đây thì phải đổi bên Python (hoặc ngược lại). Khi có contracts/openapi.yaml thì sinh tự động.
+ */
+import type { Category } from "./product";
+
+export type Gender = "male" | "female" | "unisex";
+export type Occasion = "work" | "casual" | "date" | "party" | "sport";
+export type RenderStatus = "queued" | "running" | "done" | "failed";
+
+export interface CandidateProduct {
+  id: string;
+  source: string;
+  title: string;
+  brand?: string | null;
+  category: Category;
+  gender?: Gender | null;
+  price: number;
+  original_price?: number | null;
+  url?: string | null;
+  affiliate_url?: string | null;
+  images: string[];
+  attributes?: Record<string, unknown>;
+}
+
+export interface GarmentItem {
+  id: string;
+  category: Category;
+  color?: string | null;
+  color_hex?: string | null;
+  material?: string | null;
+  style?: string | null;
+  bbox?: number[] | null;
+  image_url?: string | null;
+  confidence?: number;
+  locked?: boolean;
+  product?: CandidateProduct | null;
+}
+
+export interface DecomposeResponse {
+  source_image_url: string;
+  items: GarmentItem[];
+  provider: string;
+  latency_ms: number;
+}
+
+export interface ComboItem {
+  slot: Category;
+  locked: boolean;
+  source_item?: GarmentItem | null;
+  product?: CandidateProduct | null;
+  owned?: boolean;
+}
+
+export interface Combo {
+  id: string;
+  items: ComboItem[];
+  total_price: number;
+  within_budget: boolean;
+  score: { color: number; formality: number; occasion: number; total: number };
+  reason: string;
+  flatlay_url?: string | null;
+}
+
+export interface ComposeRequest {
+  items: GarmentItem[];
+  constraints: { budget?: number | null; occasion?: Occasion | null; prefer_wardrobe?: boolean };
+  gender?: Gender | null;
+  num_combos?: number;
+  seed?: number | null;
+}
+
+export interface ComposeResponse {
+  combos: Combo[];
+  relaxed_constraints: string[];
+  latency_ms: number;
+}
+
+export interface Mannequin {
+  id: string;
+  gender: "male" | "female";
+  height_band: string;
+  body_shape: string;
+  image_url: string;
+}
+
+export interface RenderJob {
+  render_id: string;
+  status: RenderStatus;
+  step: string;
+  mannequin_id: string;
+  combo_id: string;
+  image_url?: string | null;
+  fallback_flatlay_url?: string | null;
+  provider?: string | null;
+  cached?: boolean;
+  duration_ms?: number | null;
+  error?: string | null;
+  ai_label: string;
+}
+
+/** Endpoint outfit mà BFF được phép gọi (danh sách cố định — chặn dùng BFF để gọi bừa). */
+export type OutfitEndpoint =
+  | { name: "decompose"; method: "POST"; path: "/v1/outfit/decompose" }
+  | { name: "compose"; method: "POST"; path: "/v1/outfit/compose" }
+  | { name: "render"; method: "POST"; path: "/v1/outfit/render" }
+  | { name: "render_status"; method: "GET"; path: string }
+  | { name: "mannequin_match"; method: "GET"; path: "/v1/mannequins/match" };
+
+const RENDER_ID = /^[a-f0-9]{8,40}$/i;
+
+/** slug của /api/outfit/[...slug] → endpoint của C. null = không cho phép. */
+export function resolveOutfitEndpoint(slug: string[], method: string): OutfitEndpoint | null {
+  const key = slug.join("/");
+  if (method === "POST" && key === "decompose") return { name: "decompose", method, path: "/v1/outfit/decompose" };
+  if (method === "POST" && key === "compose") return { name: "compose", method, path: "/v1/outfit/compose" };
+  if (method === "POST" && key === "render") return { name: "render", method, path: "/v1/outfit/render" };
+  if (method === "GET" && key === "mannequins/match") return { name: "mannequin_match", method, path: "/v1/mannequins/match" };
+  if (method === "GET" && slug.length === 2 && slug[0] === "render" && RENDER_ID.test(slug[1]))
+    return { name: "render_status", method, path: `/v1/outfit/render/${slug[1]}` };
+  return null;
+}
+
+/** Query được phép chuyển tiếp cho mannequins/match. */
+export const MANNEQUIN_QUERY_KEYS = ["gender", "height_cm", "weight_kg", "size"] as const;
+
+/** Chữ tiến độ render cho UI (C trả `step`). */
+export function renderStepKey(step: string): string {
+  if (step.startsWith("rendering")) return "rendering";
+  return ["queued", "preparing", "removing_background", "uploading", "done"].includes(step) ? step : "working";
+}

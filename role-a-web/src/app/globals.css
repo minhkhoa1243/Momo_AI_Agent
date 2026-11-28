@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+/* Chế độ tối theo class (next-themes đặt class "dark" trên <html>) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * DESIGN TOKENS (A1) — mọi màu trong UI lấy từ các biến này. Sáng/tối và theme kiểu Messenger
+ * chỉ là các bộ giá trị khác nhau của cùng bộ biến (Overview §5) → thêm theme gần như không tốn công.
+ * Tên biến theo chuẩn shadcn/ui để component thêm bằng `npx shadcn add` dùng được ngay.
+ */
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --muted: #f4f4f5;
+  --muted-foreground: #6b6b74;
+  --accent: #f1f1f3;
+  --accent-foreground: #171717;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2ff;
+  --secondary-foreground: #1e3a8a;
+  --destructive: #dc2626;
+  --success: #15803d;
+  --warning: #b45309;
+  --border: #e4e4e7;
+  --input: #d4d4d8;
+  --ring: #2563eb;
+  /* theme cuộc trò chuyện — ghi đè theo hội thoại bằng lib/theme.ts → themeVars() */
+  --bubble-user-bg: var(--primary);
+  --bubble-user-fg: var(--primary-foreground);
+  --bubble-agent-bg: var(--muted);
+  --chat-wallpaper: transparent;
+}
+
+.dark {
+  --background: #0b0b0d;
+  --foreground: #ededed;
+  --card: #141417;
+  --card-foreground: #ededed;
+  --muted: #1c1c20;
+  --muted-foreground: #a1a1aa;
+  --accent: #232328;
+  --accent-foreground: #ededed;
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --secondary: #1e293b;
+  --secondary-foreground: #c7d2fe;
+  --destructive: #ef4444;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --border: #2a2a30;
+  --input: #34343b;
+  --ring: #3b82f6;
+  --bubble-agent-bg: var(--muted);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-app), system-ui, sans-serif;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* Thanh cuộn ngang mảnh cho carousel thẻ sản phẩm */
+.scroll-thin {
+  scrollbar-width: thin;
+}

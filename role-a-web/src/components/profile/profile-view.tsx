@@ -1,0 +1,150 @@
+"use client";
+/**
+ * Hồ sơ + onboarding 3 câu (A8): vóc dáng (giới tính + size hoặc chiều cao/cân nặng), phong cách, ngân sách & sàn.
+ * User: lưu bảng profiles (agent của B đọc bằng tool get_user_profile). Khách: lưu trên trình duyệt.
+ * KHÔNG hiển thị BMI hay nhãn vóc dáng (Overview §4.2) — chỉ module C dùng để chọn hình nhân.
+ */
+import { Check } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { AppHeader } from "@/components/app-header";
+import { Button } from "@/components/ui/button";
+import { Chip, Input, Skeleton } from "@/components/ui/misc";
+import { useViewer } from "@/hooks/use-viewer";
+import { api } from "@/lib/api-client";
+import { SOURCES } from "@/lib/contracts/product";
+import { guestStore } from "@/lib/guest-store";
+import { EMPTY_PROFILE, type Profile } from "@/lib/store/types";
+
+const STYLES = ["casual", "street", "smart_casual", "formal", "sporty", "minimal"] as const;
+const SIZES = ["S", "M", "L", "XL"] as const;
+const noop = () => () => {};
+
+export function ProfileView() {
+  const mounted = useSyncExternalStore(noop, () => true, () => false);
+  const { info } = useViewer();
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <AppHeader />
+      {mounted && info ? <ProfileForm isUser={info.viewer.kind === "user"} /> : <Skeleton className="m-4 h-96" />}
+    </div>
+  );
+}
+
+function ProfileForm({ isUser }: { isUser: boolean }) {
+  const t = useTranslations("profile");
+  const ts = useTranslations("sources");
+  const router = useRouter();
+  const [p, setP] = useState<Profile>(() => ({ ...EMPTY_PROFILE, ...(isUser ? {} : guestStore.getProfile()) }));
+  const [saved, setSaved] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isUser) return;
+    let alive = true;
+    api<Profile>("/api/profile")
+      .then((v) => alive && setP(v))
+      .catch((e) => alive && setErr(String(e)));
+    return () => {
+      alive = false;
+    };
+  }, [isUser]);
+
+  const num = (v: string) => (v ? Number(v.replace(/[^\d.]/g, "")) || null : null);
+  const toggle = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+  async function save(done = true) {
+    const next = { ...p, onboarded: done || p.onboarded };
+    setErr(null);
+    try {
+      if (isUser) setP(await api<Profile>("/api/profile", { method: "PUT", json: next }));
+      else guestStore.saveProfile(next);
+      setSaved(true);
+      setTimeout(() => router.push("/"), 600);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <main className="mx-auto flex w-full max-w-xl flex-col gap-6 p-4">
+      <header>
+        <h1 className="text-xl font-semibold">{t("title")}</h1>
+        <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
+        {!isUser && <p className="mt-1 text-xs text-warning">{t("guestNote")}</p>}
+      </header>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="font-medium">{t("q1")}</h2>
+        <div className="flex gap-2" role="group" aria-label={t("gender")}>
+          {(["male", "female"] as const).map((g) => (
+            <Chip key={g} active={p.gender === g} onClick={() => setP({ ...p, gender: p.gender === g ? null : g })}>
+              {t(g)}
+            </Chip>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t("size")}>
+          <span className="w-full text-sm text-muted-foreground">{t("size")}</span>
+          {SIZES.map((s) => (
+            <Chip key={s} active={p.size === s} onClick={() => setP({ ...p, size: p.size === s ? null : s })}>
+              {s}
+            </Chip>
+          ))}
+        </div>
+        <div className="flex gap-3">
+          <label className="flex-1 text-sm">
+            {t("height")}
+            <Input inputMode="numeric" className="mt-1 h-9" value={p.height_cm ?? ""} onChange={(e) => setP({ ...p, height_cm: num(e.target.value) })} />
+          </label>
+          <label className="flex-1 text-sm">
+            {t("weight")}
+            <Input inputMode="numeric" className="mt-1 h-9" value={p.weight_kg ?? ""} onChange={(e) => setP({ ...p, weight_kg: num(e.target.value) })} />
+          </label>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="font-medium">{t("q2")}</h2>
+        <div className="flex flex-wrap gap-2">
+          {STYLES.map((s) => (
+            <Chip key={s} active={p.styles.includes(s)} onClick={() => setP({ ...p, styles: toggle(p.styles, s) })}>
+              {t(`styleOptions.${s}`)}
+            </Chip>
+          ))}
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="font-medium">{t("q3")}</h2>
+        <label className="text-sm">
+          {t("budget")}
+          <Input inputMode="numeric" className="mt-1 h-9" value={p.default_budget ?? ""} onChange={(e) => setP({ ...p, default_budget: num(e.target.value) })} />
+        </label>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t("sources")}>
+          <span className="w-full text-sm text-muted-foreground">{t("sources")}</span>
+          {SOURCES.map((s) => (
+            <Chip key={s} active={p.preferred_sources.includes(s)} onClick={() => setP({ ...p, preferred_sources: toggle(p.preferred_sources, s) })}>
+              {ts(s)}
+            </Chip>
+          ))}
+        </div>
+      </section>
+
+      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">{t("privacy")}</p>
+      {err && (
+        <p className="text-sm text-destructive" role="alert">
+          {err}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button onClick={() => void save(true)}>{saved ? <Check /> : null}{saved ? t("saved") : t("save")}</Button>
+        {!p.onboarded && (
+          <Button variant="ghost" onClick={() => router.push("/")}>
+            {t("skip")}
+          </Button>
+        )}
+      </div>
+    </main>
+  );
+}

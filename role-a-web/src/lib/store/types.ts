@@ -1,0 +1,79 @@
+/**
+ * Lưu hội thoại + hồ sơ cho NGƯỜI DÙNG ĐÃ ĐĂNG NHẬP (A2, A6, A8).
+ * Khách: lưu tạm trên trình duyệt (hooks/use-guest-history.ts), gộp vào tài khoản khi đăng nhập.
+ *
+ * Hai cài đặt: memory.ts (dev, mất khi tắt server) và supabase.ts (RLS: user_id = auth.uid()).
+ * Mọi hàm nhận userId để bản memory cũng tách dữ liệu theo người — giống hành vi RLS.
+ */
+import type { Intent, PriceCompare, ProductCard } from "@/lib/contracts/product";
+import type { ThemeSetting } from "@/lib/theme";
+
+export type MessagePart =
+  | { type: "text"; text: string }
+  | {
+      type: "products";
+      items: ProductCard[];
+      priceCompare: PriceCompare[];
+      total: number;
+      relaxed: string[];
+      sourcesMissing: string[];
+      query: string;
+      intent: Intent | null;
+    }
+  | { type: "clarify"; question: string; quickReplies: string[] }
+  | { type: "error"; code: string; message: string };
+
+export interface Conversation {
+  id: string;
+  title: string;
+  pinned: boolean;
+  theme: ThemeSetting | null;
+  lastIntent: Intent | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  parts: MessagePart[];
+  createdAt: string;
+}
+
+export type ConversationPatch = Partial<Pick<Conversation, "title" | "pinned" | "theme" | "lastIntent">>;
+
+export interface Profile {
+  gender: "male" | "female" | null;
+  size: "S" | "M" | "L" | "XL" | null;
+  height_cm: number | null;
+  weight_kg: number | null;
+  styles: string[];
+  default_budget: number | null;
+  preferred_sources: string[];
+  onboarded: boolean;
+}
+
+export const EMPTY_PROFILE: Profile = {
+  gender: null, size: null, height_cm: null, weight_kg: null, styles: [], default_budget: null, preferred_sources: [], onboarded: false,
+};
+
+export interface ImportedConversation {
+  conversation: Pick<Conversation, "title" | "pinned" | "theme" | "createdAt" | "updatedAt" | "lastIntent">;
+  messages: StoredMessage[];
+}
+
+export interface Store {
+  readonly name: string;
+  listConversations(userId: string): Promise<Conversation[]>;
+  getConversation(userId: string, id: string): Promise<Conversation | null>;
+  createConversation(userId: string, title: string): Promise<Conversation>;
+  updateConversation(userId: string, id: string, patch: ConversationPatch): Promise<Conversation | null>;
+  deleteConversation(userId: string, id: string): Promise<boolean>;
+  listMessages(userId: string, conversationId: string): Promise<StoredMessage[]>;
+  appendMessages(userId: string, conversationId: string, messages: StoredMessage[]): Promise<void>;
+  /** Gộp lịch sử khách vào tài khoản khi đăng nhập (A6). Trả số hội thoại đã nhập. */
+  importConversations(userId: string, items: ImportedConversation[]): Promise<number>;
+  getProfile(userId: string): Promise<Profile>;
+  saveProfile(userId: string, profile: Profile): Promise<Profile>;
+}
