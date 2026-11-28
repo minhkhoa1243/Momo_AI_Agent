@@ -19,6 +19,8 @@ Trợ lý mua sắm thời trang dạng chat (Non-Affiliate-First). Hai tính n�
 | 03 | [docs-word/03 - Phân tích vai trò B.md](docs-word/03%20-%20Phân%20tích%20vai%20trò%20B.md) | Phân tích, rà soát và câu hỏi cho phần của B; hợp đồng B ↔ C | B, C |
 | 04 | [docs-word/04 - Kiến trúc & Framework vai trò C.md](docs-word/04%20-%20Kiến%20trúc%20&%20Framework%20vai%20trò%20C.md) | Kiến trúc, từng pipeline, API, debug, ghép repo của C | C, A, B |
 | 05 | [docs-word/05 - Cloud Handoff & Non-Affiliate Connectors.md](docs-word/05%20-%20Cloud%20Handoff%20&%20Non-Affiliate%20Connectors.md) | **Trả lời checklist 03 §7, danh sách 20+ connector không cần affiliate đã kiểm chứng, và hướng dẫn bàn giao Cloud cho C** | **B ↔ C** |
+| — | [apps/web/README.md](apps/web/README.md) | **MoMo Style Studio UI (Next.js 15 + Apple Liquid Glass 3D + WebGL2 3D tích hợp sẵn, không cần tải thêm)** | **A, B, C** |
+| — | [apps/web/src/components/outfit-ui/UI_ARCHITECTURE_AND_RULES.md](apps/web/src/components/outfit-ui/UI_ARCHITECTURE_AND_RULES.md) | Kiến trúc thư viện `outfit-ui`, theme font/size theo style và Extension Ports | A, B, C |
 | — | [services/agent/README.md](services/agent/README.md) | **Hướng dẫn đầy đủ cài đặt, chạy local, Non-Affiliate Connectors, deploy Railway/Supabase/Upstash và bàn giao cho A & C** | **B, C, A** |
 | — | [contracts/openapi.yaml](contracts/openapi.yaml) | Hợp đồng API thống nhất A ↔ (B + C) | Cả đội |
 | — | [role-c-outfit/README.md](role-c-outfit/README.md) | Bản standalone gốc của C (giữ nguyên tham chiếu; code đã ghép vào `services/agent/`) | C |
@@ -59,8 +61,21 @@ Momo_AI_Agent/
 │   ├── tests/                         # Bộ test thống nhất (B + C)
 │   ├── Dockerfile                     # Python 3.12 + fonts-dejavu-core (không cài ml/crawler)
 │   └── railway.toml                   # Deploy always-on trên Railway
+├── apps/web/                          # MoMo Style Studio (Next.js 15, Blender Liquid Glass assets & WebGL2 3D nhúng sẵn)
 └── role-c-outfit/                     # Bản standalone gốc của C (giữ nguyên để không xung đột nhánh của C)
 ```
+
+---
+
+## Chạy nhanh Web Studio (`apps/web`, nhúng sẵn 100%, không cần tải thêm)
+
+```bash
+cd apps/web
+npm install
+npm run dev   # http://localhost:3000
+```
+
+- Toàn bộ asset Apple Liquid Glass (`public/blender-icons/`), ảnh mặt sau quần áo (`public/garment-backs/`), API proxy ảnh (`/api/img-proxy`) và bộ dựng 3D WebGL2 (`NativeSplatStage`) đã nhúng sẵn trong repo.
 
 ---
 
