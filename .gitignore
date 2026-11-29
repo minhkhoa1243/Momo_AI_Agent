@@ -16,8 +16,10 @@ build/
 # Local data, generated assets & env secrets
 .env
 .env.local
+.env.local-agent
 .data/
 services/agent/.data/
+services/agent/data/
 role-c-outfit/.data/
 *.db
 *.sqlite

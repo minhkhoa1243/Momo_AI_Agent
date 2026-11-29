@@ -7,8 +7,10 @@ from app.providers.database import (
 )
 from app.providers.llm import (
     GeminiProvider,
+    HybridLLMRouter,
     LLMProvider,
     LocalHeuristicProvider,
+    OllamaProvider,
     TokenUsage,
     build_llm_provider,
 )
@@ -18,11 +20,13 @@ __all__ = [
     "CacheProvider",
     "CatalogRepository",
     "GeminiProvider",
+    "HybridLLMRouter",
     "InMemoryTTLCache",
     "LLMProvider",
     "LocalHeuristicProvider",
     "LocalSQLiteCatalogRepo",
     "ObservabilityService",
+    "OllamaProvider",
     "SupabaseCatalogRepo",
     "TokenUsage",
     "UpstashRedisCache",

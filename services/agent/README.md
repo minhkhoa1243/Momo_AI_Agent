@@ -103,6 +103,77 @@ uv run python -m app.jobs.sync_catalog --extract-url "https://example-localbrand
 - **Serper Google Shopping (`SERPER_API_KEY`):** Đăng ký tại [serper.dev](https://serper.dev/) (2.500 query miễn phí) → điền `SERPER_API_KEY` để tìm đa sàn Việt Nam (`gl=vn`, `hl=vi`) trong 1 request mà không cần duyệt Affiliate.
 - **Jina Reader (`ENABLE_JINA_READER=true`):** Bật trong `.env` nếu muốn `AgenticWebExtractor` đọc trang SPA/JS nặng trên Railway mà không cần cài Chromium.
 
+### 3.3 Chế độ Local Agent (3-Mode LLM + Google Research Harness² + Full Visual Browser Agent)
+
+> **An toàn cho Cloud mặc định:** Cả **Harness²** (`ENABLE_HARNESS2=false`) và **Visual Browser Agent** (`ENABLE_VISUAL_BROWSER_AGENT=false`) đều **tắt mặc định** để bản deploy Railway cho A & C không bị ảnh hưởng (và image Docker Railway không cài Playwright/Chromium). Bạn bật công tắc dưới đây để test riêng trên máy local.
+
+#### Chuyển đổi 3 chế độ LLM (`LLM_MODE` & `DISABLE_GEMINI_API`)
+
+| Chế độ (`LLM_MODE`) | `DISABLE_GEMINI_API` | Hành vi thực tế |
+| --- | --- | --- |
+| **`full_local`** | `true` (tự động ép) | Chạy **100% model local trên Ollama** (`gemma3:4b` text+vision + `nomic-embed-text`), **cấm gọi Gemini API** ở cả Role B lẫn Role C (0đ chi phí cloud) |
+| **`hybrid`** | `false` | Ưu tiên **Ollama local** cho Visual Browser & Harness², tự fallback sang **Gemini API** khi cần (hoặc đặt `DISABLE_GEMINI_API=true` để khoá hẳn Gemini) |
+| **`full_cloud`** *(mặc định)* | `false` | Dùng **Gemini API** như kiến trúc chuẩn trên Railway |
+
+#### Cài đặt 1 lệnh (tự cài `google-research/harness2` + Playwright Chromium + auto-pull model Ollama)
+
+```bash
+# Từ thư mục gốc repo Momo_AI_Agent:
+./scripts/install-local-app.sh full_local      # hoặc: ./scripts/install-local-app.sh hybrid
+```
+
+Lệnh trên sẽ tự động:
+1. Cài `uv sync --extra dev --extra local-agent` (kéo thẳng `google-research/harness2` + `playwright`).
+2. Cài trình duyệt Chromium (`playwright install chromium`).
+3. Kiểm tra Ollama daemon và **tự tải model multimodal `gemma3:4b` + `nomic-embed-text`** (có thể đổi bằng `OLLAMA_MODEL=qwen2.5vl:7b ./scripts/install-local-app.sh full_local`).
+4. Khởi tạo 8 thành phần Harness² (`data/harness2/active_harness/`), seed kho demo và sinh file preset `services/agent/.env.local-agent`.
+
+#### Chạy & Test thử Full Visual Browser Agent + Harness²
+
+```bash
+cd services/agent
+set -a && source .env.local-agent && set +a
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+Sau đó gọi các endpoint thử nghiệm:
+
+```bash
+# 1. Xem trạng thái LLM_MODE, Ollama, Harness² và Playwright
+curl -s http://localhost:8000/v1/local-agent/status | python3 -m json.tool
+
+# 2. Chạy Full Visual Browser Agent (chụp screenshot + DOM, chọn màu/size, mở nhiều tab so sánh giá)
+curl -s -X POST http://localhost:8000/v1/local-agent/browse \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "áo khoác bomber nam màu đen size L",
+    "start_urls": [
+      "https://www.coolmate.me/product/ao-khoac-bomber-excool",
+      "https://tiki.vn/coolmate-bomber-excool-reu.html"
+    ],
+    "target_color": "black",
+    "target_size": "L",
+    "compare_multi_tab": true,
+    "headless": false,
+    "use_harness2": true
+  }' | python3 -m json.tool
+
+# 3. Chạy vòng lặp đệ quy Harness² (Propose -> Probe -> Compose + Experience Reflector)
+curl -s -X POST http://localhost:8000/v1/local-agent/harness/evolve \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "áo khoác bomber nam màu đen size L",
+    "target_color": "black",
+    "target_size": "L",
+    "use_mock_browser": true
+  }' | python3 -m json.tool
+
+# 4. Xem 8 thành phần Harness² và các domain skill / bài học đã tự tích luỹ
+curl -s http://localhost:8000/v1/local-agent/harness/state | python3 -m json.tool
+```
+
+*(Lưu ý an toàn: Visual Browser Agent tự động dừng và báo `status="captcha_or_login_blocked"` nếu gặp CAPTCHA/yêu cầu đăng nhập — không bao giờ tự vượt CAPTCHA; khi chạy `headless=false` bạn có thể xem trực tiếp trình duyệt.)*
+
 ---
 
 ## 4. Triển khai Cloud từ A → Z (Mở khoá cho Phần C & Phần A)

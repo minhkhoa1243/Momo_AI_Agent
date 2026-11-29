@@ -1,0 +1,1841 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,500;0,600;1,500&display=swap');
+
+:root {
+  --ink: #1f342c;
+  --muted: #5a6d62;
+  --sage: #8bb395;
+  --coral: #ee765f;
+  --surface: rgba(255, 254, 250, 0.72);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  color: var(--ink);
+  font-family: Manrope, Arial, sans-serif;
+  background: #d8ddd4;
+  overflow: hidden;
+}
+
+.app-shell {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+.topbar {
+  flex: 0 0 58px;
+  height: 58px;
+  padding: 0 clamp(20px, 5vw, 84px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(255, 254, 250, 0.42);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+  backdrop-filter: blur(22px);
+  position: relative;
+  z-index: 20;
+}
+
+.brand {
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: -1.6px;
+  line-height: 1;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.brand span {
+  margin-left: 3px;
+  font-family: 'Playfair Display', serif;
+  font-weight: 500;
+  font-style: italic;
+  color: var(--coral);
+}
+
+.topbar nav {
+  display: flex;
+  gap: 32px;
+  margin-left: 80px;
+}
+
+.topbar nav a {
+  font-size: 13px;
+  font-weight: 800;
+  color: #66736b;
+  text-decoration: none;
+}
+
+.topbar nav .nav-active {
+  color: var(--ink);
+  position: relative;
+}
+
+.topbar nav .nav-active:after {
+  content: "";
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  height: 5px;
+  width: 5px;
+  border-radius: 50%;
+  background: var(--coral);
+}
+
+.profile {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.profile span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(199, 220, 199, 0.78);
+  color: #416043;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+/* Full-viewport studio fill */
+.studio-layout,
+.look-card {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.look-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 52px 18px;
+  overflow: hidden;
+}
+
+/* Translucent Blender 3D minimalist boutique store backdrop */
+.store-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-image:
+    var(
+      --stage-tint,
+      linear-gradient(
+        180deg,
+        rgba(241, 243, 238, 0.68) 0%,
+        rgba(235, 238, 231, 0.56) 50%,
+        rgba(227, 231, 222, 0.72) 100%
+      )
+    ),
+    url('/blender-icons/store-backdrop-3d.png');
+  background-size: cover;
+  background-position: center 62%;
+  filter: saturate(0.92);
+  pointer-events: none;
+  transition: background-image 0.4s ease;
+}
+
+.canvas-heading {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.eyebrow {
+  font-family: var(--eyebrow-font, 'DM Mono', monospace);
+  font-size: var(--eyebrow-size, 9.5px);
+  font-weight: 500;
+  letter-spacing: var(--eyebrow-tracking, 0.16em);
+  color: var(--muted);
+  transition: font-size 0.25s ease, letter-spacing 0.25s ease, color 0.25s ease;
+}
+
+.canvas-heading h1 {
+  margin: 3px 0 0;
+  font-family: var(--title-font, 'Playfair Display', serif);
+  font-size: var(--title-size, clamp(22px, 2.8vw, 32px));
+  font-weight: var(--title-weight, 500);
+  font-style: var(--title-style, normal);
+  letter-spacing: var(--title-tracking, -0.02em);
+  text-transform: var(--title-transform, none);
+  color: var(--ink);
+  line-height: 1.1;
+  transition: font-size 0.25s ease, letter-spacing 0.25s ease, color 0.25s ease;
+}
+
+/* Outer-edge shuffle arrows pinned FLUSH to the outer viewport edges with crisp Liquid Glass contrast */
+.edge-shuffle {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 25;
+  width: 48px;
+  height: 126px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(244, 247, 243, 0.46) 55%,
+    rgba(232, 238, 233, 0.56) 100%
+  );
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
+    0 12px 28px -10px rgba(20, 34, 28, 0.26),
+    0 2px 6px rgba(20, 34, 28, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  opacity: 0.86;
+  transition: opacity 0.22s ease, width 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.22s ease, box-shadow 0.22s ease;
+}
+
+.edge-shuffle--left {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 22px 22px 0;
+}
+
+.edge-shuffle--right {
+  right: 0;
+  border-right: 0;
+  border-radius: 22px 0 0 22px;
+}
+
+.edge-shuffle:hover,
+.edge-shuffle:focus-visible {
+  opacity: 1;
+  width: 58px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(248, 250, 247, 0.7) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 16px 34px -10px rgba(20, 34, 28, 0.34),
+    0 3px 10px rgba(20, 34, 28, 0.12);
+  outline: none;
+}
+
+.edge-orb {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 10px rgba(20, 34, 28, 0.28)) contrast(1.08);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.edge-shuffle:hover .edge-orb {
+  transform: rotate(180deg) scale(1.14);
+}
+
+.edge-arrow {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  filter: drop-shadow(0 5px 10px rgba(20, 34, 28, 0.36)) contrast(1.15) brightness(0.94);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.edge-shuffle--left:hover .edge-arrow {
+  transform: translateX(-4px) scale(1.12);
+}
+
+.edge-shuffle--right:hover .edge-arrow {
+  transform: translateX(4px) scale(1.12);
+}
+
+/* Centered full-viewport stage frame with left handheld accessory rail */
+.stage-frame {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+}
+
+/* Left-side handheld bag / accessory rail scaled up proportionally beside waist/hip */
+.side-left-rail {
+  position: absolute;
+  left: clamp(24px, 8vw, 170px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: clamp(220px, 24vw, 340px);
+  height: clamp(240px, 34vh, 390px);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.garment--side-left {
+  width: 100%;
+  height: 100%;
+}
+
+.garment--side-left .garment-drawer {
+  left: 50%;
+  top: calc(100% + 4px);
+  transform: translate(-50%, 0);
+  width: 260px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(242, 244, 239, 0.86);
+  backdrop-filter: blur(18px);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.garment--side-left .garment-drawer--open {
+  opacity: 1;
+}
+
+/* Full-viewport life-size vertical silhouette (fills ~94% height cleanly on any screen) */
+.garment-canvas {
+  height: 96%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.garment-canvas--pulse {
+  opacity: 0.72;
+  transform: scale(0.985);
+}
+
+.garment-single-head {
+  flex: 0.45 1 0;
+  min-height: 0;
+  display: flex;
+  width: 100%;
+}
+
+/* Even 2-way split row when 2 items share the same layer */
+.garment-split-row {
+  flex: 0.48 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: min(460px, 100%);
+  margin: 0 auto;
+}
+
+/* SEAMLESS garment zone: tight vertical packing so outfit connects naturally */
+.garment {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+}
+
+.garment--active,
+.garment:hover,
+.garment:focus-within {
+  z-index: 15;
+}
+
+/* Seamless radial backdrop shadow */
+.garment-backdrop-shadow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(340px, 70%);
+  height: 82%;
+  transform: translate(-50%, -50%) scale(0.94);
+  border-radius: 999px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(31, 52, 44, 0.13) 0%,
+    rgba(31, 52, 44, 0.04) 48%,
+    rgba(31, 52, 44, 0) 76%
+  );
+  opacity: 0.55;
+  pointer-events: none;
+  transition:
+    opacity 0.3s ease,
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.3s ease;
+}
+
+.garment:hover .garment-backdrop-shadow,
+.garment--active .garment-backdrop-shadow {
+  opacity: 1;
+  width: min(700px, 96%);
+  transform: translate(-50%, -50%) scale(1);
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 254, 250, 0.56) 0%,
+    rgba(255, 254, 250, 0.22) 56%,
+    rgba(255, 254, 250, 0) 80%
+  );
+}
+
+.garment--previewing .garment-backdrop-shadow {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 245, 240, 0.72) 0%,
+    rgba(238, 118, 95, 0.12) 54%,
+    rgba(238, 118, 95, 0) 80%
+  );
+}
+
+/* Centered real-brand garment + flanking Blender 3D per-item rotation arrows */
+.garment-center {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+
+.item-arrow {
+  width: 34px;
+  height: 34px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.item-arrow--left {
+  transform: translateX(10px);
+}
+
+.item-arrow--right {
+  transform: translateX(-10px);
+}
+
+.garment:hover .item-arrow,
+.garment--active .item-arrow {
+  opacity: 0.74;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.item-arrow:hover {
+  opacity: 1 !important;
+  transform: scale(1.18) !important;
+}
+
+.item-arrow img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  filter: drop-shadow(0 5px 8px rgba(31, 52, 44, 0.2));
+}
+
+.garment-stage-item {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.garment-thumb {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+/* Large life-size cutout garments so user can clearly imagine wearing the full outfit */
+.garment-img {
+  max-width: min(560px, 68vw);
+  max-height: 100%;
+  width: auto;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 18px 24px rgba(24, 38, 31, 0.24));
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  animation: floatIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Matched left + right pair of shoes */
+.shoe-pair {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.shoe-pair__left {
+  height: 92%;
+  max-height: 100%;
+  transform: rotate(-4deg);
+}
+
+.shoe-pair__right {
+  height: 92%;
+  max-height: 100%;
+  transform: scaleX(-1) rotate(-4deg);
+}
+
+.garment:hover .shoe-pair__left {
+  transform: scale(1.05) rotate(-5deg);
+}
+
+.garment:hover .shoe-pair__right {
+  transform: scale(1.05) scaleX(-1) rotate(-5deg);
+}
+
+/* Seamless cutout blend for white-background studio brand photos (white dissolves cleanly) */
+.garment-img--studio-blend {
+  mix-blend-mode: multiply;
+  filter: brightness(1.06) contrast(1.08) saturate(1.04);
+  -webkit-mask-image: radial-gradient(ellipse 86% 90% at 50% 50%, #000 72%, transparent 100%);
+  mask-image: radial-gradient(ellipse 86% 90% at 50% 50%, #000 72%, transparent 100%);
+}
+
+@keyframes floatIn {
+  from {
+    opacity: 0.35;
+    transform: scale(0.92) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.garment:hover .garment-img {
+  transform: scale(1.06) translateY(-2px);
+}
+
+/* Hover-only floating Item + Brand caption */
+.garment-info-float {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translate(-50%, 6px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.garment:hover .garment-info-float,
+.garment--active .garment-info-float {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+.garment-brand-pill {
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(31, 52, 44, 0.82);
+  color: #fffef9;
+  font-family: 'DM Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.garment--previewing .garment-brand-pill {
+  background: var(--coral);
+}
+
+.garment-info-float strong {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.9);
+}
+
+.remove-slot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(31, 52, 44, 0.12);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.remove-slot:hover {
+  background: #fde8e3;
+  color: #b84935;
+}
+
+/* FRAMELESS single search line + Gemini-clean recommendation lines anchored cleanly to the RIGHT of the right arrow */
+.garment-drawer {
+  position: absolute;
+  left: calc(100% + 22px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(300px, 28vw);
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* Invisible hover bridge across the 22px gap between right arrow and search line */
+.garment-drawer::before {
+  content: "";
+  position: absolute;
+  left: -26px;
+  top: -12px;
+  bottom: -12px;
+  width: 26px;
+}
+
+.garment-drawer--open {
+  pointer-events: auto;
+}
+
+/* Compact split boxes: frameless airy frosted veil underneath (zero white card box) */
+.garment--compact {
+  height: 100%;
+  min-height: 0;
+  padding: 4px 10px;
+}
+
+.garment--compact .garment-img {
+  max-height: min(100%, 104px);
+}
+
+.garment--compact .garment-drawer {
+  left: 50%;
+  top: calc(100% + 6px);
+  transform: translate(-50%, -6px);
+  width: min(290px, 94%);
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(242, 244, 239, 0.84);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 14px 32px -18px rgba(27, 46, 37, 0.22);
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 30;
+}
+
+.garment--compact .garment-drawer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -12px;
+  height: 12px;
+}
+
+.garment--compact .garment-drawer--open {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* Pure 1-line animated search (zero box/border — just a hairline sweeping out left -> right) */
+.search-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 2px;
+  background: transparent;
+}
+
+.search-line-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: rgba(31, 52, 44, 0.42);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.2s ease,
+    height 0.2s ease;
+}
+
+.garment-drawer--open .search-line-track,
+.insert-zone--open .search-line-track,
+.search-line:focus-within .search-line-track {
+  transform: scaleX(1);
+}
+
+.search-line:focus-within .search-line-track {
+  background: var(--ink);
+  height: 1.5px;
+}
+
+.search-icon,
+.search-line input,
+.search-clear {
+  opacity: 0;
+  transform: translateX(-8px);
+  transition: opacity 0.22s ease 0.08s, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.08s;
+}
+
+.garment-drawer--open .search-icon,
+.garment-drawer--open .search-line input,
+.garment-drawer--open .search-clear,
+.insert-zone--open .search-icon,
+.insert-zone--open .search-line input,
+.insert-zone--open .search-clear {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.search-icon {
+  font-size: 15px;
+  color: rgba(31, 52, 44, 0.62);
+  line-height: 1;
+}
+
+.search-line input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.search-line input::placeholder {
+  color: rgba(31, 52, 44, 0.46);
+}
+
+.search-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+/* Gemini-style ultra-clean recommendation lines (no card, no border, no pill, airy icon + text) */
+.rec-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rec-list li {
+  opacity: 0;
+  transform: translateY(-5px);
+  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.garment-drawer--open .rec-list li,
+.insert-zone--open .rec-list li {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.rec-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: rgba(31, 52, 44, 0.84);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.16s ease, transform 0.18s ease;
+}
+
+.rec-row:hover,
+.rec-row:focus-visible {
+  color: #0e1c16;
+  transform: translateX(4px);
+  outline: none;
+}
+
+.rec-row--selected {
+  color: #0e1c16;
+  font-weight: 600;
+}
+
+.rec-glyph {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(31, 52, 44, 0.56);
+  transition: color 0.16s ease;
+}
+
+.rec-row:hover .rec-glyph {
+  color: var(--coral);
+}
+
+.rec-glyph svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rec-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rec-brand {
+  color: rgba(31, 52, 44, 0.48);
+  font-weight: 400;
+}
+
+.rec-empty {
+  padding: 6px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Generous invisible hover hit-zone between layers (especially top Hat/Eyewear slot) */
+.insert-zone {
+  flex: 0 0 20px;
+  height: 20px;
+  margin: -4px 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 16;
+  cursor: pointer;
+}
+
+.insert-zone--top {
+  flex: 0 0 34px;
+  height: 34px;
+  margin: 0 0 -4px;
+}
+
+.insert-zone--open {
+  z-index: 32;
+}
+
+.insert-hairline {
+  width: min(280px, 52%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0.3;
+  transition: opacity 0.22s ease;
+}
+
+.insert-zone:hover .insert-hairline {
+  opacity: 0.9;
+}
+
+.insert-line-left,
+.insert-line-right {
+  flex: 1;
+  height: 1px;
+  background: rgba(31, 52, 44, 0.34);
+  transform: scaleX(0.2);
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.insert-line-left {
+  transform-origin: right center;
+}
+
+.insert-line-right {
+  transform-origin: left center;
+}
+
+.insert-zone:hover .insert-line-left,
+.insert-zone:hover .insert-line-right {
+  transform: scaleX(1);
+}
+
+.insert-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--coral);
+}
+
+/* Frameless airy insert popover (same Gemini clean aesthetic) */
+.insert-popover {
+  position: absolute;
+  left: 50%;
+  width: min(440px, 92%);
+  opacity: 0;
+  pointer-events: none;
+  padding: 10px 18px;
+  border-radius: 16px;
+  background: rgba(242, 244, 239, 0.86);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 16px 36px -18px rgba(27, 46, 37, 0.22);
+  transition: opacity 0.2s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.insert-zone--top .insert-popover {
+  top: 0;
+  transform: translate(-50%, -6px) scale(0.98);
+}
+
+.insert-zone--center .insert-popover {
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.98);
+}
+
+.insert-zone--bottom .insert-popover {
+  bottom: 0;
+  transform: translate(-50%, 6px) scale(0.98);
+}
+
+.insert-zone--open .insert-popover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.insert-zone--top.insert-zone--open .insert-popover,
+.insert-zone--bottom.insert-zone--open .insert-popover {
+  transform: translate(-50%, 0) scale(1);
+}
+
+.insert-zone--center.insert-zone--open .insert-popover {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.insert-popover-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.insert-preview {
+  height: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.insert-preview--visible {
+  opacity: 1;
+}
+
+.insert-preview img {
+  max-width: 56px;
+  max-height: 54px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 10px rgba(31, 52, 44, 0.2));
+}
+
+.insert-preview span {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.insert-search-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .topbar {
+    flex: 0 0 54px;
+    height: 54px;
+    padding: 0 18px;
+  }
+
+  .topbar nav {
+    display: none;
+  }
+
+  .look-stage {
+    padding: 10px 40px 14px;
+  }
+
+  .edge-shuffle {
+    width: 30px;
+  }
+
+  .edge-orb,
+  .edge-arrow {
+    width: 19px;
+    height: 19px;
+  }
+
+  .garment-drawer {
+    left: 50%;
+    top: calc(100% - 4px);
+    transform: translate(-50%, 0);
+    width: min(290px, 92%);
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: rgba(242, 244, 239, 0.88);
+    backdrop-filter: blur(18px);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  .garment-drawer--open {
+    opacity: 1;
+  }
+}
+
+/* ===== 3D Outfit Turntable Rig & Invisible Aesthetic Snap-Tiles ===== */
+.stage-frame {
+  perspective: 1600px;
+}
+
+.stage-3d-rig {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-3d-rig--dragging {
+  transition: none;
+}
+
+/* Invisible calibrated snap-tile bounding boxes (scales proportionally with viewport height) */
+.garment-snap-tile {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  perspective: 900px;
+}
+
+.garment-snap-tile--hat {
+  width: clamp(104px, 14vh, 175px);
+}
+
+.garment-snap-tile--eyewear {
+  width: clamp(86px, 10.5vh, 134px);
+}
+
+.garment-snap-tile--top {
+  width: clamp(240px, 34vh, 430px);
+}
+
+.garment-snap-tile--bottom {
+  width: clamp(200px, 28vh, 345px);
+}
+
+.garment-snap-tile--shoes {
+  width: clamp(210px, 27vh, 330px);
+}
+
+.garment-snap-tile--bag {
+  width: clamp(175px, 22vh, 280px);
+}
+
+.garment-3d-rig {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.garment-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.garment-face--front {
+  transform: rotateY(0deg);
+}
+
+.garment-face--back {
+  transform: rotateY(180deg);
+}
+
+/* Interactive faint soft-rounded Podium Turn Ring around the circular stone base */
+.podium-turn-ring {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(44px, 7.5vh, 84px);
+  transform: translateX(-50%);
+  width: min(760px, 86vw);
+  height: clamp(128px, 19.5vh, 206px);
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  user-select: none;
+  color: rgba(31, 52, 44, 0.24);
+  transition: color 0.25s ease;
+}
+
+.podium-turn-ring:hover,
+.podium-turn-ring:focus-visible {
+  color: rgba(31, 52, 44, 0.52);
+  outline: none;
+}
+
+.podium-turn-ring--dragging {
+  cursor: grabbing;
+  color: rgba(31, 52, 44, 0.72);
+}
+
+.podium-turn-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.podium-track-outer {
+  opacity: 0.45;
+  transition: opacity 0.25s ease;
+}
+
+.podium-turn-ring:hover .podium-track-outer,
+.podium-turn-ring--dragging .podium-track-outer {
+  opacity: 0.85;
+}
+
+.podium-outer-arrow {
+  opacity: 0.86;
+  transition: opacity 0.24s ease;
+}
+
+.garment-3d-rig .garment-img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.garment-3d-rig .shoe-pair {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 1.8vh, 22px);
+}
+
+.garment-3d-rig .shoe-pair .garment-img {
+  width: 46%;
+  height: 92%;
+}
+
+/* Per-item 3D rotation bar right underneath each garment (hover-only) */
+.item-rotator {
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  transform: translate(-50%, 6px);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: rgba(255, 254, 250, 0.84);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 20px -10px rgba(24, 38, 31, 0.28);
+  white-space: nowrap;
+  cursor: ew-resize;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.garment:hover .item-rotator,
+.garment--active .item-rotator {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+.item-rotator__btn {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.item-rotator__btn:hover {
+  background: rgba(31, 52, 44, 0.1);
+  color: var(--coral);
+}
+
+.item-rotator .garment-brand-pill {
+  border: 0;
+  cursor: pointer;
+}
+
+.sharp-trigger {
+  padding: 2px 7px;
+  border: 1px solid rgba(31, 52, 44, 0.22);
+  border-radius: 99px;
+  background: rgba(255, 254, 250, 0.9);
+  color: var(--ink);
+  font-family: 'DM Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sharp-trigger:hover {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #fffef9;
+}
+
+/* Base 360° Turntable right underneath the outfit base */
+.base-turntable {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 22;
+  width: auto;
+  max-width: 94vw;
+  margin: 2px auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.base-turntable__arc {
+  width: min(380px, 72vw);
+  height: 24px;
+  color: rgba(31, 52, 44, 0.36);
+  pointer-events: none;
+  margin-bottom: -14px;
+}
+
+.base-turntable__controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 99px;
+  background: rgba(255, 254, 250, 0.72);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 24px -12px rgba(24, 38, 31, 0.22);
+}
+
+.orbit-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.orbit-btn:hover {
+  background: rgba(31, 52, 44, 0.1);
+  color: var(--coral);
+}
+
+.orbit-readout {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: 'DM Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.orbit-readout:hover {
+  color: var(--ink);
+}
+
+.orbit-full3d-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding: 5px 12px;
+  border: 1px solid rgba(31, 52, 44, 0.16);
+  border-radius: 99px;
+  background: var(--ink);
+  color: #fffef9;
+  font-family: 'DM Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.16s ease, transform 0.16s ease, opacity 0.16s ease;
+}
+
+.orbit-full3d-btn:hover:not(:disabled) {
+  background: var(--coral);
+  border-color: var(--coral);
+  transform: translateY(-1px);
+}
+
+.orbit-full3d-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.orbit-full3d-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(255, 254, 249, 0.45);
+  transition: background 0.25s ease, box-shadow 0.25s ease;
+}
+
+.orbit-full3d-dot.is-ready {
+  background: #6ee7b7;
+  box-shadow: 0 0 8px rgba(110, 231, 183, 0.8);
+}
+
+.orbit-full3d-btn--active {
+  background: var(--coral);
+  border-color: var(--coral);
+}
+
+.orbit-divider {
+  width: 1px;
+  height: 16px;
+  flex-shrink: 0;
+  background: rgba(31, 52, 44, 0.16);
+}
+
+/* ===== Apple Liquid Glass UI Design System (Pills, Switches, Boxes, Indicators) ===== */
+.item-rotator,
+.base-turntable__controls,
+.insert-popover,
+.appended-outfit-tag,
+.sharp-inline-badge {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.58) 0%,
+    rgba(246, 248, 244, 0.36) 55%,
+    rgba(236, 241, 237, 0.44) 100%
+  ) !important;
+  backdrop-filter: blur(26px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.74) !important;
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 1px rgba(31, 52, 44, 0.07),
+    0 14px 32px -12px rgba(20, 34, 28, 0.22),
+    0 2px 6px rgba(20, 34, 28, 0.06) !important;
+}
+
+.side-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2.5px;
+  border-radius: 99px;
+  background: rgba(31, 52, 44, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 3px rgba(20, 34, 28, 0.1),
+    0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.side-switch__btn {
+  border: 0;
+  border-radius: 99px;
+  padding: 3.5px 10px;
+  background: transparent;
+  color: var(--muted);
+  font-family: 'DM Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.side-switch__btn.is-active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(244, 247, 243, 0.78) 100%);
+  color: var(--ink);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 3px 10px -2px rgba(24, 38, 31, 0.2),
+    0 1px 2px rgba(24, 38, 31, 0.08);
+}
+
+.orbit-append-btn {
+  padding: 4px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 99px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(240, 244, 239, 0.36) 100%);
+  backdrop-filter: blur(18px) saturate(160%);
+  color: var(--ink);
+  font-family: 'DM Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 4px 12px -4px rgba(24, 38, 31, 0.16);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.orbit-append-btn:hover {
+  transform: translateY(-1px);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(245, 248, 244, 0.58) 100%);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 8px 18px -6px rgba(24, 38, 31, 0.22);
+}
+
+.orbit-append-btn.has-photo {
+  border-color: rgba(110, 231, 183, 0.7);
+  background: linear-gradient(180deg, rgba(226, 249, 238, 0.72) 0%, rgba(186, 234, 212, 0.42) 100%);
+}
+
+.turntable-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  padding: 5px 14px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, rgba(31, 52, 44, 0.74) 0%, rgba(20, 36, 30, 0.84) 100%);
+  backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #fffef9;
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  max-width: min(560px, 90vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 12px 28px -10px rgba(15, 26, 21, 0.38);
+}
+
+/* Liquid Glass specular orb indicator */
+.orbit-full3d-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: radial-gradient(circle at 32% 30%, #ffffff 0%, rgba(255, 254, 249, 0.55) 55%, rgba(255, 254, 249, 0.2) 100%);
+  box-shadow: inset 0 0.5px 1px rgba(255, 255, 255, 0.9);
+  transition: background 0.25s ease, box-shadow 0.25s ease;
+}
+
+.orbit-full3d-dot.is-ready {
+  background: radial-gradient(circle at 32% 28%, #e6fff4 0%, #52e3a8 52%, #1fa36f 100%);
+  box-shadow:
+    inset 0 0.5px 1px rgba(255, 255, 255, 0.95),
+    0 0 10px rgba(82, 227, 168, 0.85);
+}
+
+/* Extension Port dock containers (empty / zero-layout when no port is plugged in) */
+.stage-port-chatbot {
+  position: fixed;
+  z-index: 35;
+}
+
+.stage-port-chatbot--right {
+  top: 72px;
+  right: 18px;
+  bottom: 24px;
+}
+
+.stage-port-chatbot--left {
+  top: 72px;
+  left: 18px;
+  bottom: 24px;
+}
+
+.stage-port-chatbot--bottom-right {
+  right: 22px;
+  bottom: 22px;
+}
+
+.stage-port-product-detail {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 34;
+}
+
+.slot-port-badge {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Seamless inline Apple SHARP 3D Gaussian Splat stage inside main UI */
+.stage-3d-rig--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sharp-inline-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 28px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+
+.sharp-inline-stage--visible {
+  z-index: 18;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sharp-inline-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.sharp-inline-hud {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sharp-inline-badge {
+  padding: 5px 11px;
+  border-radius: 99px;
+  background: rgba(255, 254, 250, 0.82);
+  backdrop-filter: blur(12px);
+  color: var(--ink);
+  font-family: 'DM Mono', monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sharp-inline-back {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--ink);
+  color: #fffef9;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sharp-inline-back:hover {
+  background: var(--coral);
+}
+
+/* Appended custom front/back full-outfit photo display on main stage */
+.appended-outfit-view {
+  position: relative;
+  height: 92%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.appended-outfit-img {
+  max-height: 100%;
+  max-width: min(560px, 78vw);
+  object-fit: contain;
+  border-radius: 18px;
+  filter: drop-shadow(0 24px 36px rgba(24, 38, 31, 0.2));
+}
+
+.appended-outfit-tag {
+  position: absolute;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 99px;
+  background: rgba(255, 254, 250, 0.86);
+  backdrop-filter: blur(12px);
+  color: var(--ink);
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+}
+
+.appended-outfit-tag button {
+  border: 0;
+  background: rgba(31, 52, 44, 0.12);
+  color: var(--ink);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+/* Apple SHARP (ml-sharp-web) Full 3D Gaussian Splat Viewer Modal */
+.sharp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(20, 30, 25, 0.48);
+  backdrop-filter: blur(10px);
+  display: grid;
+  place-items: center;
+  padding: clamp(14px, 3vw, 32px);
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.sharp-modal-backdrop--hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sharp-modal {
+  width: min(1120px, 100%);
+  height: min(820px, 90vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  overflow: hidden;
+  background: rgba(248, 249, 245, 0.96);
+  box-shadow: 0 32px 72px -18px rgba(15, 26, 21, 0.42);
+}
+
+.sharp-modal__header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid rgba(31, 52, 44, 0.1);
+}
+
+.sharp-modal__title h2 {
+  margin: 2px 0 0;
+  font-family: 'Playfair Display', serif;
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.sharp-modal__title small {
+  font-family: Manrope, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sharp-modal__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sharp-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 99px;
+  background: rgba(31, 52, 44, 0.08);
+}
+
+.sharp-toggle button {
+  border: 0;
+  border-radius: 99px;
+  padding: 5px 11px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sharp-toggle button.active {
+  background: #fffef9;
+  color: var(--ink);
+  box-shadow: 0 2px 6px rgba(24, 38, 31, 0.12);
+}
+
+.sharp-download {
+  padding: 6px 12px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: #fffef9;
+  text-decoration: none;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sharp-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(31, 52, 44, 0.08);
+  color: var(--ink);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.sharp-modal__body {
+  flex: 1;
+  min-height: 0;
+  background: #111613;
+}
+
+.sharp-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.sharp-modal__footer {
+  flex: 0 0 auto;
+  padding: 10px 20px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-top: 1px solid rgba(31, 52, 44, 0.08);
+}
+
+.sharp-modal__footer code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(31, 52, 44, 0.08);
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+}
