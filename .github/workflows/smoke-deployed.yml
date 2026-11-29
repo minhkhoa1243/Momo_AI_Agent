@@ -1,0 +1,30 @@
+name: Smoke test URL đã deploy
+
+# Chạy tay sau mỗi lần deploy, hoặc tự động mỗi 30 phút (bỏ comment schedule) để biết sớm khi demo sắp hỏng.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "URL web (vd https://momo.vercel.app)"
+        required: true
+      user_flow:
+        description: "Chạy luồng đăng nhập dev (chỉ khi chưa có Supabase và ALLOW_DEV_LOGIN=true)"
+        type: boolean
+        default: false
+  # schedule:
+  #   - cron: "*/30 * * * *"
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Smoke (KHÔNG chạy luồng render để khỏi tốn tiền model ảnh)
+        working-directory: role-a-web
+        env:
+          BASE_URL: ${{ inputs.base_url || vars.WEB_URL }}
+          SMOKE_USER: ${{ inputs.user_flow && '1' || '0' }}
+        run: node scripts/smoke.mjs | tee -a "$GITHUB_STEP_SUMMARY"

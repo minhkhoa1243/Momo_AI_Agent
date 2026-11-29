@@ -1,0 +1,68 @@
+# Render Blueprint — deploy CẢ HỆ THỐNG (agent B+C + web A) từ 1 file, 0 key AI.
+# dashboard.render.com → New → Blueprint → chọn repo này → điền AGENT_URL → Apply.
+# Từng bước + cách kiểm nghiệm: docs-word/07 - Chạy service & kiểm nghiệm sớm.md, mục 3.
+#
+# Gói free: service ngủ sau 15 phút không có request; lần mở đầu tiên sau đó chờ khoảng 1 phút.
+# Ổ đĩa không giữ lại giữa các lần deploy → agent tự nạp lại dữ liệu demo vào SQLite mỗi lần khởi động.
+services:
+  # ---------- Agent B + C (FastAPI) ----------
+  - type: web
+    name: momo-agent
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .                          # Dockerfile cần services/agent/, eval/, contracts/
+    dockerfilePath: ./services/agent/Dockerfile
+    healthCheckPath: /health
+    buildFilter:
+      paths: ["services/agent/**", "eval/**", "contracts/**"]
+    envVars:
+      - key: AGENT_API_KEY                    # Render tự sinh chuỗi ngẫu nhiên; web đọc lại bên dưới
+        generateValue: true
+      - key: APP_ENV
+        value: production
+      - key: PRODUCT_SEARCH                   # outfit C tìm món trong kho của B (giống .env.example)
+        value: b_pipeline
+      # PUBLIC_BASE_URL không cần điền: agent tự lấy RENDER_EXTERNAL_URL do Render cấp.
+
+  # ---------- Web A (Next.js + BFF) ----------
+  - type: web
+    name: momo-web
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./role-a-web
+    dockerfilePath: ./role-a-web/Dockerfile
+    healthCheckPath: /                        # KHÔNG dùng /api/health: trả 503 khi agent đang ngủ → Render tưởng web hỏng
+    buildFilter:
+      paths: ["role-a-web/**"]
+    envVars:
+      - key: AGENT_MODE
+        value: http
+      - key: OUTFIT_MODE
+        value: http
+      - key: AGENT_URL                        # Điền lúc Apply: https://momo-agent-xxxx.onrender.com (xem ở trang service agent)
+        sync: false
+      - key: AGENT_API_KEY
+        fromService:
+          type: web
+          name: momo-agent
+          envVarKey: AGENT_API_KEY
+      - key: AGENT_TIMEOUT_MS                 # agent free có thể đang ngủ → cho thêm thời gian lần gọi đầu
+        value: "60000"
+      # ---- Giai đoạn 2: tài khoản thật (07 §4). Để trống = đăng nhập dev bị tắt, khách vẫn dùng được. ----
+      # Render chỉ hỏi các biến sync:false khi TẠO Blueprint lần đầu; service đã có thì điền ở tab Environment.
+      # NEXT_PUBLIC_* được nhúng lúc build (Render truyền biến môi trường vào docker build làm build-arg)
+      # → đổi giá trị thì phải deploy lại (Save, rebuild, and deploy), không chỉ restart.
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY            # chỉ server: cấp URL tải ảnh outfit lên Storage
+        sync: false
+      # ---- Giai đoạn 3: quota dùng chung (07 §5) ----
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      # Tên miền riêng? Đặt PUBLIC_SITE_URL=https://ten-mien để redirect sau đăng nhập dùng đúng tên miền.

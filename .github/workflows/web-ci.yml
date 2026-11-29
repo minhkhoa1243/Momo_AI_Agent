@@ -1,0 +1,42 @@
+name: Web CI (A)
+
+on:
+  push:
+    branches: [main]
+    paths: ["role-a-web/**", "contracts/**", ".github/workflows/web-ci.yml"]
+  pull_request:
+    paths: ["role-a-web/**", "contracts/**", ".github/workflows/web-ci.yml"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: role-a-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: role-a-web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      # Gồm tests/contract.test.ts: chạy bộ chuẩn hóa của A trên contracts/mock_responses.json của B
+      - run: npm test
+      - run: npm run build
+
+  # Ghép thật: agent B+C (local, 0 key) + web A (production build) → smoke test end-to-end
+  e2e:
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: role-a-web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+      - run: bash ./run-local.sh --smoke

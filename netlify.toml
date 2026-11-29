@@ -1,0 +1,11 @@
+# Netlify — CHỈ host được web A (Next.js). Agent Python (B+C) vẫn chạy trên Render (render.yaml).
+# app.netlify.com → Add new site → Import from Git → chọn repo; Netlify đọc file này và tự cài
+# adapter Next.js (@netlify/plugin-nextjs). Biến môi trường: xem docs-word/07 mục 3, cách B.
+[build]
+  base = "role-a-web"
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"

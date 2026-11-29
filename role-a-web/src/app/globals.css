@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+/* Chế độ tối theo class (next-themes đặt class "dark" trên <html>) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * DESIGN TOKENS (A1) — mọi màu trong UI lấy từ các biến này. Sáng/tối và theme kiểu Messenger
+ * chỉ là các bộ giá trị khác nhau của cùng bộ biến (Overview §5) → thêm theme gần như không tốn công.
+ * Tên biến theo chuẩn shadcn/ui để component thêm bằng `npx shadcn add` dùng được ngay.
+ */
+/* Bảng màu thương hiệu: plum #70164D · rust #B6460E · red #B60E0E · ink #1A141F */
+:root {
+  --brand-plum: #70164d;
+  --brand-rust: #b6460e;
+  --brand-red: #b60e0e;
+  --brand-ink: #1a141f;
+  --brand-gradient: linear-gradient(135deg, var(--brand-plum), var(--brand-rust));
+
+  --background: #fcfafb;
+  --foreground: #1a141f;
+  --card: #ffffff;
+  --card-foreground: #1a141f;
+  --muted: #f5eff3;
+  --muted-foreground: #6e6273;
+  --accent: #f3ebf0;
+  --accent-foreground: #1a141f;
+  --primary: #70164d;
+  --primary-foreground: #ffffff;
+  --secondary: #f6e8f0;
+  --secondary-foreground: #70164d;
+  --destructive: #b60e0e;
+  --success: #15803d;
+  --warning: #b6460e;
+  --border: #eae1e6;
+  --input: #dccfd7;
+  --ring: #70164d;
+  /* Sidebar Studio + nền làm việc + "giấy" của bảng phối đồ (giấy luôn sáng như ảnh chụp studio) */
+  --sidebar: #1a141f;
+  --sidebar-foreground: #f4eef2;
+  --sidebar-muted: #a99bb0;
+  --sidebar-accent: #2c2232;
+  --canvas: #efe8ec;
+  --paper: #f4f1ee;
+  /* theme cuộc trò chuyện — ghi đè theo hội thoại bằng lib/theme.ts → themeVars() */
+  --bubble-user-bg: var(--primary);
+  --bubble-user-fg: var(--primary-foreground);
+  --bubble-agent-bg: var(--muted);
+  --chat-wallpaper: transparent;
+}
+
+.dark {
+  --background: #1a141f;
+  --foreground: #f1ebf0;
+  --card: #231b29;
+  --card-foreground: #f1ebf0;
+  --muted: #2a2130;
+  --muted-foreground: #b3a6b8;
+  --accent: #33283a;
+  --accent-foreground: #f1ebf0;
+  --primary: #b6460e;
+  --primary-foreground: #ffffff;
+  --secondary: #3a1a2e;
+  --secondary-foreground: #f0c9de;
+  --destructive: #e5484d;
+  --success: #22c55e;
+  --warning: #f08a4b;
+  --border: #3a2e42;
+  --input: #4a3b52;
+  --ring: #d0643a;
+  --sidebar: #120d16;
+  --sidebar-foreground: #f4eef2;
+  --sidebar-muted: #a99bb0;
+  --sidebar-accent: #2a2030;
+  --canvas: #1a141f;
+  --paper: #f4f1ee;
+  --bubble-agent-bg: var(--muted);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-canvas: var(--canvas);
+  --color-paper: var(--paper);
+  --color-ink: var(--brand-ink);
+  --color-plum: var(--brand-plum);
+  --color-rust: var(--brand-rust);
+  --font-sans: var(--font-app), system-ui, sans-serif;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* Nền gradient thương hiệu (viền bảng phối đồ, nút shuffle) */
+.bg-brand-gradient {
+  background-image: var(--brand-gradient);
+}
+
+/* Thanh cuộn ngang mảnh cho carousel thẻ sản phẩm */
+.scroll-thin {
+  scrollbar-width: thin;
+}

@@ -3,10 +3,12 @@
 Mọi lựa chọn provider nằm ở đây để đổi nhà cung cấp chỉ bằng 1 dòng .env (Overview §8).
 """
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,6 +56,15 @@ class OutfitSettings(BaseSettings):
     # Debug
     log_level: str = "INFO"
     debug_trace: bool = True
+
+    @model_validator(mode="after")
+    def _default_public_url_on_render(self) -> "OutfitSettings":
+        # Render tự cấp RENDER_EXTERNAL_URL (https://<service>.onrender.com). Không đặt PUBLIC_BASE_URL
+        # thì dùng nó, để link ảnh /static/... mở được từ trình duyệt thay vì trỏ về localhost.
+        render_url = os.environ.get("RENDER_EXTERNAL_URL", "")
+        if "public_base_url" not in self.model_fields_set and render_url:
+            self.public_base_url = render_url
+        return self
 
     @property
     def render_chain(self) -> list[str]:

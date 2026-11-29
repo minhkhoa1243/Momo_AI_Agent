@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import { describeConfig, readConfig } from "@/lib/config";
+import { resolveOutfitEndpoint } from "@/lib/contracts/outfit";
+import { toggleChip } from "@/lib/contracts/product";
+import { deriveTitle, groupHistory } from "@/lib/history";
+import { MemoryQuota, checkQuota, type QuotaStore } from "@/lib/quota";
+import { PRESETS, contrastRatio, readableTextOn, textForGradient } from "@/lib/theme";
+import en from "@/messages/en.json";
+import vi from "@/messages/vi.json";
+
+describe("chip tiêu chí", () => {
+  it("Rẻ nhất và Cao cấp loại trừ nhau; các chip khác bật cùng lúc", () => {
+    expect(toggleChip(["cheapest", "top_rated"], "premium")).toEqual(["top_rated", "premium"]);
+    expect(toggleChip(["top_rated"], "best_selling")).toEqual(["top_rated", "best_selling"]);
+    expect(toggleChip(["top_rated"], "top_rated")).toEqual([]);
+  });
+});
+
+describe("quota (A3)", () => {
+  it("khách: 10 lượt tìm/ngày, lượt 11 bị chặn; user không bị giới hạn khách", async () => {
+    const store = new MemoryQuota();
+    const guest = { kind: "guest" as const, id: "g1" };
+    for (let i = 0; i < 10; i++) expect((await checkQuota(guest, "1.1.1.1", "search", store)).ok).toBe(true);
+    const blocked = await checkQuota(guest, "1.1.1.1", "search", store);
+    expect(blocked).toMatchObject({ ok: false, scope: "guest" });
+    expect((await checkQuota({ kind: "user", id: "u" }, "1.1.1.1", "search", store)).ok).toBe(true);
+  });
+
+  it("khách: 1 lượt render outfit/ngày; xóa cookie (id mới) vẫn bị chặn theo IP sau 3 lần", async () => {
+    const store = new MemoryQuota();
+    for (let i = 0; i < 3; i++) expect((await checkQuota({ kind: "guest", id: `g${i}` }, "9.9.9.9", "outfit", store)).ok).toBe(true);
+    expect((await checkQuota({ kind: "guest", id: "g-new" }, "9.9.9.9", "outfit", store)).ok).toBe(false);
+  });
+
+  it("Redis lỗi → cho qua (fail-open) để không sập demo", async () => {
+    const broken: QuotaStore = { name: "broken", consume: async () => Promise.reject(new Error("redis down")) };
+    expect((await checkQuota({ kind: "guest", id: "g" }, "ip", "search", broken)).ok).toBe(true);
+  });
+
+  it("cửa sổ thời gian hết → đếm lại", async () => {
+    const q = new MemoryQuota();
+    await q.consume("k", 1, 60, 0);
+    expect((await q.consume("k", 1, 60, 1000)).ok).toBe(false);
+    expect((await q.consume("k", 1, 60, 61_000)).ok).toBe(true);
+  });
+});
+
+describe("theme Messenger (A13)", () => {
+  it("tỉ lệ tương phản WCAG chuẩn", () => {
+    expect(contrastRatio("#ffffff", "#000000")).toBeCloseTo(21, 0);
+    expect(readableTextOn("#facc15")).toBe("#111111");
+    expect(readableTextOn("#1e2855")).toBe("#ffffff");
+  });
+
+  it("mọi preset: chữ trên bong bóng đạt ≥ 4.5:1 ở CẢ 2 đầu gradient", () => {
+    for (const p of PRESETS) {
+      const fg = textForGradient(p.from, p.to);
+      const worst = Math.min(contrastRatio(p.from, fg), contrastRatio(p.to, fg));
+      expect(worst, p.id).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+describe("lịch sử (A6)", () => {
+  it("nhóm ghim / hôm nay / 7 ngày / cũ hơn và lọc theo từ khóa", () => {
+    const now = new Date("2026-11-28T10:00:00+07:00");
+    const items = [
+      { id: "a", title: "Áo bomber", pinned: false, updatedAt: "2026-11-28T08:00:00+07:00" },
+      { id: "b", title: "Giày", pinned: false, updatedAt: "2026-11-25T08:00:00+07:00" },
+      { id: "c", title: "Đầm", pinned: false, updatedAt: "2026-10-01T08:00:00+07:00" },
+      { id: "d", title: "Túi", pinned: true, updatedAt: "2026-01-01T08:00:00+07:00" },
+    ];
+    const g = groupHistory(items, now);
+    expect([g.pinned, g.today, g.week, g.older].map((l) => l.map((x) => x.id))).toEqual([["d"], ["a"], ["b"], ["c"]]);
+    expect(groupHistory(items, now, "giày").week.map((x) => x.id)).toEqual(["b"]);
+  });
+
+  it("đặt tên hội thoại: cắt theo từ, có dấu …", () => {
+    expect(deriveTitle("áo khoác bomber nam")).toBe("áo khoác bomber nam");
+    const long = deriveTitle("tìm giúp mình một chiếc áo khoác bomber nam màu xanh rêu dưới năm trăm nghìn");
+    expect(long.length).toBeLessThanOrEqual(49);
+    expect(long.endsWith("…")).toBe(true);
+  });
+});
+
+describe("BFF outfit — chỉ cho phép endpoint cố định", () => {
+  it("map đúng endpoint của C", () => {
+    expect(resolveOutfitEndpoint(["decompose"], "POST")?.path).toBe("/v1/outfit/decompose");
+    expect(resolveOutfitEndpoint(["render", "a1b2c3d4e5f6a7b8"], "GET")?.path).toBe("/v1/outfit/render/a1b2c3d4e5f6a7b8");
+  });
+  it("chặn đường dẫn lạ / sai method / render_id bẩn", () => {
+    expect(resolveOutfitEndpoint(["..", "admin"], "GET")).toBeNull();
+    expect(resolveOutfitEndpoint(["decompose"], "GET")).toBeNull();
+    expect(resolveOutfitEndpoint(["render", "../../health"], "GET")).toBeNull();
+    expect(resolveOutfitEndpoint(["render", "x", "y"], "GET")).toBeNull();
+  });
+});
+
+describe("cấu hình", () => {
+  it("không điền gì → chạy local hoàn toàn", () => {
+    const c = readConfig({});
+    expect(c).toMatchObject({ agentMode: "mock", outfitMode: "mock", supabase: null, upstash: null, guestDailySearches: 10, guestDailyOutfits: 1 });
+  });
+  it("describeConfig không lộ bí mật", () => {
+    const c = readConfig({ AGENT_MODE: "http", AGENT_URL: "https://agent.example", AGENT_API_KEY: "sk-secret-123", SUPABASE_SERVICE_ROLE_KEY: "service-secret" });
+    const text = JSON.stringify(describeConfig(c));
+    expect(text).not.toContain("sk-secret-123");
+    expect(text).not.toContain("service-secret");
+    expect(text).toContain("https://agent.example");
+  });
+});
+
+describe("i18n (A10)", () => {
+  const keys = (o: unknown, prefix = ""): string[] =>
+    typeof o === "object" && o !== null && !Array.isArray(o)
+      ? Object.entries(o).flatMap(([k, v]) => keys(v, prefix ? `${prefix}.${k}` : k))
+      : [prefix];
+  it("vi.json và en.json có cùng bộ khóa", () => {
+    expect(keys(en).sort()).toEqual(keys(vi).sort());
+  });
+});

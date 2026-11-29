@@ -1,0 +1,37 @@
+# Chạy CẢ HỆ THỐNG bằng Docker — không cần cài Node hay uv:
+#   docker compose up --build        → http://localhost:3000  (agent: http://localhost:8000/docs)
+# 0 API key: agent dùng SQLite + dữ liệu demo, outfit chạy heuristic/local, web dùng đăng nhập dev.
+# Muốn bật dịch vụ thật: tạo file .env cạnh file này (xem role-a-web/.env.example và services/agent/README.md).
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    environment:
+      PUBLIC_BASE_URL: http://localhost:8000   # URL trình duyệt dùng để mở ảnh flat-lay/render
+      AGENT_API_KEY: ${AGENT_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    ports:
+      - "8000:8000"
+
+  web:
+    build:
+      context: role-a-web
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:-}
+    environment:
+      AGENT_MODE: http
+      AGENT_URL: http://agent:8000              # gọi nội bộ giữa 2 container
+      OUTFIT_MODE: http
+      OUTFIT_URL: http://agent:8000
+      AGENT_API_KEY: ${AGENT_API_KEY:-}
+      ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-true} # chỉ khi CHƯA có Supabase; production thật đặt false
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      UPSTASH_REDIS_REST_URL: ${UPSTASH_REDIS_REST_URL:-}
+      UPSTASH_REDIS_REST_TOKEN: ${UPSTASH_REDIS_REST_TOKEN:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      agent:
+        condition: service_healthy

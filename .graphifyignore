@@ -6,3 +6,8 @@ docs-word/*.docx
 role-c-outfit/.data/
 # Ảnh outfit tổng hợp dùng cho eval
 role-c-outfit/eval/outfits/*.png
+# Ảnh outfit tổng hợp (bản B chép sang eval/ ở gốc repo)
+eval/outfits/*.png
+# Icon mặc định của create-next-app và file do `next dev` tự sinh
+role-a-web/public/
+role-a-web/AGENTS.md

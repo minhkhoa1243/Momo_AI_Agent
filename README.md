@@ -8,6 +8,19 @@ Trợ lý mua sắm thời trang dạng chat (Non-Affiliate-First). Hai tính n�
 
 ---
 
+## ▶ Chạy cả hệ thống (1 lệnh, 0 API key)
+
+```bash
+./run-local.sh            # agent B+C (:8000) + web A (:3000) → mở http://localhost:3000
+./run-local.sh --smoke    # khởi động → smoke test end-to-end 28 bước → tắt (chạy trước mỗi demo / merge lớn)
+./run-local.sh --mock     # chỉ web A với agent giả (không cần Python)
+docker compose up --build # cùng hệ thống, không cần cài Node/uv (chưa build thử trên máy viết tài liệu)
+```
+
+Cần Node.js ≥ 22 và [uv](https://docs.astral.sh/uv/). **Đưa lên cloud:** dashboard.render.com → New → Blueprint → chọn repo (đọc `render.yaml`). Lộ trình đưa lên cloud — mỗi bước bật một phần thật, có cách kiểm nghiệm và quay lui — xem **[07 - Chạy service & kiểm nghiệm sớm](docs-word/07%20-%20Chạy%20service%20&%20kiểm%20nghiệm%20sớm.md)**.
+
+---
+
 ## Đọc theo thứ tự
 
 | # | Tài liệu | Nội dung | Dành cho |
@@ -19,6 +32,9 @@ Trợ lý mua sắm thời trang dạng chat (Non-Affiliate-First). Hai tính n�
 | 03 | [docs-word/03 - Phân tích vai trò B.md](docs-word/03%20-%20Phân%20tích%20vai%20trò%20B.md) | Phân tích, rà soát và câu hỏi cho phần của B; hợp đồng B ↔ C | B, C |
 | 04 | [docs-word/04 - Kiến trúc & Framework vai trò C.md](docs-word/04%20-%20Kiến%20trúc%20&%20Framework%20vai%20trò%20C.md) | Kiến trúc, từng pipeline, API, debug, ghép repo của C | C, A, B |
 | 05 | [docs-word/05 - Cloud Handoff & Non-Affiliate Connectors.md](docs-word/05%20-%20Cloud%20Handoff%20&%20Non-Affiliate%20Connectors.md) | **Trả lời checklist 03 §7, danh sách 20+ connector không cần affiliate đã kiểm chứng, và hướng dẫn bàn giao Cloud cho C** | **B ↔ C** |
+| 06 | [docs-word/06 - Phân tích & Kiến trúc vai trò A.md](docs-word/06%20-%20Phân%20tích%20&%20Kiến%20trúc%20vai%20trò%20A.md) | Phân tích vai trò A, kiến trúc web + BFF, pipeline chat/tìm kiếm/outfit/lịch sử, hợp đồng A ↔ B ↔ C, debug, kết quả rà soát | A (B, C cho phần hợp đồng) |
+| 07 | [docs-word/07 - Chạy service & kiểm nghiệm sớm.md](docs-word/07%20-%20Chạy%20service%20&%20kiểm%20nghiệm%20sớm.md) | **Chạy được trước, đúng sau:** 1 lệnh chạy cả hệ thống, lộ trình 6 giai đoạn lên cloud, công tắc bật/tắt từng phần, cách kiểm nghiệm theo tiêu chí §14.2 | **Cả đội** |
+| — | [role-a-web/README.md](role-a-web/README.md) | Hướng dẫn cài, chạy, test, deploy web + BFF (vai trò A) | A |
 | — | [apps/web/README.md](apps/web/README.md) | **MoMo Style Studio UI (Next.js 15 + Apple Liquid Glass 3D + WebGL2 3D tích hợp sẵn, không cần tải thêm)** | **A, B, C** |
 | — | [apps/web/src/components/outfit-ui/UI_ARCHITECTURE_AND_RULES.md](apps/web/src/components/outfit-ui/UI_ARCHITECTURE_AND_RULES.md) | Kiến trúc thư viện `outfit-ui`, theme font/size theo style và Extension Ports | A, B, C |
 | — | [services/agent/README.md](services/agent/README.md) | **Hướng dẫn đầy đủ cài đặt, chạy local, Non-Affiliate Connectors, deploy Railway/Supabase/Upstash và bàn giao cho A & C** | **B, C, A** |
@@ -28,12 +44,12 @@ Trợ lý mua sắm thời trang dạng chat (Non-Affiliate-First). Hai tính n�
 Bản Word của các file `.md` nằm trong [`docs-word/`](docs-word/). Xuất lại bằng lệnh:
 
 ```bash
-uv run --no-project --with python-docx python tools/md2docx.py docs-word ARCHITECTURE.md "docs-word/03 - Phân tích vai trò B.md" "docs-word/04 - Kiến trúc & Framework vai trò C.md" "docs-word/05 - Cloud Handoff & Non-Affiliate Connectors.md"
+uv run --no-project --with python-docx python tools/md2docx.py docs-word ARCHITECTURE.md "docs-word/03 - Phân tích vai trò B.md" "docs-word/04 - Kiến trúc & Framework vai trò C.md" "docs-word/05 - Cloud Handoff & Non-Affiliate Connectors.md" "docs-word/06 - Phân tích & Kiến trúc vai trò A.md" "docs-word/07 - Chạy service & kiểm nghiệm sớm.md"
 ```
 
 ---
 
-## Cấu trúc Repo Thống Nhất (B + C trong 1 FastAPI service)
+## Cấu trúc Repo Thống Nhất (web A + B + C trong 1 FastAPI service)
 
 ```text
 Momo_AI_Agent/
@@ -45,11 +61,15 @@ Momo_AI_Agent/
 │   └── outfits/                       # G3: 5 ảnh outfit mẫu + expected.json
 ├── supabase/migrations/
 │   ├── 001_init_products_and_events.sql  # B3: products (768d text + 512d image), product_groups, events, hybrid_search RPC
-│   └── 002_outfit.sql                    # C2/C5: mannequins, outfits, wardrobe_items, buckets outfit-public & user-uploads
+│   ├── 002_outfit.sql                    # C2/C5: mannequins, outfits, wardrobe_items, buckets outfit-public & user-uploads
+│   └── 003_web_accounts.sql              # A2: profiles, conversations, messages + RLS
 ├── .github/workflows/
 │   ├── ci.yml                         # Ruff + Pytest cho cả B và C trên mỗi push/PR
 │   ├── sync-catalog.yml               # "Cloud Catalog Sync" (6h/lần) — nạp kho không cần affiliate
-│   └── outfit-jobs.yml                # Tự chạy C5 embed_images sau khi sync xong + dọn user-uploads mỗi giờ
+│   ├── outfit-jobs.yml                # Tự chạy C5 embed_images sau khi sync xong + dọn user-uploads mỗi giờ
+│   ├── web-ci.yml                     # A: typecheck + lint + test (gồm test hợp đồng) + build + e2e ./run-local.sh --smoke
+│   └── smoke-deployed.yml             # Smoke test vào URL đã deploy (chạy tay hoặc định kỳ)
+├── role-a-web/                        # Web + BFF (Next.js 16) — vai trò A, deploy Vercel (hoặc Dockerfile)
 ├── services/agent/                    # Service FastAPI duy nhất deploy lên Railway (B + C)
 │   ├── app/
 │   │   ├── api/                       # /health, /v1/chat/stream (SSE), /v1/search, /v1/products/*, /v1/extract/url, /v1/outfit/alternatives
@@ -62,7 +82,11 @@ Momo_AI_Agent/
 │   ├── Dockerfile                     # Python 3.12 + fonts-dejavu-core (không cài ml/crawler)
 │   └── railway.toml                   # Deploy always-on trên Railway
 ├── apps/web/                          # MoMo Style Studio (Next.js 15, Blender Liquid Glass assets & WebGL2 3D nhúng sẵn)
-└── role-c-outfit/                     # Bản standalone gốc của C (giữ nguyên để không xung đột nhánh của C)
+├── role-c-outfit/                     # Bản standalone gốc của C (giữ nguyên để không xung đột nhánh của C)
+├── run-local.sh                       # Chạy cả hệ thống bằng 1 lệnh (dev | --prod | --mock | --smoke)
+├── render.yaml                        # Render Blueprint: deploy agent + web lên cloud bằng 1 lần bấm (07 §3)
+├── netlify.toml                       # Tùy chọn: web A trên Netlify (agent vẫn ở Render)
+└── docker-compose.yml                 # Agent + web bằng Docker
 ```
 
 ---
