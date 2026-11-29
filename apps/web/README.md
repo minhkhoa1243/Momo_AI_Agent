@@ -33,3 +33,18 @@ uvicorn app.main:app --reload --port 8000
 
 See full UI/UX rules, component map, theme typography contract, and unbuilt Extension Ports (`ChatBotTabPort`, `ProductInfoPort`, `Splat3DProviderPort`) in:
 - `src/components/outfit-ui/UI_ARCHITECTURE_AND_RULES.md`
+
+## Đã ghép vào web chính (`role-a-web` → trang `/studio`)
+
+Giao diện này chạy trên Render qua `role-a-web/src/components/style-studio/`, nối với dữ liệu thật qua BFF:
+- **Tìm món** (SearchLine): `POST /api/search` của role-a-web → agent B. Trình duyệt **không** gọi thẳng agent (trên cloud agent cần `AGENT_API_KEY`, chỉ BFF giữ được).
+- **ProductInfoPort**: hover món → giá + nút "Mua ↗". **ChatBotTabPort**: trợ lý (dịp mặc, ngân sách, "Gợi ý hàng thật" = `POST /api/outfit/compose` của C, Lưu outfit → Supabase).
+- `/api/img-proxy` bản role-a-web có chặn SSRF (bản ở đây tải mọi URL — đừng deploy công khai).
+- Server 3D phụ (`127.0.0.1:8766`, `localhost:5173`) chỉ được gọi khi đặt `NEXT_PUBLIC_OUTFIT_360_API_URL` hoặc khi chạy trên máy dev.
+
+**Sửa giao diện:** sửa ở đây, rồi đồng bộ sang role-a-web:
+```bash
+cp -r apps/web/src/components/outfit-ui/. role-a-web/src/components/style-studio/outfit-ui/   # xem lại 4 chỗ đã sửa cho React 19/cloud
+python3 tools/scope_css.py apps/web/src/app/globals.css role-a-web/src/components/style-studio/style-studio.css
+```
+`scope_css.py` bọc mọi rule CSS dưới `.momo-style-studio` để không làm vỡ trang chat.

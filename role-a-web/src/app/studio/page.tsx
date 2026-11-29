@@ -1,5 +1,5 @@
-import { StudioView } from "@/components/studio/studio-view";
+import { StyleStudioView } from "@/components/style-studio/style-studio-view";
 
 export default function StudioPage() {
-  return <StudioView />;
+  return <StyleStudioView />;
 }

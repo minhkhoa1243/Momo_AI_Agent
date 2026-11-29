@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Combo } from "@/lib/contracts/outfit";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { boardRows, piecesFromCombo, type BoardPiece } from "@/lib/studio-board";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, outfitTotal, productToUi, slotToComboItem, toSlot } from "@/lib/style-studio/layers";
+import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 
 describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
@@ -33,25 +33,53 @@ describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
   });
 });
 
-describe("bảng phối đồ", () => {
-  const piece = (slot: BoardPiece["slot"], key = slot): BoardPiece => ({ key, slot, image: null });
-
-  it("xếp dọc: phụ kiện → áo khoác + áo → túi + quần → giày; bỏ hàng trống", () => {
-    const rows = boardRows([piece("shoes"), piece("bottoms"), piece("tops"), piece("accessories"), piece("bags"), piece("outerwear")]);
-    expect(rows.map((r) => r.pieces.map((p) => p.slot))).toEqual([["accessories"], ["outerwear", "tops"], ["bags", "bottoms"], ["shoes"]]);
+describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () => {
+  it("outfit demo xếp đúng lớp giải phẫu: nón 10 → kính 20 → áo 30 → túi 40 → quần 50 → giày 60", () => {
+    for (let i = 0; i < 5; i++) {
+      const slots = buildDemoSlots(i);
+      expect(slots.map((s) => s.slotId)).toEqual(expect.arrayContaining(["top", "bottom", "shoes"]));
+      for (const s of slots) expect({ hat: 10, eyewear: 20, top: 30, bag: 40, bottom: 50, shoes: 60 }[s.slotId]).toBe(s.layer);
+      expect(slots.find((s) => s.slotId === "bag")?.placement ?? "side-left").toBe("side-left");
+    }
   });
 
-  it("món từ combo mang đủ link mua (ưu tiên affiliate), giá, nguồn, trạng thái giữ", () => {
-    const combo: Combo = {
-      id: "c1", total_price: 450000, within_budget: true, reason: "", score: { color: 1, formality: 1, occasion: 1, total: 1 },
-      items: [
-        { slot: "tops", locked: true, source_item: { id: "tops_0", category: "tops", color: "white", image_url: "https://x/crop.png" } },
-        { slot: "bottoms", locked: false, product: { id: "p", source: "tiki", title: "Quần jean", category: "bottoms", price: 450000, url: "https://tiki.vn/p", affiliate_url: "https://aff/p", images: ["https://x/p.png"] } },
-      ],
-    };
-    const [kept, bought] = piecesFromCombo(combo);
-    expect(kept).toMatchObject({ key: "tops_0", locked: true, url: null, image: "https://x/crop.png", color: "white" });
-    expect(bought).toMatchObject({ key: "bottoms_1", url: "https://aff/p", price: 450000, source: "tiki", image: "https://x/p.png" });
+  it("sản phẩm của B → món trên sân khấu: link mua ưu tiên affiliate, đúng lớp theo tên/danh mục", () => {
+    const ui = productToUi({ id: "p1", source: "tiki", title: "Giày sneaker trắng", price: 520000, url: "https://tiki.vn/p1", affiliate_url: "https://aff/p1", category: "shoes", images: ["https://cdn/p1.png"] });
+    expect(ui.productMeta).toMatchObject({ buyUrl: "https://aff/p1", priceAmount: 520000, extra: { subkind: "shoes", source: "tiki" } });
+    expect(ui.renderAsPair).toBe(true);
+    expect(inferSubkind("Mũ lưỡi trai đen", "accessories")).toBe("hat");
+    expect(inferSubkind("Kính râm gọng tròn", "accessories")).toBe("eyewear");
+    expect(inferSubkind("Áo khoác bomber", "outerwear")).toBe("top");
+  });
+
+  it("lưu rồi mở lại giữ nguyên món: ảnh mặt sau, filter màu, link mua, món demo vẫn duyệt được catalog", () => {
+    const demo = buildDemoSlots(4); // có kính + túi
+    const real = toSlot(productToUi({ id: "p2", source: "shopee", title: "Quần jean ống suông", price: 399000, url: "https://shopee.vn/p2", category: "bottoms", images: ["https://cdn/p2.png"] }));
+    const outfit = [...demo.filter((s) => s.slotId !== "bottom"), real];
+    const back = outfit.map(slotToComboItem).map(comboItemToSlot);
+    expect(back.map((s) => s?.slotId).sort()).toEqual(outfit.map((s) => s.slotId).sort());
+    const jeans = back.find((s) => s?.slotId === "bottom")!;
+    expect(jeans.item.productMeta?.buyUrl).toBe("https://shopee.vn/p2");
+    const top = back.find((s) => s?.slotId === "top")!;
+    const orig = outfit.find((s) => s.slotId === "top")!;
+    expect(top.item).toMatchObject({ id: orig.item.id, backImage: orig.item.backImage, imageFilter: orig.item.imageFilter });
+    expect(outfitTotal(back.filter((s) => s !== null))).toBe(outfitTotal(outfit));
+  });
+});
+
+describe("/api/img-proxy — chặn SSRF", () => {
+  it("IP nội bộ / loopback / metadata cloud bị chặn, IP công khai được phép", () => {
+    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"]) expect(isPublicIp(ip)).toBe(false);
+    for (const ip of ["8.8.8.8", "104.18.2.3", "2606:4700::1111"]) expect(isPublicIp(ip)).toBe(true);
+  });
+
+  it("URL: chỉ http(s) cổng 80/443, không localhost/credential; origin của agent luôn được phép", () => {
+    const agent = ["http://localhost:8000"];
+    expect(checkProxyUrl("https://cdn.example.com/a.png", agent).ok).toBe(true);
+    expect(checkProxyUrl("http://localhost:8000/static/a.png", agent)).toMatchObject({ ok: true, trusted: true });
+    for (const bad of ["file:///etc/passwd", "http://localhost:3000/x", "http://127.0.0.1/x", "http://[::1]/x", "https://cdn.example.com:8443/a.png", "https://u:p@cdn.example.com/a.png", "http://169.254.169.254/latest/meta-data", "http://api.internal/x"]) {
+      expect(checkProxyUrl(bad, agent).ok).toBe(false);
+    }
   });
 });
 

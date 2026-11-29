@@ -1,0 +1,342 @@
+/*
+ * CSS cho phần web A cắm vào Style Studio qua Extension Ports (ProductInfo, ChatBot) + nút "Đã lưu" trên topbar.
+ * Theo ngôn ngữ Liquid Glass của apps/web và dùng biến theme của từng style: --ink (chữ), --coral (màu nhấn).
+ * Bọc dưới .momo-style-studio như style-studio.css.
+ */
+
+.momo-style-studio .topbar-link {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: #66736b;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.momo-style-studio .topbar-link:hover,
+.momo-style-studio .topbar nav a:hover {
+  color: var(--ink);
+}
+.momo-style-studio .profile {
+  text-decoration: none;
+}
+.momo-style-studio .profile--login span {
+  width: auto;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* ---------- ProductInfoPort: giá + link mua trên thanh xoay khi hover ---------- */
+.momo-style-studio .studio-buy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 14px rgba(20, 30, 25, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  text-decoration: none;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.momo-style-studio a.studio-buy-badge:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(20, 30, 25, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.momo-style-studio .studio-buy-badge strong {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--coral);
+  font-weight: 800;
+}
+.momo-style-studio .studio-buy-badge--demo {
+  padding-right: 10px;
+}
+.momo-style-studio .studio-buy-badge em {
+  font-style: normal;
+  font-weight: 600;
+  opacity: 0.55;
+}
+
+/* ---------- ChatBotTabPort: trợ lý phối đồ (góc dưới phải) ---------- */
+.momo-style-studio .studio-assistant,
+.momo-style-studio .studio-saved {
+  width: min(330px, calc(100vw - 32px));
+  max-height: min(70dvh, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 22px;
+  color: var(--ink);
+  background: rgba(255, 254, 250, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 24px 60px -18px rgba(20, 30, 25, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(24px) saturate(1.3);
+  overflow: auto;
+  font-size: 13px;
+}
+.momo-style-studio .studio-assistant > header,
+.momo-style-studio .studio-saved > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.momo-style-studio .studio-assistant > header button,
+.momo-style-studio .studio-saved > header button {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(0, 0, 0, 0.05);
+  color: inherit;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+.momo-style-studio .studio-assistant__note {
+  margin: 0;
+  line-height: 1.5;
+}
+.momo-style-studio .studio-assistant__note.is-error {
+  color: #b60e0e;
+}
+.momo-style-studio .studio-assistant__login {
+  margin-left: 8px;
+  font-weight: 800;
+  color: var(--coral);
+}
+.momo-style-studio .studio-assistant__list summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.momo-style-studio .studio-assistant__list ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.momo-style-studio .studio-assistant__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.momo-style-studio .studio-assistant__list li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.momo-style-studio .studio-assistant__list li > button {
+  border: 0;
+  background: none;
+  color: var(--coral);
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+}
+.momo-style-studio .studio-assistant__list a {
+  font-weight: 800;
+  color: var(--coral);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.momo-style-studio .studio-assistant__list em {
+  font-style: normal;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+.momo-style-studio .studio-assistant__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.momo-style-studio .studio-assistant__chips button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.6);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.momo-style-studio .studio-assistant__chips button.is-on {
+  border-color: transparent;
+  background: var(--coral);
+  color: #fff;
+}
+.momo-style-studio .studio-assistant__form {
+  display: flex;
+  gap: 6px;
+}
+.momo-style-studio .studio-assistant__form input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.85);
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.momo-style-studio .studio-assistant__form input:focus-visible {
+  box-shadow: 0 0 0 2px var(--coral);
+}
+.momo-style-studio .studio-assistant__form button,
+.momo-style-studio .studio-assistant__actions button {
+  height: 38px;
+  border-radius: 999px;
+  border: 0;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.momo-style-studio .studio-assistant__form button {
+  width: 38px;
+  color: #fff;
+  background: var(--ink);
+}
+.momo-style-studio .studio-assistant__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.momo-style-studio .studio-assistant__actions button:first-child {
+  color: #fff;
+  background: var(--coral);
+}
+.momo-style-studio .studio-assistant__actions button:last-child {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+.momo-style-studio .studio-assistant button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.momo-style-studio .studio-assistant-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(255, 254, 250, 0.78);
+  backdrop-filter: blur(20px);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 800;
+  box-shadow: 0 12px 30px -10px rgba(20, 30, 25, 0.35);
+  cursor: pointer;
+}
+.momo-style-studio .studio-assistant-pill span {
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+/* ---------- Đã lưu (mở từ topbar) ---------- */
+.momo-style-studio .studio-saved {
+  position: fixed;
+  top: 70px;
+  right: 18px;
+  z-index: 60;
+}
+.momo-style-studio .studio-saved p {
+  margin: 0;
+  line-height: 1.5;
+}
+.momo-style-studio .studio-saved p a {
+  font-weight: 800;
+  color: var(--coral);
+}
+.momo-style-studio .studio-saved ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.momo-style-studio .studio-saved li {
+  display: flex;
+  align-items: center;
+  border-radius: 14px;
+}
+.momo-style-studio .studio-saved li:hover,
+.momo-style-studio .studio-saved li.is-active {
+  background: rgba(255, 255, 255, 0.7);
+}
+.momo-style-studio .studio-saved li > button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.momo-style-studio .studio-saved img,
+.momo-style-studio .studio-saved__ph {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.8);
+}
+.momo-style-studio .studio-saved b,
+.momo-style-studio .studio-saved small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.momo-style-studio .studio-saved small {
+  opacity: 0.6;
+}
+.momo-style-studio .studio-saved__del {
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  opacity: 0.5;
+  cursor: pointer;
+}
+.momo-style-studio .studio-saved__del:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.06);
+}

@@ -11,3 +11,7 @@ eval/outfits/*.png
 # Icon mặc định của create-next-app và file do `next dev` tự sinh
 role-a-web/public/
 role-a-web/AGENTS.md
+# Asset UI của Style Studio (icon Liquid Glass, ảnh cutout mặt sau) — ảnh trang trí, cùng lý do với role-a-web/public/
+apps/web/public/
+# Bản chép của thư viện UI apps/web sang role-a-web (trùng nội dung; bản gốc ở apps/web)
+role-a-web/src/components/style-studio/outfit-ui/UI_ARCHITECTURE_AND_RULES.md

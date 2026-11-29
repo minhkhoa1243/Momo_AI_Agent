@@ -10,9 +10,10 @@ import { CATEGORIES } from "@/lib/contracts/product";
 import { apiError, readBody } from "@/lib/http";
 import { MAX_SAVED_OUTFITS } from "@/lib/store/types";
 
-// URL http(s), hoặc SVG nhỏ dạng data: (ảnh giả của chế độ mock — chỉ hiện qua <img> nên không chạy được script).
+// URL http(s), đường dẫn nội bộ của web ("/garment-backs/…" — ảnh cutout của Style Studio), hoặc SVG nhỏ dạng
+// data: (ảnh giả của chế độ mock — chỉ hiện qua <img> nên không chạy được script).
 // Ảnh tải lên dạng data: (khi chưa có Supabase Storage) quá lớn để lưu → trình duyệt gửi null.
-const Url = z.string().max(2048).regex(/^(https?:\/\/|data:image\/svg\+xml[;,])/i, "Chỉ nhận URL http(s)");
+const Url = z.string().max(2048).regex(/^(https?:\/\/|data:image\/svg\+xml[;,]|\/(?![/\\]))/i, "Chỉ nhận URL http(s)");
 const Product = z.looseObject({
   id: z.string().max(200),
   source: z.string().max(60),

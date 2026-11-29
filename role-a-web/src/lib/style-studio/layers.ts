@@ -1,0 +1,193 @@
+/**
+ * Ghép dữ liệu thật (agent B, combo C, outfit đã lưu trên Supabase) với bộ UI Style Studio (apps/web/outfit-ui).
+ * Toàn bộ là hàm thuần → test được. Thứ tự lớp theo luật giải phẫu trong UI_ARCHITECTURE_AND_RULES.md §3:
+ *   nón 10 → kính/dây chuyền 20 → áo 30 → túi 40 (rail trái) → quần 50 → giày 60.
+ */
+import type { OutfitItemData, OutfitSlot, TileTier } from "@/components/style-studio/outfit-ui";
+import type { CandidateProduct, ComboItem } from "@/lib/contracts/outfit";
+import { buyUrl, type Category, type ProductCard } from "@/lib/contracts/product";
+import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsByKind, getItemsBySubkind, resolveItemImage, type GarmentItem, type ItemSubkind } from "./outfit-catalog";
+
+export const LAYER_SPEC: Record<ItemSubkind, { slotId: string; layer: number; placement: "center" | "side-left"; tileTier: TileTier; label: string; weight: number; removable: boolean }> = {
+  hat: { slotId: "hat", layer: 10, placement: "center", tileTier: "hat", label: "Nón", weight: 0.36, removable: true },
+  eyewear: { slotId: "eyewear", layer: 20, placement: "center", tileTier: "eyewear", label: "Kính râm", weight: 0.2, removable: true },
+  necklace: { slotId: "necklace", layer: 20, placement: "center", tileTier: "eyewear", label: "Dây chuyền", weight: 0.2, removable: true },
+  top: { slotId: "top", layer: 30, placement: "center", tileTier: "top", label: "Áo", weight: 1.18, removable: false },
+  bag: { slotId: "bag", layer: 40, placement: "side-left", tileTier: "bag", label: "Túi xách", weight: 0.85, removable: true },
+  bottom: { slotId: "bottom", layer: 50, placement: "center", tileTier: "bottom", label: "Quần", weight: 1.3, removable: false },
+  shoes: { slotId: "shoes", layer: 60, placement: "center", tileTier: "shoes", label: "Giày", weight: 0.5, removable: false },
+};
+
+const SUBKINDS = Object.keys(LAYER_SPEC) as ItemSubkind[];
+
+/** Danh mục của B/C (Category) ↔ loại món của Style Studio (ItemSubkind). */
+export const SUBKIND_TO_CATEGORY: Record<ItemSubkind, Category> = {
+  hat: "accessories", eyewear: "accessories", necklace: "accessories", top: "tops", bag: "bags", bottom: "bottoms", shoes: "shoes",
+};
+
+/** slot UI ("top", "gap-top"…) → danh mục gửi cho /api/search. */
+export function slotToCategory(slotOrZone: string): Category | undefined {
+  if (slotOrZone === "gap-top") return "accessories";
+  return (SUBKIND_TO_CATEGORY as Record<string, Category>)[slotOrZone];
+}
+
+export function inferSubkind(text: string, category: string | null | undefined, fallback?: string): ItemSubkind {
+  const t = text.toLowerCase();
+  const cat = (category ?? "").toLowerCase();
+  if (/(nón|mũ|\bcap\b|beanie|bucket|\bhat\b)/.test(t)) return "hat";
+  if (/(kính|sunglass|eyewear|gọng)/.test(t)) return "eyewear";
+  if (/(dây chuyền|vòng cổ|necklace|pendant)/.test(t)) return "necklace";
+  if (cat === "bags" || /(túi|balo|backpack|tote|crossbody|\bbag\b)/.test(t)) return "bag";
+  if (cat === "shoes" || /(giày|sneaker|boot|loafer|sandal|dép|\bshoes?\b)/.test(t)) return "shoes";
+  if (cat === "bottoms" || /(quần|jeans|denim|trouser|short|\bpants?\b|kaki|chino|chân váy|skirt)/.test(t)) return "bottom";
+  if (cat === "tops" || cat === "outerwear" || cat === "dresses") return "top";
+  if (fallback && (SUBKINDS as string[]).includes(fallback)) return fallback as ItemSubkind;
+  if (cat === "accessories") return "hat";
+  return "top";
+}
+
+/** Loại món của 1 item đang hiện (ưu tiên nhãn đã gắn lúc tạo). */
+export function subkindOf(item: OutfitItemData): ItemSubkind {
+  const s = item.productMeta?.extra?.subkind;
+  return typeof s === "string" && (SUBKINDS as string[]).includes(s) ? (s as ItemSubkind) : inferSubkind(`${item.name} ${item.brand}`, null);
+}
+
+export function formatVnd(price: number): string {
+  return Number.isFinite(price) && price > 0 ? `${Math.round(price).toLocaleString("vi-VN")} ₫` : "";
+}
+
+/** Giá dạng chữ của catalog demo ("890.000 ₫") → số. */
+export function parseVnd(text: string | undefined): number | undefined {
+  const digits = (text ?? "").replace(/\D/g, "");
+  return digits ? Number(digits) : undefined;
+}
+
+export function toSlot(item: OutfitItemData, subkind: ItemSubkind = subkindOf(item)): OutfitSlot {
+  const s = LAYER_SPEC[subkind];
+  return { slotId: s.slotId, layer: s.layer, placement: s.placement, tileTier: s.tileTier, label: s.label, weight: s.weight, removable: s.removable, item };
+}
+
+// ---------- Catalog demo (ảnh cutout có sẵn, KHÔNG có link mua) ----------
+
+export function catalogToUi(item: GarmentItem): OutfitItemData {
+  return {
+    id: item.id,
+    name: item.name,
+    brand: item.brand,
+    image: resolveItemImage(item.image),
+    backImage: item.backImage ? resolveItemImage(item.backImage) : undefined,
+    renderAsPair: item.renderAsPair,
+    imageFilter: item.imageFilter,
+    iconHint: item.subkind === "hat" || item.subkind === "eyewear" || item.subkind === "necklace" || item.subkind === "bag" ? item.subkind : "garment",
+    productMeta: { price: item.price, priceAmount: parseVnd(item.price), extra: { subkind: item.subkind, source: "demo" } },
+  };
+}
+
+const pick = <T,>(list: T[], i: number) => list[((i % list.length) + list.length) % list.length];
+
+/** Outfit demo theo style (giống apps/web): áo + quần + giày, thêm nón/kính/túi tùy style. */
+export function buildDemoSlots(styleIndex: number): OutfitSlot[] {
+  const idx = ((styleIndex % OUTFIT_STYLES.length) + OUTFIT_STYLES.length) % OUTFIT_STYLES.length;
+  const by = (k: ItemSubkind) => getItemsBySubkind(FALLBACK_CATALOG, k);
+  const items: GarmentItem[] = [pick(getItemsByKind(FALLBACK_CATALOG, "top"), idx), pick(getItemsByKind(FALLBACK_CATALOG, "bottom"), idx), pick(getItemsByKind(FALLBACK_CATALOG, "shoes"), idx)];
+  if (idx === 1 || idx === 3) items.push(pick(by("hat"), 0));
+  if (idx === 3 || idx === 4) items.push(pick(by("eyewear"), 0));
+  if (idx === 2 || idx === 4) items.push(pick(by("bag"), 0));
+  return items.map((g) => toSlot(catalogToUi(g), g.subkind));
+}
+
+// ---------- Sản phẩm thật từ B (/api/search) và C (/api/outfit/compose) ----------
+
+type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"> &
+  Partial<Pick<ProductCard, "brand" | "category" | "images" | "affiliate_url" | "currency" | "shop_name" | "why_recommended" | "attributes">>;
+
+export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemData {
+  const subkind = inferSubkind(p.title, p.category, fallbackSlot);
+  const link = buyUrl({ url: p.url ?? "", affiliate_url: p.affiliate_url ?? null });
+  return {
+    id: p.id,
+    name: p.title,
+    brand: p.brand || p.shop_name || p.source.toUpperCase(),
+    image: p.images?.[0] || "/blender-icons/acc-sunglasses-3d.png",
+    renderAsPair: subkind === "shoes",
+    iconHint: subkind === "hat" || subkind === "eyewear" || subkind === "necklace" || subkind === "bag" ? subkind : "garment",
+    productMeta: {
+      price: formatVnd(p.price),
+      priceAmount: p.price,
+      currency: p.currency || "VND",
+      sku: p.id,
+      buyUrl: link || undefined,
+      description: p.why_recommended ?? undefined,
+      extra: { source: p.source, category: p.category ?? SUBKIND_TO_CATEGORY[subkind], subkind },
+    },
+  };
+}
+
+export function candidateToUi(p: CandidateProduct, fallbackSlot?: string): OutfitItemData {
+  return productToUi({ ...p, url: p.url ?? "", brand: p.brand ?? undefined, category: p.category }, fallbackSlot);
+}
+
+// ---------- Lưu outfit (bảng outfits) ↔ slot ----------
+
+/** Thông tin chỉ UI cần để dựng lại đúng món (ảnh sau, filter màu, đôi giày…) — cất trong product.attributes. */
+interface StudioAttrs {
+  subkind: ItemSubkind;
+  brand: string;
+  backImage?: string;
+  imageFilter?: string;
+  renderAsPair?: boolean;
+  catalogId?: string;
+}
+
+const savableUrl = (u: string | undefined) => (u && (/^https?:\/\//i.test(u) || /^\/(?!\/)/.test(u)) && u.length <= 2048 ? u : undefined);
+
+export function slotToComboItem(slot: OutfitSlot): ComboItem {
+  const it = slot.item;
+  const subkind = subkindOf(it);
+  const attrs: StudioAttrs = {
+    subkind, brand: it.brand, backImage: savableUrl(it.backImage), imageFilter: it.imageFilter, renderAsPair: it.renderAsPair,
+    catalogId: it.productMeta?.extra?.source === "demo" ? it.id : undefined,
+  };
+  const image = savableUrl(it.image);
+  return {
+    slot: SUBKIND_TO_CATEGORY[subkind],
+    locked: false,
+    product: {
+      id: it.id.slice(0, 200),
+      source: String(it.productMeta?.extra?.source ?? "demo").slice(0, 60),
+      title: it.name.slice(0, 300),
+      brand: it.brand,
+      category: SUBKIND_TO_CATEGORY[subkind],
+      price: it.productMeta?.priceAmount ?? parseVnd(it.productMeta?.price) ?? 0,
+      url: savableUrl(it.productMeta?.buyUrl) ?? null,
+      images: image ? [image] : [],
+      attributes: { style_studio: attrs },
+    },
+  };
+}
+
+export function comboItemToSlot(ci: ComboItem): OutfitSlot | null {
+  const p = ci.product;
+  if (!p) return null;
+  const a = (p.attributes?.style_studio ?? {}) as Partial<StudioAttrs>;
+  const subkind = a.subkind && (SUBKINDS as string[]).includes(a.subkind) ? a.subkind : inferSubkind(p.title, p.category);
+  const ui = productToUi({ ...p, url: p.url ?? "", brand: a.brand ?? p.brand ?? undefined }, subkind);
+  ui.backImage = a.backImage;
+  ui.imageFilter = a.imageFilter;
+  ui.renderAsPair = a.renderAsPair ?? subkind === "shoes";
+  if (a.catalogId) {
+    ui.id = a.catalogId; // món demo → giữ id để mũi tên ‹ › vẫn duyệt được catalog
+    ui.productMeta = { ...ui.productMeta, extra: { ...ui.productMeta?.extra, source: "demo" } };
+  }
+  return toSlot(ui, subkind);
+}
+
+/** Tổng tiền các món có giá. */
+export function outfitTotal(slots: OutfitSlot[]): number {
+  return slots.reduce((s, x) => s + (x.item.productMeta?.priceAmount ?? parseVnd(x.item.productMeta?.price) ?? 0), 0);
+}
+
+/** Đặt 1 món vào đúng lớp của nó: thay món cùng lớp nếu có, không thì thêm. */
+export function upsertSlot(slots: OutfitSlot[], next: OutfitSlot): OutfitSlot[] {
+  return slots.some((s) => s.slotId === next.slotId) ? slots.map((s) => (s.slotId === next.slotId ? next : s)) : [...slots, next];
+}

@@ -99,7 +99,15 @@ Kiểm tra web đang chạy chế độ nào: `GET /api/config` hoặc `GET /api
 
 Từng bước chi tiết nằm trong tài liệu 07.
 
-## 6. Lưu ý
+## 6. Style Studio (`/studio`)
+
+Giao diện từ `apps/web` (MoMo Style Studio: bục xoay 360°, 3D WebGL2, Liquid Glass) ở `src/components/style-studio/`:
+- `outfit-ui/` — thư viện UI của apps/web (chỉ sửa cho React 19 + chặn gọi localhost trên cloud).
+- `style-studio-view.tsx` — nối UI với BFF qua các Extension Port: hover = giá + link mua, trợ lý (dịp mặc/ngân sách → C compose), Lưu outfit (Supabase).
+- `style-studio.css` — **sinh tự động** từ `apps/web/src/app/globals.css` bằng `tools/scope_css.py` (không sửa tay).
+- `src/app/api/img-proxy` — proxy ảnh cho bộ dựng 3D, có chặn SSRF (`src/lib/style-studio/net-guard.ts`).
+
+## 7. Lưu ý
 
 - Dữ liệu mock (`src/lib/agent/mock/catalog.ts`) là **GIẢ**: giá và số liệu là bịa, link trỏ về `example.com`. Chỉ dùng để dựng UI, không dùng cho demo hay pitch.
 - Ảnh sản phẩm dùng `<img>` thay vì `next/image`, vì ảnh đến từ CDN của nhiều sàn khác nhau.
