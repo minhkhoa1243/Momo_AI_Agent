@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 Category = Literal["tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"]
 Gender = Literal["male", "female", "unisex"]
@@ -147,11 +147,16 @@ class ScoreBreakdown(BaseModel):
 class Combo(BaseModel):
     id: str
     items: list[ComboItem]
-    total_price: int  # tổng tiền phải mua thêm (không tính món đã khóa / đã có)
     within_budget: bool = True
     score: ScoreBreakdown
     reason: str
     flatlay_url: str | None = None
+
+    @computed_field
+    @property
+    def total_price(self) -> int:
+        """Tiền mua thêm (VNĐ), bỏ qua các món đã khóa hoặc đã có."""
+        return sum(item.product.price for item in self.items if item.product and not item.locked and not item.owned)
 
 
 class ComposeResponse(BaseModel):

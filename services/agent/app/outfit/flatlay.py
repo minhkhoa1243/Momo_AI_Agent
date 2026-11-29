@@ -9,6 +9,7 @@ Cache theo combo.id: cùng combo không vẽ lại.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 
 from PIL import Image, ImageDraw
@@ -22,6 +23,12 @@ CANVAS = 900
 BG = (247, 245, 242)
 CAPTION_H = 70
 IMAGE_TIMEOUT_S = 2.0
+
+
+def flatlay_path(combo_id: str) -> str:
+    # v2 uses the purchase-only total; v1 previews could include locked items.
+    name = hashlib.sha256(combo_id.encode()).hexdigest()[:24]
+    return f"flatlays/v2/{name}.png"
 
 
 def fmt_vnd(v: int) -> str:
@@ -51,7 +58,7 @@ class FlatlayService:
         return draw_product(it.slot, it.color)
 
     async def build(self, combo: Combo, force: bool = False) -> str:
-        path = f"flatlays/{combo.id}.png"
+        path = flatlay_path(combo.id)
         if not force and await self.storage.exists(path):
             return self.storage.public_url(path)
         items = sorted(combo.items, key=lambda i: SLOT_ORDER.index(i.slot))

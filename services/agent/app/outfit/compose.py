@@ -123,7 +123,6 @@ class ComposeService:
 
         # Món khóa có thể là ảnh cắt từ ảnh mẫu (không giá) hoặc sản phẩm thật từ thẻ "Phối đồ với món này"
         locked_items = [ComboItem(slot=i.category, locked=True, source_item=i, product=i.product) for i in locked]
-        locked_price = sum(i.product.price for i in locked_items if i.product)
 
         with tr.sync_step("enumerate") as s:
             sampled = [sample_candidates(pools[i.id], rng) for i in unlocked]
@@ -138,16 +137,14 @@ class ComposeService:
                 ]
                 items = locked_items + new_items
                 br, reason = score_combo([i.color for i in items], [i.style for i in items], req.constraints.occasion)
-                new_cost = sum(i.product.price for i in new_items if i.product)
                 budget = req.constraints.budget  # ngân sách chỉ áp cho phần CÒN LẠI (Overview §4.1)
                 combo = Combo(
                     id=combo_id(items),
                     items=items,
-                    total_price=new_cost + locked_price,
-                    within_budget=budget is None or new_cost <= budget,
                     score=br,
                     reason=reason,
                 )
+                combo.within_budget = budget is None or combo.total_price <= budget
                 scored.append((br.total + rng.uniform(0, JITTER), combo))
             s["n"] = len(scored)
 
