@@ -39,4 +39,4 @@ jobs:
           cache: npm
           cache-dependency-path: role-a-web/package-lock.json
       - uses: astral-sh/setup-uv@v6
-      - run: ./run-local.sh --smoke
+      - run: bash ./run-local.sh --smoke

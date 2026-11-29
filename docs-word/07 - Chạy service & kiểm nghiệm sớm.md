@@ -79,7 +79,8 @@ Hệ thống gồm 2 phần: **agent B+C** (Python/FastAPI) và **web A** (Next.
 
 1. Push code lên GitHub (cần có `render.yaml` trên nhánh `main`).
 2. Vào **dashboard.render.com** → đăng nhập bằng GitHub → **New → Blueprint** → chọn repo → Render đọc `render.yaml` và hiện 2 service: `momo-agent`, `momo-web`.
-3. Render hỏi giá trị cho `AGENT_URL` (biến duy nhất phải điền tay). URL của agent là `https://momo-agent.onrender.com`. Nếu tên này đã có người dùng, Render thêm hậu tố, ví dụ `https://momo-agent-x1y2.onrender.com`. Chưa chắc thì điền tạm, sau khi Apply xem URL thật ở trang service `momo-agent`, rồi sửa ở `momo-web` → **Environment** → **Save, rebuild, and deploy**.
+3. Render hỏi giá trị cho `AGENT_URL` (biến duy nhất phải điền tay). URL thật của agent thường có hậu tố, ví dụ `https://momo-agent-x1y2.onrender.com`, vì tên `momo-agent.onrender.com` **đã thuộc về người khác**. Điền tạm, sau khi Apply **copy URL thật ở góc trên trang service `momo-agent`**, rồi sửa ở `momo-web` → **Environment** → **Save, rebuild, and deploy**.
+   > ⚠ Điền nhầm URL của người khác thì web vẫn gửi `AGENT_API_KEY` tới server đó. Nếu lỡ điền nhầm: sửa `AGENT_URL`, rồi vào `momo-agent` → Environment → **Generate** giá trị mới cho `AGENT_API_KEY` → deploy lại **cả 2 service**.
 4. Bấm **Apply**. Build lần đầu mất khoảng 5–10 phút.
 5. Kiểm tra:
    - `https://<agent>.onrender.com/health` → `"status":"ok"`, `"auth_enabled":true`, `"catalog_count"` > 0.
