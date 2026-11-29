@@ -5,16 +5,17 @@
  */
 import { NextResponse } from "next/server";
 import { createSupabaseServer } from "@/lib/auth/supabase-server";
+import { publicOrigin, safeNextPath } from "@/lib/http";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  const origin = publicOrigin(request); // KHÔNG dùng url.origin: sau proxy của Render nó là https://0.0.0.0:10000
   const code = url.searchParams.get("code");
-  const nextParam = url.searchParams.get("next") ?? "/";
-  const next = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/";
+  const next = safeNextPath(url.searchParams.get("next"));
   const sb = await createSupabaseServer();
   if (sb && code) {
     const { error } = await sb.auth.exchangeCodeForSession(code);
-    if (!error) return NextResponse.redirect(new URL(`${next}${next.includes("?") ? "&" : "?"}login=1`, url.origin));
+    if (!error) return NextResponse.redirect(new URL(`${next}${next.includes("?") ? "&" : "?"}login=1`, origin));
   }
-  return NextResponse.redirect(new URL("/login?error=callback", url.origin));
+  return NextResponse.redirect(new URL("/login?error=callback", origin));
 }

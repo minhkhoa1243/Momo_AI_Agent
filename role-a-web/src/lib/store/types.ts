@@ -5,6 +5,7 @@
  * Hai cài đặt: memory.ts (dev, mất khi tắt server) và supabase.ts (RLS: user_id = auth.uid()).
  * Mọi hàm nhận userId để bản memory cũng tách dữ liệu theo người — giống hành vi RLS.
  */
+import type { ComboItem, Occasion } from "@/lib/contracts/outfit";
 import type { Intent, PriceCompare, ProductCard } from "@/lib/contracts/product";
 import type { ThemeSetting } from "@/lib/theme";
 
@@ -63,6 +64,25 @@ export interface ImportedConversation {
   messages: StoredMessage[];
 }
 
+/** Outfit đã lưu ("Lưu outfit" ở Studio) — bảng outfits của 002_outfit.sql (+ cột của 004_saved_outfits.sql). */
+export interface SavedOutfit {
+  id: string;
+  comboId: string;
+  items: ComboItem[]; // đủ product (link, giá, ảnh) → mở lại vẫn hover ra link mua, không phải gọi agent
+  totalPrice: number;
+  reason: string | null;
+  occasion: Occasion | null;
+  sourceImageUrl: string | null;
+  flatlayUrl: string | null;
+  renderUrl: string | null;
+  createdAt: string;
+}
+
+export type NewSavedOutfit = Omit<SavedOutfit, "id" | "createdAt">;
+
+/** Mỗi tài khoản giữ tối đa chừng này outfit (chặn lạm dụng; đủ cho demo). */
+export const MAX_SAVED_OUTFITS = 50;
+
 export interface Store {
   readonly name: string;
   listConversations(userId: string): Promise<Conversation[]>;
@@ -76,4 +96,7 @@ export interface Store {
   importConversations(userId: string, items: ImportedConversation[]): Promise<number>;
   getProfile(userId: string): Promise<Profile>;
   saveProfile(userId: string, profile: Profile): Promise<Profile>;
+  listOutfits(userId: string): Promise<SavedOutfit[]>;
+  saveOutfit(userId: string, outfit: NewSavedOutfit): Promise<SavedOutfit>;
+  deleteOutfit(userId: string, id: string): Promise<boolean>;
 }

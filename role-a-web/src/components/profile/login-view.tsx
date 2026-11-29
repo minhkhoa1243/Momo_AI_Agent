@@ -13,6 +13,7 @@ import { Input, Skeleton } from "@/components/ui/misc";
 import { useViewer } from "@/hooks/use-viewer";
 import { api } from "@/lib/api-client";
 import { createSupabaseBrowser } from "@/lib/auth/supabase-browser";
+import { safeNextPath } from "@/lib/http";
 
 export function LoginView() {
   const t = useTranslations("login");
@@ -24,6 +25,8 @@ export function LoginView() {
   const [busy, setBusy] = useState(false);
 
   const callback = (next: string) => `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
+  // ?next=/studio → đăng nhập xong quay lại đúng trang. Chỉ nhận đường dẫn nội bộ (chống open redirect).
+  const nextPath = () => safeNextPath(new URLSearchParams(window.location.search).get("next"));
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -41,7 +44,7 @@ export function LoginView() {
 
   async function after() {
     await refresh();
-    router.push("/");
+    router.push(nextPath());
     router.refresh();
   }
 
@@ -59,7 +62,7 @@ export function LoginView() {
         {info?.auth === "supabase" && sb && (
           <>
             <Button variant="outline" disabled={busy} onClick={() => run(async () => {
-              const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback("/") } });
+              const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback(nextPath()) } });
               if (error) throw error;
             })}>
               {t("google")}

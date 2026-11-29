@@ -101,6 +101,13 @@ async function main() {
   const trav = await fetch(`${BASE}/api/outfit/render/..%2F..%2Fhealth`);
   ok(trav.status === 404, "BFF outfit chặn đường dẫn lạ (..%2F)", `HTTP ${trav.status}`);
 
+  const outfitBody = {
+    comboId: "smoke-combo", totalPrice: 450000, reason: "Smoke test", occasion: "work", sourceImageUrl: null, flatlayUrl: null, renderUrl: null,
+    items: [{ slot: "bottoms", locked: false, product: { id: "p1", source: "tiki", title: "Quần smoke", category: "bottoms", price: 450000, url: "https://tiki.vn/p1", images: [] } }],
+  };
+  const gSave = await req(jars.guest, "POST", "/api/outfits", outfitBody);
+  ok(gSave.status === 401, "Khách bấm Lưu outfit → 401 (cần đăng nhập)", `HTTP ${gSave.status}`);
+
   if (process.env.SMOKE_USER === "1") {
     const login = await req(jars.user, "POST", "/api/dev-login", { email: "smoke@team.dev" });
     if (ok(login.status === 200, "Đăng nhập dev")) {
@@ -126,6 +133,15 @@ async function main() {
       ok(other.status === 401, "Khách không đọc được hội thoại của user");
       const del = await req(jars.user, "DELETE", `/api/conversations/${cid}`);
       ok(del.status === 204, "User: xóa hội thoại");
+      const sv = await req(jars.user, "POST", "/api/outfits", outfitBody);
+      const svj = await sv.json();
+      ok(sv.status === 201 && svj.id, "User: lưu outfit", `HTTP ${sv.status}`);
+      const list = await (await req(jars.user, "GET", "/api/outfits")).json();
+      ok(list.items?.[0]?.id === svj.id && list.items[0].items[0].product.url === "https://tiki.vn/p1", "User: outfit đã lưu giữ đủ link mua");
+      const evil = await req(jars.user, "POST", "/api/outfits", { ...outfitBody, flatlayUrl: "javascript:alert(1)" });
+      ok(evil.status === 400, "User: URL không phải http(s) → 400");
+      const odel = await req(jars.user, "DELETE", `/api/outfits/${svj.id}`);
+      ok(odel.status === 204, "User: xóa outfit đã lưu");
     }
   }
 

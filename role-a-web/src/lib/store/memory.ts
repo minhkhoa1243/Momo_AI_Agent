@@ -1,11 +1,15 @@
 /** Lưu trong bộ nhớ tiến trình — CHỈ cho dev/test. Mất khi tắt server; không chia sẻ giữa các instance. */
 import { newId } from "@/lib/utils";
-import { EMPTY_PROFILE, type Conversation, type ConversationPatch, type ImportedConversation, type Profile, type Store, type StoredMessage } from "./types";
+import {
+  EMPTY_PROFILE, MAX_SAVED_OUTFITS,
+  type Conversation, type ConversationPatch, type ImportedConversation, type NewSavedOutfit, type Profile, type SavedOutfit, type Store, type StoredMessage,
+} from "./types";
 
 interface UserData {
   conversations: Map<string, Conversation>;
   messages: Map<string, StoredMessage[]>;
   profile: Profile;
+  outfits: SavedOutfit[]; // mới nhất trước
 }
 
 export class MemoryStore implements Store {
@@ -15,7 +19,7 @@ export class MemoryStore implements Store {
   private u(userId: string): UserData {
     let d = this.users.get(userId);
     if (!d) {
-      d = { conversations: new Map(), messages: new Map(), profile: { ...EMPTY_PROFILE } };
+      d = { conversations: new Map(), messages: new Map(), profile: { ...EMPTY_PROFILE }, outfits: [] };
       this.users.set(userId, d);
     }
     return d;
@@ -80,6 +84,24 @@ export class MemoryStore implements Store {
   async saveProfile(userId: string, profile: Profile) {
     this.u(userId).profile = { ...profile };
     return { ...profile };
+  }
+
+  async listOutfits(userId: string) {
+    return [...this.u(userId).outfits];
+  }
+
+  async saveOutfit(userId: string, outfit: NewSavedOutfit) {
+    const d = this.u(userId);
+    const saved: SavedOutfit = { ...outfit, id: newId(), createdAt: new Date().toISOString() };
+    d.outfits = [saved, ...d.outfits].slice(0, MAX_SAVED_OUTFITS);
+    return saved;
+  }
+
+  async deleteOutfit(userId: string, id: string) {
+    const d = this.u(userId);
+    const before = d.outfits.length;
+    d.outfits = d.outfits.filter((o) => o.id !== id);
+    return d.outfits.length < before;
   }
 }
 

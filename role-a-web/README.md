@@ -49,7 +49,7 @@ Mẹo thử giao diện ở chế độ mock:
 | `npm run build` / `npm start` | Build và chạy production (`output: "standalone"`; xem `run-local.sh --prod`) |
 | `npm run typecheck` | Sinh kiểu route (`next typegen`) rồi chạy `tsc` |
 | `npm run lint` | ESLint (gồm các luật mới của React cho hook và tính "thuần") |
-| `npm test` | Vitest: 49 test (SSE, chuẩn hóa event, **hợp đồng với `contracts/mock_responses.json` của B**, pipeline BFF, quota, theme WCAG, lịch sử, i18n) |
+| `npm test` | Vitest: 63 test (SSE, Studio + outfit đã lưu, chuẩn hóa event, **hợp đồng với `contracts/mock_responses.json` của B**, pipeline BFF, quota, theme WCAG, lịch sử, i18n) |
 | `npm run check` | Chạy cả typecheck, lint và test |
 | `BASE_URL=… node scripts/smoke.mjs` | Smoke test vào một URL bất kỳ (local hoặc đã deploy) |
 

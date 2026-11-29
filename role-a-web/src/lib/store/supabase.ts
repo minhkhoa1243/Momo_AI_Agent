@@ -4,7 +4,10 @@
  * userId vẫn được truyền vào để ghi cột user_id; RLS kiểm tra nó khớp với phiên.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { EMPTY_PROFILE, type Conversation, type ConversationPatch, type ImportedConversation, type Profile, type Store, type StoredMessage } from "./types";
+import {
+  EMPTY_PROFILE, MAX_SAVED_OUTFITS,
+  type Conversation, type ConversationPatch, type ImportedConversation, type NewSavedOutfit, type Profile, type SavedOutfit, type Store, type StoredMessage,
+} from "./types";
 
 type Row = Record<string, unknown>;
 
@@ -25,6 +28,21 @@ const toMsg = (r: Row): StoredMessage => ({
   parts: (r.parts as StoredMessage["parts"]) ?? [],
   createdAt: String(r.created_at),
 });
+
+const toOutfit = (r: Row): SavedOutfit => ({
+  id: String(r.id),
+  comboId: String(r.combo_id ?? ""),
+  items: (r.items as SavedOutfit["items"]) ?? [],
+  totalPrice: Number(r.total_price ?? 0),
+  reason: (r.reason as string | null) ?? null,
+  occasion: (r.occasion as SavedOutfit["occasion"]) ?? null,
+  sourceImageUrl: (r.source_image_url as string | null) ?? null,
+  flatlayUrl: (r.flatlay_url as string | null) ?? null,
+  renderUrl: (r.render_url as string | null) ?? null,
+  createdAt: String(r.created_at),
+});
+
+const OUTFIT_COLUMNS = "id, combo_id, items, total_price, reason, occasion, source_image_url, flatlay_url, render_url, created_at";
 
 function check<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(`supabase: ${res.error.message}`);
@@ -120,5 +138,31 @@ export class SupabaseStore implements Store {
   async saveProfile(userId: string, profile: Profile) {
     check(await this.db.from("profiles").upsert({ user_id: userId, ...profile, updated_at: new Date().toISOString() }));
     return profile;
+  }
+
+  async listOutfits(_userId: string) {
+    const rows = check(await this.db.from("outfits").select(OUTFIT_COLUMNS).order("created_at", { ascending: false }).limit(MAX_SAVED_OUTFITS));
+    return (rows ?? []).map(toOutfit);
+  }
+
+  async saveOutfit(userId: string, o: NewSavedOutfit) {
+    // mannequin_id để trống: cột này khóa ngoại tới bảng mannequins, bảng đó chỉ có dữ liệu khi C đã nạp hình nhân lên cloud
+    const row = check(
+      await this.db
+        .from("outfits")
+        .insert({
+          user_id: userId, combo_id: o.comboId, items: o.items, total_price: o.totalPrice, reason: o.reason, occasion: o.occasion,
+          source_image_url: o.sourceImageUrl, flatlay_url: o.flatlayUrl, render_url: o.renderUrl,
+        })
+        .select(OUTFIT_COLUMNS)
+        .single(),
+    );
+    if (!row) throw new Error("supabase: insert outfits không trả dòng nào");
+    return toOutfit(row);
+  }
+
+  async deleteOutfit(_userId: string, id: string) {
+    const rows = check(await this.db.from("outfits").delete().eq("id", id).select("id"));
+    return (rows ?? []).length > 0;
   }
 }
