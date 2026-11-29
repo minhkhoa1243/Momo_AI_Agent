@@ -50,5 +50,19 @@ services:
           envVarKey: AGENT_API_KEY
       - key: AGENT_TIMEOUT_MS                 # agent free có thể đang ngủ → cho thêm thời gian lần gọi đầu
         value: "60000"
-      # Giai đoạn 2–3 (07 §4–5): thêm NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-      # SUPABASE_SERVICE_ROLE_KEY, UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN ở tab Environment rồi deploy lại.
+      # ---- Giai đoạn 2: tài khoản thật (07 §4). Để trống = đăng nhập dev bị tắt, khách vẫn dùng được. ----
+      # Render chỉ hỏi các biến sync:false khi TẠO Blueprint lần đầu; service đã có thì điền ở tab Environment.
+      # NEXT_PUBLIC_* được nhúng lúc build (Render truyền biến môi trường vào docker build làm build-arg)
+      # → đổi giá trị thì phải deploy lại (Save, rebuild, and deploy), không chỉ restart.
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY            # chỉ server: cấp URL tải ảnh outfit lên Storage
+        sync: false
+      # ---- Giai đoạn 3: quota dùng chung (07 §5) ----
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      # Tên miền riêng? Đặt PUBLIC_SITE_URL=https://ten-mien để redirect sau đăng nhập dùng đúng tên miền.

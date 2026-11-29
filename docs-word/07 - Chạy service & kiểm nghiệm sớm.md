@@ -127,25 +127,51 @@ Hoặc chạy GitHub Actions → **"Smoke test URL đã deploy"** → nhập URL
 
 ## 4. Giai đoạn 2 — Tài khoản thật (Supabase)
 
-1. Tạo project `momo-prod` (và `momo-dev` nếu muốn tách) → SQL Editor → chạy lần lượt `supabase/migrations/001…`, `002…`, `003_web_accounts.sql`.
-2. **Authentication**:
-   - Providers → bật **Email** (giữ "Confirm email") và **Google** (tạo OAuth Client trên Google Cloud Console).
-   - URL Configuration → Site URL `https://<web>`; Redirect URLs thêm `https://<web>/auth/callback` và `http://localhost:3000/auth/callback`.
-3. Web (Render `momo-web` → Environment, hoặc Netlify → Environment variables) → thêm biến, rồi **deploy lại** (biến `NEXT_PUBLIC_*` được nhúng lúc build):
-   ```
-   NEXT_PUBLIC_SUPABASE_URL=…
-   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=…
-   SUPABASE_SERVICE_ROLE_KEY=…   # chỉ server — upload ảnh outfit
-   ```
-4. Agent: điền Supabase theo README của B để kho sản phẩm chuyển từ SQLite sang Postgres.
+Bật phần này thì có: đăng nhập Google/email, lịch sử chat theo tài khoản, hồ sơ số đo, **Lưu outfit ở Studio**, và tải ảnh outfit lên Storage (không phải gửi ảnh qua BFF nữa).
 
-**Kiểm nghiệm bằng tay (5 phút):**
+**Bước 1 — Tạo project và bảng (khoảng 5 phút).**
+1. supabase.com → **New project** `momo-prod`, region **Southeast Asia (Singapore)** (cùng region với Render).
+2. **SQL Editor** → chạy lần lượt 4 file, mỗi file một lần **Run**:
+   - `supabase/migrations/001_init_products_and_events.sql` (B)
+   - `002_outfit.sql` (C: bảng `outfits`, bucket `user-uploads`)
+   - `003_web_accounts.sql` (A: hồ sơ, hội thoại, tin nhắn)
+   - `004_saved_outfits.sql` (A: thêm cột cho "Lưu outfit")
+
+   Cả 4 file đều chạy lại được nhiều lần mà không lỗi.
+3. **Table Editor**: phải thấy `profiles`, `conversations`, `messages`, `outfits`, và các bảng này hiện nhãn RLS **enabled**. **Storage**: phải thấy bucket `user-uploads` (private) và `outfit-public`.
+
+**Bước 2 — Đăng nhập.**
+- **Authentication → Sign In / Providers**: bật **Email** (giữ "Confirm email") và **Google**.
+  - Google cần OAuth Client: Google Cloud Console → APIs & Services → Credentials → **OAuth client ID** (Web application).
+  - Authorized redirect URI là URL mà Supabase hiện trong ô cấu hình Google, dạng `https://<project>.supabase.co/auth/v1/callback`.
+  - Dán Client ID và Secret vào Supabase.
+- **Authentication → URL Configuration**:
+  - Site URL: `https://momo-web.onrender.com`
+  - Redirect URLs: `https://momo-web.onrender.com/auth/callback`, `http://localhost:3000/auth/callback`
+
+**Bước 3 — Điền biến cho web.** Render → `momo-web` → **Environment**. Giá trị lấy ở Supabase → **Project Settings → API Keys**:
+```
+NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_…   # an toàn để lộ ra trình duyệt (RLS bảo vệ dữ liệu)
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_…                   # hoặc khóa service_role cũ — CHỈ server, không bao giờ để ở NEXT_PUBLIC_*
+```
+Sau đó bấm **Save, rebuild, and deploy**. Phải *build lại*, không chỉ restart, vì `NEXT_PUBLIC_*` được nhúng vào mã trình duyệt lúc build. Render tự truyền biến môi trường vào `docker build` làm build-arg, và Dockerfile của web đã khai báo sẵn.
+
+**Bước 4 — Agent (B, không bắt buộc ngay):** điền Supabase cho `momo-agent` theo README của B, để kho sản phẩm chuyển từ SQLite sang Postgres và ảnh flat-lay/render nằm ở Storage (hiện ảnh nằm trên đĩa tạm của Render, mất khi agent khởi động lại).
+
+**Kiểm tra nhanh bằng máy:** `GET https://momo-web.onrender.com/api/config` phải trả `"auth_and_data": "supabase"`.
+
+**Kiểm nghiệm bằng tay (10 phút):**
 - [ ] Đăng nhập Google trên điện thoại → chat 1 câu → mở laptop, đăng nhập cùng tài khoản → lịch sử vẫn còn.
+- [ ] Đăng nhập xong được đưa về **đúng trang** đang ở (vd bấm Đăng nhập từ Studio → quay lại Studio), không bị chuyển sang địa chỉ lạ.
 - [ ] Dùng khách 2 câu → đăng nhập → 2 hội thoại khách xuất hiện trong lịch sử (đã gộp).
 - [ ] Tạo tài khoản email → nhận mail xác minh → bấm link → vào thẳng Hồ sơ.
-- [ ] Tài khoản B không mở được `/c/<id>` của tài khoản A (RLS).
+- [ ] Studio: tải ảnh → shuffle → **Lưu** → tải lại trang → outfit nằm trong "Outfit đã lưu", hover vẫn ra link mua. Supabase → Table Editor → `outfits` có dòng mới.
+- [ ] Tài khoản B không mở được `/c/<id>` của tài khoản A, và không thấy outfit của A (RLS).
 
-**Quay lui:** xóa 3 biến Supabase ở web → app quay về chế độ khách (lịch sử trên trình duyệt).
+> **Đã sửa trước khi bật (29/11):** sau proxy của Render, server Next.js thấy địa chỉ của chính nó là `https://0.0.0.0:10000`. Vì vậy `/auth/callback` cũ chuyển người dùng tới địa chỉ đó sau khi đăng nhập Google. Giờ callback đọc `X-Forwarded-Host`. Nếu dùng tên miền riêng, đặt thêm `PUBLIC_SITE_URL=https://<tên-miền>`.
+
+**Quay lui:** xóa 3 biến Supabase ở web rồi deploy lại → app quay về chế độ khách (lịch sử trên trình duyệt; nút Lưu outfit nhắc đăng nhập).
 
 ---
 
