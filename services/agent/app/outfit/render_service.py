@@ -17,6 +17,7 @@ import logging
 import time
 import uuid
 
+from .flatlay import flatlay_path
 from .schemas import Combo, Mannequin, RenderJob, RenderRequest
 from .trace import Tracer
 
@@ -86,7 +87,8 @@ class RenderService:
         mannequin = self.catalog.get(req.mannequin_id)
         if not mannequin:
             raise NotFound(f"mannequin {req.mannequin_id} không tồn tại")
-        fallback = combo.flatlay_url or await self.flatlay.build(combo)
+        expected_flatlay = self.storage.public_url(flatlay_path(combo.id))
+        fallback = expected_flatlay if combo.flatlay_url == expected_flatlay else await self.flatlay.build(combo)
         key = render_cache_key(mannequin.id, combo, [p.name for p in self.chain])
         job = RenderJob(
             render_id=uuid.uuid4().hex[:16],

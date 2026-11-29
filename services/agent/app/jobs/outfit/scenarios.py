@@ -14,6 +14,17 @@ from app.outfit.schemas import BodyProfile, CandidateQuery, ComposeConstraints, 
 SCENARIOS = Path(app.outfit.__file__).resolve().parent / "fixtures" / "demo_scenarios.json"
 
 
+def selected_scenarios(names: list[str] | None) -> list[dict]:
+    all_scenarios = json.loads(SCENARIOS.read_text(encoding="utf-8"))
+    if not all_scenarios:
+        raise SystemExit("Không có kịch bản outfit để chạy")
+    wanted = set(names or [])
+    missing = wanted - {scenario["name"] for scenario in all_scenarios}
+    if missing:
+        raise SystemExit(f"Không tìm thấy kịch bản: {', '.join(sorted(missing))}")
+    return [scenario for scenario in all_scenarios if not wanted or scenario["name"] in wanted]
+
+
 async def resolve_scenarios(c, names: list[str] | None = None) -> list[tuple[str, ComposeRequest, BodyProfile]]:
     """Load demo scenarios for BOTH fixtures and live `b_pipeline` product search."""
     direct_products = {p.id: p for p in getattr(c.search, "products", [])}
@@ -21,9 +32,7 @@ async def resolve_scenarios(c, names: list[str] | None = None) -> list[tuple[str
     fixture_map = {p.id: p for p in fixture_fallback.products}
 
     out = []
-    for sc in json.loads(SCENARIOS.read_text(encoding="utf-8")):
-        if names and sc["name"] not in names:
-            continue
+    for sc in selected_scenarios(names):
         body = BodyProfile.model_validate(sc["body"])
         items = []
         for raw in sc["items"]:

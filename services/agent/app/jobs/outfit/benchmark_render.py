@@ -1,9 +1,9 @@
 """C10 — Đo thời gian render (bỏ qua cache) so với mục tiêu ≤ 40 giây; đo luôn flat-lay (mục tiêu < 3 giây).
 
-    uv run python -m jobs.benchmark_render --runs 5
-    uv run python -m jobs.benchmark_render --runs 3 --only bomber_nam_170_62
+    uv run python -m app.jobs.outfit.benchmark_render --runs 5
+    uv run python -m app.jobs.outfit.benchmark_render --runs 3 --only bomber_nam_170_62
 
-Mỗi lần render thật tốn tiền (Nano Banana ~3,4 cent/ảnh, FASHN ~7,5 cent/món) — chọn --runs nhỏ.
+Render cloud có thể phát sinh chi phí. Chọn --runs nhỏ khi kiểm tra provider cloud.
 In bảng p50/p95/max + thời gian trung bình từng bước (lấy từ trace) để biết chậm ở đâu.
 """
 
@@ -29,19 +29,24 @@ async def main() -> None:
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--only", nargs="*")
     a = ap.parse_args()
+    if a.runs < 1:
+        ap.error("--runs phải lớn hơn 0")
     c = await boot()
     render_ms, flat_ms, fails = [], [], 0
     step_ms: dict[str, list[float]] = defaultdict(list)
-    for _, req, body in await resolve_scenarios(c, a.only):
+    for name, req, body in await resolve_scenarios(c, a.only):
         res = await c.compose.run(req)
+        if not res.combos:
+            raise SystemExit(f"{name}: không tạo được combo để đo")
         mid = mannequin_id(*match(body))
         combo = res.combos[0]
         for _ in range(a.runs):
             t0 = time.perf_counter()
             await c.flatlay.build(combo, force=True)
             flat_ms.append((time.perf_counter() - t0) * 1000)
+            t0 = time.perf_counter()
             job = await c.render.run_blocking(RenderRequest(combo=combo, mannequin_id=mid, force=True))
-            render_ms.append(job.duration_ms or 0)
+            render_ms.append((time.perf_counter() - t0) * 1000)
             fails += job.status != "done"
             for st in job.trace:
                 step_ms[st.name].append(st.ms)
@@ -73,6 +78,8 @@ async def main() -> None:
             ["bước", "trung bình ms", "n"],
         )
     )
+    if not all(row["đạt"] for row in rows):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
