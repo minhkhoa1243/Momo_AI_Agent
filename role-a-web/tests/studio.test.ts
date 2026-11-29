@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, outfitTotal, productToUi, slotToComboItem, toSlot } from "@/lib/style-studio/layers";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, toSlot } from "@/lib/style-studio/layers";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 
@@ -64,6 +64,16 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     const orig = outfit.find((s) => s.slotId === "top")!;
     expect(top.item).toMatchObject({ id: orig.item.id, backImage: orig.item.backImage, imageFilter: orig.item.imageFilter });
     expect(outfitTotal(back.filter((s) => s !== null))).toBe(outfitTotal(outfit));
+  });
+
+  it("rotatePoolItem xoay vòng tròn tới/lui trên danh sách sản phẩm thật", () => {
+    const pool = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    expect(rotatePoolItem(pool, "a", 1)?.id).toBe("b");
+    expect(rotatePoolItem(pool, "c", 1)?.id).toBe("a");
+    expect(rotatePoolItem(pool, "a", -1)?.id).toBe("c");
+    expect(rotatePoolItem(pool, "demo_item", 1)?.id).toBe("a");
+    expect(rotatePoolItem(pool, "demo_item", -1)?.id).toBe("c");
+    expect(rotatePoolItem([], "a", 1)).toBeNull();
   });
 });
 

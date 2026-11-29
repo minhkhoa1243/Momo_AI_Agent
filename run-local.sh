@@ -79,7 +79,7 @@ if [ "$MODE" != "mock" ]; then
 fi
 
 if [ "$MODE" = "dev" ]; then
-  echo "→ Chạy web (next dev) ở cổng $WEB_PORT…"
+  echo "→ Chạy web (next dev) ở cổng ${WEB_PORT}…"
   (cd "$WEB_DIR" && exec env "${WEB_ENV[@]}" npx next dev -p "$WEB_PORT" >"$LOG_DIR/web.log" 2>&1) &
 else
   echo "→ Build web production (~30 giây)…"
@@ -88,7 +88,7 @@ else
   rm -rf "$WEB_DIR/.next/standalone/.next/static" "$WEB_DIR/.next/standalone/public"
   cp -r "$WEB_DIR/.next/static" "$WEB_DIR/.next/standalone/.next/static"
   cp -r "$WEB_DIR/public" "$WEB_DIR/.next/standalone/public"
-  echo "→ Chạy web (standalone, giống production) ở cổng $WEB_PORT…"
+  echo "→ Chạy web (standalone, giống production) ở cổng ${WEB_PORT}…"
   (cd "$WEB_DIR/.next/standalone" && exec env "${WEB_ENV[@]}" NODE_ENV=production PORT="$WEB_PORT" HOSTNAME=127.0.0.1 node server.js >"$LOG_DIR/web.log" 2>&1) &
 fi
 PIDS+=($!)

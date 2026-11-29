@@ -23,8 +23,8 @@ import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
-  buildDemoSlots, candidateToUi, catalogToUi, comboItemToSlot, formatVnd, outfitTotal, productToUi, slotToCategory, slotToComboItem,
-  subkindOf, toSlot, upsertSlot, SUBKIND_TO_CATEGORY,
+  buildDemoSlots, candidateToUi, catalogToUi, comboItemToSlot, formatVnd, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
+  subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY,
 } from "@/lib/style-studio/layers";
 import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
@@ -35,6 +35,8 @@ const FONTS = "https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&fam
 const OCCASIONS: Occasion[] = ["casual", "work", "date", "party", "sport"];
 /** Dịp mặc → style (theme, chữ, màu nền) có sẵn trong outfit-catalog. */
 const OCCASION_STYLE: Record<Occasion, string> = { casual: "weekend", work: "minimal-office", date: "smart-casual", party: "monochrome", sport: "street-denim" };
+/** Style rìa ngoài → dịp mặc gửi cho /api/outfit/compose khi bấm Shuffle rìa. */
+const STYLE_OCCASION: Record<string, Occasion> = { weekend: "casual", "minimal-office": "work", "smart-casual": "date", monochrome: "party", "street-denim": "sport" };
 
 const noop = () => () => {};
 
@@ -80,6 +82,8 @@ function Studio() {
   const [savedOpen, setSavedOpen] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(null);
   const seed = useRef(1);
+  const realPoolRef = useRef<Partial<Record<ItemSubkind, OutfitItemData[]>>>({});
+  const rotatingRef = useRef<Set<string>>(new Set());
 
   const style = OUTFIT_STYLES[styleIndex] ?? OUTFIT_STYLES[0];
   const pickStyle = (id: string) => setStyleIndex(Math.max(0, OUTFIT_STYLES.findIndex((s) => s.id === id)));
@@ -149,7 +153,7 @@ function Studio() {
   }
 
   // ---------- Gợi ý cả bộ từ hàng thật (C: /api/outfit/compose, sản phẩm lấy từ kho của B) ----------
-  async function compose(over: { budget?: number | null; occasion?: Occasion | null } = {}) {
+  async function compose(over: { budget?: number | null; occasion?: Occasion | null; fallbackDemoIndex?: number } = {}) {
     const b = over.budget !== undefined ? over.budget : budget;
     const o = over.occasion !== undefined ? over.occasion : occasion;
     if (slots.every((s) => locked.has(s.slotId))) {
@@ -174,7 +178,13 @@ function Studio() {
       });
       const combo = res.combos[0];
       if (!combo) {
-        setNote({ kind: "info", text: t("noCombo") });
+        if (over.fallbackDemoIndex !== undefined) {
+          setSlots(buildDemoSlots(over.fallbackDemoIndex));
+          setTitle(null);
+          changed();
+        } else {
+          setNote({ kind: "info", text: t("noCombo") });
+        }
         return;
       }
       // C có thể đổi thứ tự → ghép lại theo danh mục, mỗi món của C lấp 1 slot cùng danh mục
@@ -192,18 +202,71 @@ function Studio() {
       }
       setSlots(next);
       setTitle(null); // tiêu đề lớn giữ tên style (typography editorial của theme); lý do của C hiện ở trợ lý
-      if (o) pickStyle(OCCASION_STYLE[o]);
+      if (o && over.fallbackDemoIndex === undefined) pickStyle(OCCASION_STYLE[o]);
       changed();
       setPulse(true);
       setTimeout(() => setPulse(false), 280);
       const total = formatVnd(combo.total_price);
       setNote({ kind: "info", text: `${combo.reason ? `${combo.reason}. ` : ""}${total ? t("total", { total }) : ""}${combo.within_budget ? "" : ` · ${t("overBudget")}`}${res.relaxed_constraints?.length ? ` · ${t("relaxed")}` : ""}` });
     } catch (e) {
-      fail(e);
+      if (over.fallbackDemoIndex !== undefined) {
+        setSlots(buildDemoSlots(over.fallbackDemoIndex));
+        setTitle(null);
+        changed();
+      } else {
+        fail(e);
+      }
     } finally {
       setBusy(null);
     }
   }
+
+  // ---------- Xoay từng món bằng mũi tên ‹ › qua kho sản phẩm thật (POST /api/search, cache theo subkind) ----------
+  const rotateSlotReal = useCallback(async (slotId: string, direction: -1 | 1) => {
+    const target = slots.find((s) => s.slotId === slotId);
+    if (!target || rotatingRef.current.has(slotId)) return;
+    const sub = subkindOf(target.item);
+    const fallbackRotate = () => {
+      const demoPool = getItemsBySubkind(FALLBACK_CATALOG, sub).map(catalogToUi);
+      const nextItem = rotatePoolItem(demoPool, target.item.id, direction);
+      if (!nextItem) return;
+      setSlots((prev) => prev.map((s) => (s.slotId === slotId ? toSlot(nextItem, sub) : s)));
+      changed();
+    };
+
+    const cached = realPoolRef.current[sub];
+    if (cached && cached.length > 0) {
+      const nextItem = rotatePoolItem(cached, target.item.id, direction);
+      if (nextItem) {
+        setSlots((prev) => prev.map((s) => (s.slotId === slotId ? toSlot(nextItem, sub) : s)));
+        changed();
+        return;
+      }
+    }
+
+    rotatingRef.current.add(slotId);
+    try {
+      const res = await api<SearchResponse>("/api/search", {
+        method: "POST",
+        json: { query: SUBKIND_ROTATE_QUERY[sub], intent: { category: SUBKIND_TO_CATEGORY[sub] }, limit: 12 },
+      });
+      const realItems = (res.items ?? []).map((p) => productToUi(p, sub));
+      if (realItems.length > 0) {
+        realPoolRef.current[sub] = realItems;
+        const nextItem = rotatePoolItem(realItems, target.item.id, direction);
+        if (nextItem) {
+          setSlots((prev) => prev.map((s) => (s.slotId === slotId ? toSlot(nextItem, sub) : s)));
+          changed();
+          return;
+        }
+      }
+      fallbackRotate();
+    } catch {
+      fallbackRotate();
+    } finally {
+      rotatingRef.current.delete(slotId);
+    }
+  }, [slots]);
 
   function onPrompt(text: string): boolean {
     const p = parseStudioPrompt(text);
@@ -310,18 +373,7 @@ function Studio() {
             changed();
           }}
           onRotateSlot={(slotId, direction) => {
-            setSlots((prev) =>
-              prev.map((s) => {
-                if (s.slotId !== slotId) return s;
-                const sub = subkindOf(s.item);
-                const pool = getItemsBySubkind(FALLBACK_CATALOG, sub);
-                if (!pool.length) return s;
-                const i = pool.findIndex((p) => p.id === s.item.id);
-                const n = pool[(((i < 0 ? 0 : i) + direction) % pool.length + pool.length) % pool.length];
-                return toSlot(catalogToUi(n), n.subkind);
-              }),
-            );
-            changed();
+            void rotateSlotReal(slotId, direction);
           }}
           onRemoveSlot={(slotId) => {
             setSlots((prev) => prev.filter((s) => s.slotId !== slotId));
@@ -333,13 +385,14 @@ function Studio() {
           }}
           onScrambleOutfit={(direction) => {
             const next = (styleIndex + direction + OUTFIT_STYLES.length) % OUTFIT_STYLES.length;
+            const nextStyle = OUTFIT_STYLES[next] ?? OUTFIT_STYLES[0];
+            const nextOccasion = STYLE_OCCASION[nextStyle.id] ?? "casual";
             setStyleIndex(next);
-            setSlots(buildDemoSlots(next));
+            setOccasion(nextOccasion);
             setTitle(null);
-            setLocked(new Set());
-            changed();
             setPulse(true);
             setTimeout(() => setPulse(false), 280);
+            void compose({ occasion: nextOccasion, fallbackDemoIndex: next });
           }}
         />
       </div>

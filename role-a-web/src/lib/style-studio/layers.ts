@@ -191,3 +191,24 @@ export function outfitTotal(slots: OutfitSlot[]): number {
 export function upsertSlot(slots: OutfitSlot[], next: OutfitSlot): OutfitSlot[] {
   return slots.some((s) => s.slotId === next.slotId) ? slots.map((s) => (s.slotId === next.slotId ? next : s)) : [...slots, next];
 }
+
+/** Từ khóa tìm kiếm mặc định để lấy danh sách món thật khi người dùng bấm mũi tên ‹ › xoay từng món. */
+export const SUBKIND_ROTATE_QUERY: Record<ItemSubkind, string> = {
+  hat: "mũ nón",
+  eyewear: "kính mát",
+  necklace: "dây chuyền vòng cổ",
+  top: "áo",
+  bag: "túi balo",
+  bottom: "quần",
+  shoes: "giày sneaker",
+};
+
+/** Xoay tới/lui 1 bước trong danh sách món (vòng tròn, tự tránh lặp lại món hiện tại nếu danh sách có ≥ 2 món). */
+export function rotatePoolItem<T extends { id: string }>(pool: T[], currentId: string, direction: -1 | 1): T | null {
+  if (!pool.length) return null;
+  const idx = pool.findIndex((item) => item.id === currentId);
+  if (idx < 0) return direction === 1 ? pool[0] : pool[pool.length - 1];
+  const nextIdx = (idx + direction + pool.length) % pool.length;
+  return pool[nextIdx];
+}
+
