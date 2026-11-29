@@ -35,6 +35,8 @@ Cần Node.js ≥ 22 và [uv](https://docs.astral.sh/uv/). **Đưa lên cloud:**
 | 06 | [docs-word/06 - Phân tích & Kiến trúc vai trò A.md](docs-word/06%20-%20Phân%20tích%20&%20Kiến%20trúc%20vai%20trò%20A.md) | Phân tích vai trò A, kiến trúc web + BFF, pipeline chat/tìm kiếm/outfit/lịch sử, hợp đồng A ↔ B ↔ C, debug, kết quả rà soát | A (B, C cho phần hợp đồng) |
 | 07 | [docs-word/07 - Chạy service & kiểm nghiệm sớm.md](docs-word/07%20-%20Chạy%20service%20&%20kiểm%20nghiệm%20sớm.md) | **Chạy được trước, đúng sau:** 1 lệnh chạy cả hệ thống, lộ trình 6 giai đoạn lên cloud, công tắc bật/tắt từng phần, cách kiểm nghiệm theo tiêu chí §14.2 | **Cả đội** |
 | — | [role-a-web/README.md](role-a-web/README.md) | Hướng dẫn cài, chạy, test, deploy web + BFF (vai trò A) | A |
+| — | [apps/web/README.md](apps/web/README.md) | **MoMo Style Studio UI (Next.js 15 + Apple Liquid Glass 3D + WebGL2 3D tích hợp sẵn, không cần tải thêm)** | **A, B, C** |
+| — | [apps/web/src/components/outfit-ui/UI_ARCHITECTURE_AND_RULES.md](apps/web/src/components/outfit-ui/UI_ARCHITECTURE_AND_RULES.md) | Kiến trúc thư viện `outfit-ui`, theme font/size theo style và Extension Ports | A, B, C |
 | — | [services/agent/README.md](services/agent/README.md) | **Hướng dẫn đầy đủ cài đặt, chạy local, Non-Affiliate Connectors, deploy Railway/Supabase/Upstash và bàn giao cho A & C** | **B, C, A** |
 | — | [contracts/openapi.yaml](contracts/openapi.yaml) | Hợp đồng API thống nhất A ↔ (B + C) | Cả đội |
 | — | [role-c-outfit/README.md](role-c-outfit/README.md) | Bản standalone gốc của C (giữ nguyên tham chiếu; code đã ghép vào `services/agent/`) | C |
@@ -79,12 +81,25 @@ Momo_AI_Agent/
 │   ├── tests/                         # Bộ test thống nhất (B + C)
 │   ├── Dockerfile                     # Python 3.12 + fonts-dejavu-core (không cài ml/crawler)
 │   └── railway.toml                   # Deploy always-on trên Railway
+├── apps/web/                          # MoMo Style Studio (Next.js 15, Blender Liquid Glass assets & WebGL2 3D nhúng sẵn)
 ├── role-c-outfit/                     # Bản standalone gốc của C (giữ nguyên để không xung đột nhánh của C)
 ├── run-local.sh                       # Chạy cả hệ thống bằng 1 lệnh (dev | --prod | --mock | --smoke)
 ├── render.yaml                        # Render Blueprint: deploy agent + web lên cloud bằng 1 lần bấm (07 §3)
 ├── netlify.toml                       # Tùy chọn: web A trên Netlify (agent vẫn ở Render)
 └── docker-compose.yml                 # Agent + web bằng Docker
 ```
+
+---
+
+## Chạy nhanh Web Studio (`apps/web`, nhúng sẵn 100%, không cần tải thêm)
+
+```bash
+cd apps/web
+npm install
+npm run dev   # http://localhost:3000
+```
+
+- Toàn bộ asset Apple Liquid Glass (`public/blender-icons/`), ảnh mặt sau quần áo (`public/garment-backs/`), API proxy ảnh (`/api/img-proxy`) và bộ dựng 3D WebGL2 (`NativeSplatStage`) đã nhúng sẵn trong repo.
 
 ---
 

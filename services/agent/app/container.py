@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from app.browser_agent import VisualBrowserAgent
 from app.config import Settings, get_settings
 from app.connectors import (
     AccesstradeTikTokConnector,
@@ -15,6 +16,7 @@ from app.connectors import (
     TikiPublicConnector,
     WooCommerceStoreConnector,
 )
+from app.harness import HarnessStore, MomoHarness2Engine
 from app.pipeline import (
     AgentOrchestrator,
     IntentParser,
@@ -48,6 +50,9 @@ class AppContainer:
     ranking_engine: RankingEngine
     orchestrator: AgentOrchestrator
     outfit_tools: OutfitToolsService
+    harness_store: HarnessStore
+    harness_engine: MomoHarness2Engine
+    visual_browser_agent: VisualBrowserAgent
 
 
 def build_container(settings: Settings | None = None) -> AppContainer:
@@ -115,6 +120,20 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         observability=obs,
     )
     outfit_tools = OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
+    harness_store = HarnessStore(cfg.resolved_harness2_store_dir)
+    harness_engine = MomoHarness2Engine(
+        store=harness_store,
+        llm=llm,
+        mode=cfg.harness2_mode,
+        recursion_k=cfg.harness2_recursion_k,
+    )
+    visual_browser_agent = VisualBrowserAgent(
+        llm=llm,
+        harness_store=harness_store,
+        repo=repo,
+        llm_mode=cfg.normalized_llm_mode,
+        timeout_ms=cfg.browser_timeout_ms,
+    )
 
     return AppContainer(
         settings=cfg,
@@ -130,4 +149,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         ranking_engine=ranking_engine,
         orchestrator=orchestrator,
         outfit_tools=outfit_tools,
+        harness_store=harness_store,
+        harness_engine=harness_engine,
+        visual_browser_agent=visual_browser_agent,
     )

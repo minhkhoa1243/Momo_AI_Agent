@@ -34,6 +34,11 @@ ml = [
     "open_clip_torch>=2.24",
     "torch>=2.3",
 ]
+# Opt-in Local Agent mode: Google Research Harness² + Playwright Visual Browser (NOT installed on Railway)
+local-agent = [
+    "harness2 @ git+https://github.com/google-research/harness2.git",
+    "playwright>=1.49.0",
+]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
