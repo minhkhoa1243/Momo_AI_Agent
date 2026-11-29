@@ -1,5 +1,6 @@
 # Graphify
 # graphify-out/
+graphify-out/.graphify_*
 
 # Python
 __pycache__/
