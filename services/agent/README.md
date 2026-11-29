@@ -89,7 +89,7 @@ cd services/agent
 uv run python -m app.jobs.sync_catalog --include-demo
 
 # Nạp toàn bộ nguồn công khai không cần key (Haravan/Sapo + WooCommerce + Yody + Tiki)
-uv run python -m app.jobs.sync_catalog --include-demo --sync-all-public
+uv run python -m app.jobs.sync_catalog --sync-all-public
 
 # Hoặc chạy riêng từng nguồn
 uv run python -m app.jobs.sync_catalog --sync-local-brands --sync-woocommerce --sync-yody
@@ -98,6 +98,8 @@ uv run python -m app.jobs.sync_catalog --sync-tiki
 # Trích xuất riêng 1 URL web tự code bất kỳ bằng AgenticWebExtractor
 uv run python -m app.jobs.sync_catalog --extract-url "https://example-localbrand.vn/products/ao-bomber"
 ```
+
+Workflow **Cloud Catalog Sync** ghi vào Supabase mỗi 6 giờ. Đặt `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY` của cùng một project ở GitHub Actions Secrets và service `momo-agent`. Chạy workflow thủ công một lượt, sau đó kiểm tra `/health` của agent trả `db_backend: supabase` và `catalog_count` lớn hơn 0. Kho mẫu chỉ được nạp khi bật `include_demo` trong lượt chạy thủ công.
 
 ### 3.2 Mở rộng đa sàn Non-Affiliate (Freemium — tùy chọn)
 - **Serper Google Shopping (`SERPER_API_KEY`):** Đăng ký tại [serper.dev](https://serper.dev/) (2.500 query miễn phí) → điền `SERPER_API_KEY` để tìm đa sàn Việt Nam (`gl=vn`, `hl=vi`) trong 1 request mà không cần duyệt Affiliate.

@@ -11,7 +11,7 @@ on:
       include_demo:
         description: "Also upsert curated demo dataset into catalog"
         type: boolean
-        default: true
+        default: false
       sync_all_public:
         description: "Sync all verified non-affiliate connectors (Haravan/Sapo/WooCommerce/Yody/Tiki)"
         type: boolean
@@ -42,7 +42,7 @@ jobs:
           ENABLE_AFFILIATE_CONNECTORS: "false"
         run: |
           FLAGS=""
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.include_demo }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.include_demo }}" = "true" ]; then
             FLAGS="$FLAGS --include-demo"
           fi
           if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.sync_all_public }}" = "true" ]; then

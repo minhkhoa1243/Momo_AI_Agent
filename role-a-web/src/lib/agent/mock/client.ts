@@ -67,8 +67,8 @@ export class MockAgentClient implements AgentClient {
     const cat = (en ? CAT_EN : CAT_VI)[intent.category ?? ""] ?? "";
     const text = !cards.length
       ? en
-        ? "I couldn't find a matching item even after relaxing the filters. Try a different description?"
-        : "Mình chưa tìm được món phù hợp kể cả sau khi nới tiêu chí. Bạn thử mô tả khác nhé?"
+        ? "I couldn't find a matching item. Would you like to change your filters or price limit?"
+        : "Mình chưa tìm được món phù hợp. Bạn có muốn đổi bộ lọc hoặc mức giá tối đa không?"
       : en
         ? `I found ${cards.length} matching ${cat}${relaxed.length ? ` (after I ${relaxed.join(", ")})` : ""}. Here are the best picks across marketplaces.`
         : `Mình tìm được ${cards.length} mẫu ${cat} phù hợp${relaxed.length ? ` (đã ${relaxed.join(", ")})` : ""}. Đây là các gợi ý tốt nhất trên nhiều sàn.`;

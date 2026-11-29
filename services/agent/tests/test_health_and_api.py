@@ -74,6 +74,22 @@ def test_demo_search_and_price_comparison(tmp_path):
         assert hot_top["sold_count"] >= 20000
 
 
+def test_explicit_budget_is_preserved_when_no_products_match(tmp_path):
+    with _make_client(tmp_path) as client:
+        query = "áo khoác bomber nam dưới 180k"
+        response = client.post("/v1/search", json={"query": query})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["intent"]["price_max"] == 180000
+        assert body["items"] == []
+        assert body["relaxed_constraints"] == []
+
+        response = client.post("/v1/chat/stream", json={"message": query})
+        assert response.status_code == 200
+        assert "trong ngân sách" in response.text
+        assert "đổi mức giá tối đa" in response.text
+
+
 def test_sse_chat_stream_and_clarify_branch(tmp_path):
     with _make_client(tmp_path) as client:
         # 1. Standard product search stream

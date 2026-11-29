@@ -67,8 +67,8 @@ SUBTYPE_TOKENS = {
 }
 
 _SUBTYPE_EQUIV: dict[str, tuple[str, ...]] = {
-    "jean": ("jean", "jeans"),
-    "jeans": ("jean", "jeans"),
+    "jean": ("jean", "jeans", "denim"),
+    "jeans": ("jean", "jeans", "denim"),
     "short": ("short", "shorts"),
     "shorts": ("short", "shorts"),
     "sneaker": ("sneaker", "sneakers"),
@@ -128,7 +128,10 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         return 0.0
 
     # Hard subtype gate (whole-word boundaries so "mu" never matches "muon"/"mua", "short" ignores "short sleeve")
-    padded_query = _pad_tokens(intent.raw_query).replace(" short sleeve ", " ")
+    query = intent.raw_query
+    if intent.is_refinement:
+        query = " ".join([query, *intent.keywords_vi, *intent.keywords_en])
+    padded_query = _pad_tokens(query).replace(" short sleeve ", " ")
     required_subtypes = [st for st in SUBTYPE_TOKENS if f" {st} " in padded_query]
     if required_subtypes:
         matches_any = any(
@@ -147,7 +150,11 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         generic = {"nam", "nu", "unisex", "men", "women", "mau", "ao", "quan", "giay", "tui"}
         specific_tokens = [t for t in token_set if t not in generic]
         if specific_tokens:
-            matched = sum(1 for t in specific_tokens if t in full_blob)
+            matched = sum(
+                1
+                for token in specific_tokens
+                if token in full_blob or any(f" {alias} " in padded_blob for alias in _SUBTYPE_EQUIV.get(token, ()))
+            )
             ratio = matched / len(specific_tokens)
             score += 0.45 * ratio
             # Penalize heavily if zero specific item tokens match (e.g. searching "bomber" shouldn't return "cardigan")

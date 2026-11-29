@@ -20,13 +20,13 @@ Rules:
    - premium: 'cao cấp', 'xịn', 'hàng hiệu', 'chính hãng', 'premium'
    - top_rated: 'đánh giá cao', 'review tốt', 'uy tín', 'top rated'
    - best_selling: 'bán chạy', 'nhiều người mua', 'hot', 'best selling'
-5. Set needs_clarification=true ONLY when critical info (gender AND budget) is missing on a broad/vague request like 'đồ đi đám cưới' or 'áo khoác đi Đà Lạt'. Ask at most 1 concise question with 3-4 quick_replies.
-6. If previous_intent is given and message is a short refinement ('rẻ hơn chút', 'màu đen thôi'), merge with previous_intent and set is_refinement=true.
+5. Ask one concise question when a vague request lacks gender and budget, or a gendered item lacks gender. Skip this if the user is already answering a clarification.
+6. Preserve the previous product and filters on a follow-up ('rẻ hơn chút', 'màu đen thôi', 'chỉ xem Tiki') or a short answer to a clarification.
 """
 
 CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
     ("outerwear", ("bomber", "ao khoac", "jacket", "hoodie", "blazer", "cardigan", "coat", "mang to")),
-    ("dresses", ("vay midi", "dam", "dress", "vay di tiec", "vay lien")),
+    ("dresses", ("vay midi", "dress", "vay di tiec", "vay lien")),
     (
         "bottoms",
         (
@@ -58,7 +58,7 @@ COLOR_MAP: list[tuple[str, tuple[str, ...]]] = [
     ("grey", ("mau xam", "xam", "ghi", "grey", "gray")),
     ("brown", ("mau nau", "nau", "brown")),
     ("blue", ("xanh dam", "xanh duong", "mau xanh", "blue", "xanh")),
-    ("red", ("mau do", "do", "red")),
+    ("red", ("mau do", "red")),
     ("pink", ("mau hong", "hong", "pink")),
 ]
 
@@ -96,7 +96,10 @@ SOURCE_KEYWORDS: dict[ProductSource, tuple[str, ...]] = {
     ProductSource.LOCAL_BRAND: ("local brand",),
 }
 
-REFINEMENT_HINTS = ("re hon", "cheaper", "mau ", "thoi", "doi sang", "duoi ", "chi ", "khong lay", "them ")
+REFINEMENT_HINTS = ("re hon", "cheaper", "mau ", "thoi", "doi sang", "duoi ", "chi ", "only ", "khong lay", "them ")
+GENDERED_CATEGORIES = {"tops", "bottoms", "outerwear", "shoes"}
+GENDER_PATTERN = r"\b(unisex|nam|men|male|nu|women|female)\b"
+MONEY_PATTERN = r"(\d+(?:[.,]\d+)?)\s*(trieu|million|nghin|ngan|tr|k|m)\b"
 
 
 def _parse_money_token(num_str: str, unit: str) -> int:
@@ -104,7 +107,7 @@ def _parse_money_token(num_str: str, unit: str) -> int:
     u = unit.lower().strip()
     if u in ("tr", "trieu", "m", "million"):
         return int(round(val * 1_000_000))
-    if u == "k":
+    if u in ("k", "nghin", "ngan"):
         return int(round(val * 1_000))
     return int(round(val))
 
@@ -112,7 +115,7 @@ def _parse_money_token(num_str: str, unit: str) -> int:
 def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
     # Range: "300k den 600k" / "300k - 600k" / "from 300k to 600k"
     range_match = re.search(
-        r"(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)\s*(?:den|toi|to|-|~)\s*(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)",
+        rf"{MONEY_PATTERN}\s*(?:den|toi|to|[-–—~])\s*{MONEY_PATTERN}",
         norm_text,
     )
     if range_match:
@@ -122,14 +125,14 @@ def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
 
     # Max price: "duoi 500k", "under 500k", "< 500k", "toi da 1 trieu"
     max_match = re.search(
-        r"(?:duoi|under|toi da|max|<|<=|tam|khoang)\s*(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)",
+        rf"(?:\b(?:duoi|under|toi da|max|tam|khoang)\b|<=?)\s*{MONEY_PATTERN}",
         norm_text,
     )
     if max_match:
         return None, _parse_money_token(max_match.group(1), max_match.group(2))
 
     # Min price: "tren 500k", "over 500k"
-    min_match = re.search(r"(?:tren|over|tu|>|>=)\s*(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)", norm_text)
+    min_match = re.search(rf"(?:\b(?:tren|over|tu)\b|>=?)\s*{MONEY_PATTERN}", norm_text)
     if min_match:
         return _parse_money_token(min_match.group(1), min_match.group(2)), None
 
@@ -176,15 +179,20 @@ class IntentParser:
 
         intent = llm_intent or rule_intent
         if llm_intent is not None:
-            # Ensure deterministic hard filters (prices, explicit source exclusions) aren't lost
-            if intent.price_max is None and rule_intent.price_max is not None:
-                intent.price_max = rule_intent.price_max
-            if intent.price_min is None and rule_intent.price_min is not None:
-                intent.price_min = rule_intent.price_min
-            if not intent.exclude_sources and rule_intent.exclude_sources:
-                intent.exclude_sources = rule_intent.exclude_sources
-            if not intent.include_sources and rule_intent.include_sources:
-                intent.include_sources = rule_intent.include_sources
+            intent.locale = locale
+            for field in ("price_min", "price_max", "include_sources", "exclude_sources"):
+                value = getattr(rule_intent, field)
+                if value is not None and (rule_intent.is_refinement or value != []):
+                    setattr(intent, field, value)
+            if rule_intent.is_refinement:
+                intent.is_refinement = True
+                intent.category = rule_intent.category or intent.category
+                if previous_intent and previous_intent.get("needs_clarification"):
+                    intent.needs_clarification = rule_intent.needs_clarification
+                    intent.clarify = rule_intent.clarify
+            if rule_intent.clarify and (rule_intent.clarify.reason != "missing_gender" or not intent.gender):
+                intent.needs_clarification = True
+                intent.clarify = rule_intent.clarify
             if not intent.keywords_vi:
                 intent.keywords_vi = rule_intent.keywords_vi
 
@@ -210,43 +218,48 @@ class IntentParser:
         profile: UserProfileContext | None = None,
     ) -> ParsedIntent:
         norm = f" {normalize_vi(message)} "
-        detected_locale = (
-            "en"
-            if (locale == "en" or any(w in norm for w in (" under ", " men ", " women ", " jacket ", " sneaker ")))
-            else "vi"
-        )
-
-        # Check multi-turn refinement ("rẻ hơn chút", "màu đen thôi")
-        base: dict[str, Any] = {}
-        is_refinement = False
-        if previous_intent and len(message.split()) <= 6 and any(h in norm for h in REFINEMENT_HINTS):
-            base = dict(previous_intent)
-            is_refinement = True
-
-        # Category
-        category = base.get("category")
+        category = None
         for cat, patterns in CATEGORY_PATTERNS:
-            if any(p in norm for p in patterns):
+            if any(re.search(rf"\b{re.escape(p)}s?\b", norm) for p in patterns):
                 category = cat
                 break
+        if category is None and re.search(r"\b(?:dam(?!\s+cuoi\b)|vay)\b", norm):
+            category = "dresses"
+
+        price_min, price_max = _extract_prices(norm)
+        gender_match = re.search(GENDER_PATTERN, norm)
+        answers_clarification = (
+            previous_intent
+            and previous_intent.get("needs_clarification")
+            and category is None
+            and (gender_match or price_min is not None or price_max is not None)
+        )
+        is_refinement = bool(
+            previous_intent
+            and (
+                answers_clarification
+                or (category is None and len(message.split()) <= 6 and any(h in norm for h in REFINEMENT_HINTS))
+            )
+        )
+        base = previous_intent if is_refinement and previous_intent else {}
+        category = category or base.get("category")
 
         # Gender
         gender = base.get("gender")
-        if any(w in norm for w in (" unisex ",)):
-            gender = "unisex"
-        elif any(w in norm for w in (" nam ", " men ", " male ", " ban nam ")):
-            gender = "male"
-        elif any(w in norm for w in (" nu ", " women ", " female ", " ban nu ")):
-            gender = "female"
+        if gender_match:
+            word = gender_match.group()
+            gender = "unisex" if word == "unisex" else "male" if word in ("nam", "men", "male") else "female"
         elif not gender and profile and profile.gender:
             gender = profile.gender
 
         # Color
         color = base.get("color")
         for canonical_color, patterns in COLOR_MAP:
-            if any(p in norm for p in patterns):
+            if any(re.search(rf"\b{re.escape(p)}\b", norm) for p in patterns):
                 color = canonical_color
                 break
+        if re.search(r"\bđỏ\b", message, re.IGNORECASE):
+            color = "red"
 
         # Material
         material = base.get("material")
@@ -263,13 +276,15 @@ class IntentParser:
                 break
 
         # Prices
-        price_min, price_max = _extract_prices(norm)
+        explicit_max = price_max is not None
         if price_min is None:
             price_min = base.get("price_min")
         if price_max is None:
             price_max = base.get("price_max")
-        if is_refinement and any(k in norm for k in ("re hon", "cheaper")) and price_max:
+        if is_refinement and not explicit_max and any(k in norm for k in ("re hon", "cheaper")) and price_max:
             price_max = int(round(price_max * 0.85))
+        if price_min is not None and price_max is not None and price_min > price_max and is_refinement:
+            price_min = None
 
         # Chips
         chips: list[ChipType] = [ChipType(c) for c in base.get("chips", [])]
@@ -285,14 +300,18 @@ class IntentParser:
         # Source include / exclude
         include_sources: list[ProductSource] = [ProductSource(s) for s in base.get("include_sources", [])]
         exclude_sources: list[ProductSource] = [ProductSource(s) for s in base.get("exclude_sources", [])]
+        requested_sources: list[ProductSource] = []
         for src, kws in SOURCE_KEYWORDS.items():
             for kw in kws:
                 if f"khong lay {kw}" in norm or f"tru {kw}" in norm or f"no {kw}" in norm:
                     if src not in exclude_sources:
                         exclude_sources.append(src)
-                elif f"chi {kw}" in norm or f"only {kw}" in norm:
-                    if src not in include_sources:
-                        include_sources.append(src)
+                elif re.search(rf"\b(?:chi|only)(?: (?:xem|lay|tu|show|on|from))? {re.escape(kw)}\b", norm):
+                    if src not in requested_sources:
+                        requested_sources.append(src)
+        if requested_sources:
+            include_sources = requested_sources
+            exclude_sources = [src for src in exclude_sources if src not in requested_sources]
 
         # Occasion
         occasion = base.get("occasion")
@@ -385,7 +404,7 @@ class IntentParser:
             if k in norm and en_val not in keywords_en:
                 keywords_en.append(en_val)
 
-        # Clarification gate (Overview §3.1): only ask 1 question when missing BOTH gender and budget on broad query
+        # Ask at most once. A reply can leave some filters open.
         needs_clarification = False
         clarify: ClarifyQuestion | None = None
         has_specific_item = any(
@@ -417,9 +436,14 @@ class IntentParser:
                 "mu luoi trai",
             )
         )
-        if not is_refinement and not gender and price_max is None and not has_specific_item and not brand:
+        if (
+            not is_refinement
+            and not gender
+            and price_max is None
+            and ((not has_specific_item and not brand) or occasion in ("party", "cold_weather"))
+        ):
             needs_clarification = True
-            if detected_locale == "en":
+            if locale == "en":
                 clarify = ClarifyQuestion(
                     question="Who are you shopping for and what is your budget range?",
                     reason="missing_gender_and_budget",
@@ -431,12 +455,14 @@ class IntentParser:
                     reason="missing_gender_and_budget",
                     quick_replies=["Nam · dưới 500k", "Nữ · dưới 500k", "Nam · 500k–1 triệu", "Nữ · 500k–1 triệu"],
                 )
-        elif not is_refinement and not gender and price_max is None and occasion in ("party", "cold_weather"):
+        elif not is_refinement and not gender and category in GENDERED_CATEGORIES and not brand:
             needs_clarification = True
             clarify = ClarifyQuestion(
-                question="Bạn tìm đồ cho nam hay nữ và ngân sách khoảng bao nhiêu ạ?",
-                reason="missing_gender_and_budget",
-                quick_replies=["Nam · dưới 500k", "Nữ · dưới 500k", "Nam · 500k–1 triệu", "Nữ · 500k–1 triệu"],
+                question="Are you looking for men's, women's, or unisex items?"
+                if locale == "en"
+                else "Bạn muốn xem đồ nam, nữ hay unisex?",
+                reason="missing_gender",
+                quick_replies=["Men", "Women", "Unisex"] if locale == "en" else ["Nam", "Nữ", "Unisex"],
             )
 
         assumptions: list[str] = []
@@ -445,7 +471,7 @@ class IntentParser:
 
         return ParsedIntent(
             raw_query=message,
-            locale=detected_locale,
+            locale=locale,
             category=category,
             keywords_vi=keywords_vi,
             keywords_en=keywords_en,

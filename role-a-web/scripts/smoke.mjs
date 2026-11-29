@@ -12,21 +12,11 @@
  */
 const BASE = (process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 let failed = 0;
-let warned = 0;
 const jars = { guest: new Map(), user: new Map() };
 
 function ok(cond, label, extra = "") {
   console.log(`${cond ? "✓" : "✗"} ${label}${extra ? ` — ${extra}` : ""}`);
   if (!cond) failed++;
-  return cond;
-}
-
-/** Lệch đặc tả nhưng không chặn demo — in ⚠ để đội quyết định, không làm lệnh thất bại. */
-function warn(cond, label, extra = "") {
-  if (!cond) {
-    warned++;
-    console.log(`⚠ ${label}${extra ? ` — ${extra}` : ""}`);
-  } else console.log(`✓ ${label}`);
   return cond;
 }
 
@@ -88,7 +78,12 @@ async function main() {
   ok(c2.events.at(-1)?.type === "done" && !c2.events.some((e) => e.type === "products"), "Clarify: dừng ở done, không trả sản phẩm");
 
   const c3 = await chat(jars.guest, { message: "áo khoác bomber" });
-  warn(c3.events.some((e) => e.type === "clarify"), "Đặc tả §3.1: thiếu giới tính với đồ có phân giới → nên hỏi lại", "agent hiện tìm luôn — cần B quyết (tài liệu 03, rủi ro 8)");
+  ok(c3.events.some((e) => e.type === "clarify"), "Chat hỏi lại khi áo bomber thiếu giới tính");
+  const c3Intent = c3.events.find((e) => e.type === "intent")?.intent;
+  const c4 = await chat(jars.guest, { message: "Nam", previousIntent: c3Intent });
+  const c4Intent = c4.events.find((e) => e.type === "intent")?.intent;
+  ok(c4Intent?.category === "outerwear" && c4Intent.gender === "male" && !c4.events.some((e) => e.type === "clarify"),
+    "Chat: chip Nam giữ danh mục áo khoác và tiếp tục tìm");
 
   const bad = await req(jars.guest, "POST", "/api/chat", { message: "" });
   ok(bad.status === 400, "Body sai → 400");
@@ -164,7 +159,7 @@ async function main() {
     ok(String(job.ai_label ?? "").includes("AI"), "Outfit: có nhãn ảnh minh họa AI");
   }
 
-  console.log(`\n${failed ? `✗ ${failed} bước lỗi` : "✓ Tất cả bước bắt buộc đạt"}${warned ? ` · ⚠ ${warned} cảnh báo lệch đặc tả` : ""}`);
+  console.log(`\n${failed ? `✗ ${failed} bước lỗi` : "✓ Tất cả bước bắt buộc đạt"}`);
   process.exit(failed ? 1 : 0);
 }
 

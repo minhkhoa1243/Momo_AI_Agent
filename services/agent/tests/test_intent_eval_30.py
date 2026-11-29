@@ -74,3 +74,35 @@ def test_multiturn_query_refinement():
     assert refined.gender == "male"
     assert refined.color == "black"
     assert refined.price_max == 500000
+
+
+def test_clarification_reply_and_source_switch_keep_product_context():
+    parser = IntentParser(llm=LocalHeuristicProvider())
+    first = parser.parse_deterministic("giày sneaker trắng dưới 600k chỉ Shopee")
+    assert first.locale == "vi"
+    assert first.clarify is not None and first.clarify.reason == "missing_gender"
+
+    answered = parser.parse_deterministic("Nữ", previous_intent=first.model_dump(mode="json"))
+    assert not answered.needs_clarification
+    assert answered.category == "shoes"
+    assert answered.gender == "female"
+    assert answered.color == "white"
+    assert answered.price_max == 600000
+
+    switched = parser.parse_deterministic("chỉ xem Tiki", previous_intent=answered.model_dump(mode="json"))
+    assert switched.category == "shoes"
+    assert switched.include_sources == ["tiki"]
+
+
+def test_wedding_clarification_reply_preserves_occasion_and_price_range():
+    parser = IntentParser(llm=LocalHeuristicProvider())
+    first = parser.parse_deterministic("tìm giúp mình một bộ đồ đi đám cưới")
+    assert first.clarify is not None and first.clarify.reason == "missing_gender_and_budget"
+    assert first.category is None
+    assert first.color is None
+    answered = parser.parse_deterministic("Nữ · 500k–1 triệu", previous_intent=first.model_dump(mode="json"))
+    assert answered.occasion == "party"
+    assert answered.gender == "female"
+    assert answered.price_min == 500000
+    assert answered.price_max == 1000000
+    assert not answered.needs_clarification

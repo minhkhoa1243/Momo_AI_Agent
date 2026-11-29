@@ -60,6 +60,36 @@ def test_relevance_gate_blocks_wrong_category_even_when_cheapest():
     assert all("bomber" in c.title.lower() for c in ranked[:3])
 
 
+def test_source_refinement_keeps_the_previous_subtype_filter():
+    products = get_demo_products()
+    intent = ParsedIntent(
+        raw_query="chỉ xem Shopee",
+        category="outerwear",
+        gender="male",
+        keywords_vi=["bomber"],
+        include_sources=[ProductSource.SHOPEE],
+        is_refinement=True,
+    )
+    ranked = RankingEngine().rank(products, intent)
+    assert ranked
+    assert all(c.source == ProductSource.SHOPEE and "bomber" in c.title.lower() for c in ranked)
+
+
+def test_denim_pants_match_a_jeans_query():
+    denim = get_demo_products()[0].model_copy(
+        update={"title": "Wide denim pants", "category": "bottoms", "attributes": {"gender": "unisex"}, "price": 650000}
+    )
+    intent = ParsedIntent(
+        raw_query="quần jean nam dưới 800k",
+        keywords_vi=["quần jean nam"],
+        keywords_en=["jeans"],
+        category="bottoms",
+        gender="male",
+        price_max=800000,
+    )
+    assert [card.id for card in RankingEngine().rank([denim], intent)] == [denim.id]
+
+
 def test_bayesian_rating_prevents_low_sample_5star_manipulation():
     """Overview §3.3: A 5.0★ item with 2 reviews must not beat a 4.9★ item with 2000 reviews."""
     p_few = Product(

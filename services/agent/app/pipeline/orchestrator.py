@@ -28,7 +28,7 @@ class AgentOrchestrator:
     2. Branch if critical info missing -> 1 clarifying question
     3. Parallel search across connectors (5s timeout, Redis cache)
     4. Relevance gate + chip-weighted ranking
-    5. Automatic constraint relaxation if 0 results
+    5. Try other colors within the same budget if 0 results
     6. Cross-marketplace price comparison grouping
     7. Natural language intro summary (never invents prices/links)
     8. Emit telemetry & unit-economics event
@@ -62,20 +62,16 @@ class AgentOrchestrator:
         cards = self._ranking.rank(res.products, intent, sort_by=sort_by)
 
         # Relaxation Step 1: Drop color filter if 0 results
+        failed_sources = set(res.failed_sources)
         if not cards and intent.color:
-            relaxed.append(f"Bỏ lọc màu '{intent.color}'")
             relaxed_intent = intent.model_copy(update={"color": None})
             res = await self._search.search(relaxed_intent)
+            failed_sources.update(res.failed_sources)
             cards = self._ranking.rank(res.products, relaxed_intent, sort_by=sort_by)
-            intent = relaxed_intent
-
-        # Relaxation Step 2: Raise price ceiling by +20% if still 0 results
-        if not cards and intent.price_max:
-            new_max = int(round(intent.price_max * 1.2))
-            relaxed.append(f"Nới trần giá +20% lên {new_max:,}đ".replace(",", "."))
-            relaxed_intent = intent.model_copy(update={"price_max": new_max})
-            res = await self._search.search(relaxed_intent)
-            cards = self._ranking.rank(res.products, relaxed_intent, sort_by=sort_by)
+            if cards:
+                relaxed.append(
+                    f"Other colors than '{intent.color}'" if intent.locale == "en" else f"Bỏ lọc màu '{intent.color}'"
+                )
 
         if group_by_product and cards:
             img_embeddings = {p.id: p.image_embedding for p in res.products if p.image_embedding}
@@ -83,7 +79,7 @@ class AgentOrchestrator:
             for grp in groups:
                 await self._repo.upsert_product_group(grp)
 
-        return cards, relaxed, res.failed_sources
+        return cards, relaxed, sorted(failed_sources)
 
     async def _build_summary_text(
         self,
@@ -93,6 +89,13 @@ class AgentOrchestrator:
         failed_sources: list[str],
     ) -> tuple[str, TokenUsage]:
         if not cards:
+            if intent.price_max is not None:
+                return (
+                    "I couldn't find a match within your budget. Would you like to change the price limit?"
+                    if intent.locale == "en"
+                    else "Mình chưa tìm thấy món phù hợp trong ngân sách. Bạn có muốn đổi mức giá tối đa không?",
+                    TokenUsage(),
+                )
             if intent.locale == "en":
                 return (
                     "No matching products were found right now. Try broadening your price range or keywords.",

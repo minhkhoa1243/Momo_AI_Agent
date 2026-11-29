@@ -50,6 +50,8 @@ async def run_sync(
     """
     settings = get_settings()
     repo = build_catalog_repository(settings)
+    if settings.app_env.strip().lower() in {"cloud", "production"} and repo.name != "supabase":
+        raise RuntimeError("Cloud catalog sync requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
     llm = build_llm_provider(settings)
     collected: list[Product] = []
 
@@ -119,6 +121,9 @@ async def run_sync(
         apify = ApifyManagedConnector(api_token=settings.apify_api_token)
         apify_items = await apify.fetch_dataset_items(apify_shopee_dataset, ProductSource.SHOPEE, limit=300)
         collected.extend(apify_items)
+
+    if not collected:
+        raise RuntimeError("Catalog sync fetched no products. Check the enabled sources and previous warnings.")
         logger.info("Loaded %d items from Apify Shopee dataset.", len(apify_items))
 
     # Compute 768-dim text embeddings (gemini-embedding-001 MRL) when running with Supabase + Gemini
@@ -159,10 +164,11 @@ def main() -> None:
         or args.sync_yody
         or bool(args.serper_query)
         or bool(args.extract_url)
+        or bool(args.apify_shopee_dataset)
     )
     asyncio.run(
         run_sync(
-            include_demo=args.include_demo or not any_source,
+            include_demo=args.include_demo or (not any_source and get_settings().app_env.strip().lower() == "local"),
             sync_tiki=args.sync_tiki or all_pub,
             sync_local_brands=args.sync_local_brands or all_pub,
             sync_woocommerce=args.sync_woocommerce or all_pub,

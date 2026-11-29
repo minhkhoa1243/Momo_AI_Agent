@@ -7,7 +7,7 @@
  *       S_sao = (C·m + sao·n)/(C+n)/5 với C = 20, m = 4.5 (Bayesian)
  *       S_bán = log(1+bán)/log(1+max bán)
  *       Trọng số: không chip (0.34, 0.33, 0.33); mỗi chip đẩy yếu tố của nó lên 0.6.
- *   B3. 0 kết quả → bỏ màu → nâng trần giá +20%; ghi lại vào relaxed[].
+ *   B3. 0 kết quả → thử màu khác trong cùng ngân sách, ghi lại vào relaxed[] nếu có kết quả.
  *
  * Đây là bản sao đơn giản để UI có hành vi giống thật. Nguồn sự thật là ranking.py của B.
  */
@@ -82,14 +82,13 @@ export function rank(intent: Intent, chips: Chip[], filters: Filters = {}, sort:
 
   let rel = select(used);
   if (!rel.length && used.color) {
-    used = { ...used, color: null };
-    relaxed.push(locale === "en" ? "dropped the color" : "bỏ điều kiện màu");
-    rel = select(used);
-  }
-  if (!rel.length && used.price_max) {
-    used = { ...used, price_max: Math.round((used.price_max * 1.2) / 1000) * 1000 };
-    relaxed.push(locale === "en" ? `raised max price to ${formatVnd(used.price_max!)}` : `nâng trần giá lên ${formatVnd(used.price_max!)}`);
-    rel = select(used);
+    const otherColors = { ...used, color: null };
+    const alternatives = select(otherColors);
+    if (alternatives.length) {
+      used = otherColors;
+      rel = alternatives;
+      relaxed.push(locale === "en" ? "dropped the color" : "bỏ điều kiện màu");
+    }
   }
 
   const prices = rel.map((x) => x.p.price);
