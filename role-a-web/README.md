@@ -93,8 +93,9 @@ Kiểm tra web đang chạy chế độ nào: `GET /api/config` hoặc `GET /api
 
 ## 5. Deploy
 
-- **Vercel (khuyến nghị):** Root Directory = `role-a-web`, framework Next.js, điền biến môi trường ở mục 4. Mỗi lần push lên `main` sẽ tự deploy, mỗi PR có một bản preview.
-- **Railway / Docker:** dùng `Dockerfile` trong thư mục này. `docker compose up --build` ở gốc repo chạy cả web lẫn agent.
+- **Render (khuyến nghị):** `render.yaml` ở gốc repo deploy cả web (dùng `Dockerfile` trong thư mục này) lẫn agent. Vào dashboard.render.com → New → Blueprint → chọn repo, rồi điền `AGENT_URL`.
+- **Netlify:** `netlify.toml` ở gốc repo (base `role-a-web`). Chỉ host được web; agent vẫn chạy trên Render. Chưa build thử.
+- **Vercel / Railway / Docker:** Vercel đặt Root Directory = `role-a-web`. Railway dùng `Dockerfile`. `docker compose up --build` ở gốc repo chạy cả web lẫn agent.
 
 Từng bước chi tiết nằm trong tài liệu 07.
 

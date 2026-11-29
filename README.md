@@ -17,7 +17,7 @@ Trợ lý mua sắm thời trang dạng chat (Non-Affiliate-First). Hai tính n�
 docker compose up --build # cùng hệ thống, không cần cài Node/uv (chưa build thử trên máy viết tài liệu)
 ```
 
-Cần Node.js ≥ 22 và [uv](https://docs.astral.sh/uv/). Lộ trình đưa lên cloud — mỗi bước bật một phần thật, có cách kiểm nghiệm và quay lui — xem **[07 - Chạy service & kiểm nghiệm sớm](docs-word/07%20-%20Chạy%20service%20&%20kiểm%20nghiệm%20sớm.md)**.
+Cần Node.js ≥ 22 và [uv](https://docs.astral.sh/uv/). **Đưa lên cloud:** dashboard.render.com → New → Blueprint → chọn repo (đọc `render.yaml`). Lộ trình đưa lên cloud — mỗi bước bật một phần thật, có cách kiểm nghiệm và quay lui — xem **[07 - Chạy service & kiểm nghiệm sớm](docs-word/07%20-%20Chạy%20service%20&%20kiểm%20nghiệm%20sớm.md)**.
 
 ---
 
@@ -81,6 +81,8 @@ Momo_AI_Agent/
 │   └── railway.toml                   # Deploy always-on trên Railway
 ├── role-c-outfit/                     # Bản standalone gốc của C (giữ nguyên để không xung đột nhánh của C)
 ├── run-local.sh                       # Chạy cả hệ thống bằng 1 lệnh (dev | --prod | --mock | --smoke)
+├── render.yaml                        # Render Blueprint: deploy agent + web lên cloud bằng 1 lần bấm (07 §3)
+├── netlify.toml                       # Tùy chọn: web A trên Netlify (agent vẫn ở Render)
 └── docker-compose.yml                 # Agent + web bằng Docker
 ```
 

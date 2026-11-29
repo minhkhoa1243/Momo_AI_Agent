@@ -49,7 +49,7 @@ Các chế độ khác:
 | Lệnh | Khi nào |
 | --- | --- |
 | `./run-local.sh --smoke` | **Trước mỗi demo nội bộ / mỗi lần merge lớn**: khởi động → 28 bước kiểm tra → tắt; thoát 0 là đạt |
-| `./run-local.sh --prod` | Thử bản build production (giống Vercel/Railway) |
+| `./run-local.sh --prod` | Thử bản build production (giống Render/Vercel) |
 | `./run-local.sh --mock` | Chỉ có web, không cần Python (A làm UI khi agent đang hỏng) |
 | `docker compose up --build` | Máy không cài Node/uv. ⚠ Chưa được build thử ở máy viết tài liệu này (thiếu quyền Docker) |
 
@@ -67,35 +67,60 @@ Các chế độ khác:
 
 Đề yêu cầu "tắt cả 3 laptop vẫn chạy" (G4). Có URL công khai sớm nghĩa là giám khảo thử được bất kỳ lúc nào, và mọi lỗi chỉ có trên cloud lộ ra sớm.
 
-**Bước 1 — Agent B+C lên Railway.** Làm theo `services/agent/README.md` mục 4, bước 4:
-- Root Directory `/`; Config File `services/agent/railway.toml`.
-- Biến môi trường:
-  - `AGENT_API_KEY=<chuỗi ngẫu nhiên dài>`
-  - `PUBLIC_BASE_URL=https://<agent>.up.railway.app` (để link ảnh flat-lay/render mở được từ trình duyệt)
-  - Không cần sửa `CORS_ORIGINS`: web gọi agent từ server (BFF), còn ảnh mở bằng thẻ `<img>` nên không bị CORS chặn
-- Chưa cần Supabase: agent tự dùng SQLite + dữ liệu demo.
-- Kiểm tra: `curl https://<agent>.up.railway.app/health` trả `"status":"ok"`.
+Hệ thống gồm 2 phần: **agent B+C** (Python/FastAPI) và **web A** (Next.js). Netlify không chạy được Python, nên **agent luôn nằm trên Render**. Web chọn một trong hai cách:
 
-**Bước 2 — Web A lên Vercel:**
-1. New Project → chọn repo → **Root Directory `role-a-web`** (framework tự nhận Next.js).
-2. Environment Variables:
+| | Cách A — cả 2 trên Render (**khuyến nghị**) | Cách B — agent Render, web Netlify |
+| --- | --- | --- |
+| Cấu hình | `render.yaml` ở gốc repo (Blueprint) | `render.yaml` cho agent + `netlify.toml` cho web |
+| Đã kiểm nghiệm | Mô phỏng đúng biến môi trường Render, smoke đạt (29/11) | Chưa build thử trên Netlify |
+| Gói free | Web và agent đều ngủ sau 15 phút không dùng; mở lại chờ khoảng 1 phút | Web không ngủ; agent vẫn ngủ như cách A |
+
+### Cách A — Render Blueprint (1 lần bấm cho cả 2 service)
+
+1. Push code lên GitHub (cần có `render.yaml` trên nhánh `main`).
+2. Vào **dashboard.render.com** → đăng nhập bằng GitHub → **New → Blueprint** → chọn repo → Render đọc `render.yaml` và hiện 2 service: `momo-agent`, `momo-web`.
+3. Render hỏi giá trị cho `AGENT_URL` (biến duy nhất phải điền tay). URL của agent là `https://momo-agent.onrender.com`. Nếu tên này đã có người dùng, Render thêm hậu tố, ví dụ `https://momo-agent-x1y2.onrender.com`. Chưa chắc thì điền tạm, sau khi Apply xem URL thật ở trang service `momo-agent`, rồi sửa ở `momo-web` → **Environment** → **Save, rebuild, and deploy**.
+4. Bấm **Apply**. Build lần đầu mất khoảng 5–10 phút.
+5. Kiểm tra:
+   - `https://<agent>.onrender.com/health` → `"status":"ok"`, `"auth_enabled":true`, `"catalog_count"` > 0.
+   - `https://<web>.onrender.com/api/health` → `"status":"ok"`, `checks.agent.ok: true`.
+
+Những gì `render.yaml` đã lo sẵn, không cần làm tay:
+- `AGENT_API_KEY` do Render tự sinh ở agent và tự chép sang web (`fromService`), nên không phải gửi key qua chat.
+- Link ảnh outfit: agent tự lấy `RENDER_EXTERNAL_URL` do Render cấp làm `PUBLIC_BASE_URL`.
+- Region Singapore (gần VN nhất). Mỗi lần push lên `main` tự deploy lại, và chỉ deploy service có file thay đổi (`buildFilter`).
+- Health check của web là `/`, **không** phải `/api/health`. Lý do: `/api/health` trả 503 khi agent đang ngủ, Render sẽ tưởng web hỏng rồi khởi động lại liên tục.
+
+### Cách B — web trên Netlify
+
+1. Làm bước 1–4 ở cách A nhưng chỉ cần service `momo-agent` (xóa `momo-web` khỏi Blueprint lúc Apply, hoặc tạo tay: **New → Web Service** → repo → Language **Docker** → Dockerfile Path `services/agent/Dockerfile`, Docker Build Context `.`, Health Check Path `/health`, biến `AGENT_API_KEY` = chuỗi ngẫu nhiên dài).
+2. **app.netlify.com** → **Add new site → Import an existing project** → chọn repo. Netlify đọc `netlify.toml` (base `role-a-web`, Node 22) và tự cài adapter Next.js.
+3. **Site configuration → Environment variables**:
    ```
    AGENT_MODE=http
-   AGENT_URL=https://<agent>.up.railway.app
-   AGENT_API_KEY=<cùng chuỗi ở Railway>
    OUTFIT_MODE=http
+   AGENT_URL=https://<agent>.onrender.com
+   AGENT_API_KEY=<copy từ Render → momo-agent → Environment>
+   AGENT_TIMEOUT_MS=60000
    ```
-3. Deploy. Từ đây mỗi lần push lên `main` sẽ tự deploy, mỗi PR có một URL preview riêng để cả đội thử.
+4. **Deploys → Trigger deploy**. Biến `NEXT_PUBLIC_*` được nhúng lúc build, nên mỗi lần đổi biến phải build lại.
 
-**Bước 3 — Kiểm nghiệm:**
+> ⚠ Cách B chưa được build thử. Hai điểm cần xem nếu lỗi: Next.js 16 với `cacheComponents` trên adapter của Netlify, và chat SSE bị cắt nếu vượt giới hạn thời gian của Netlify Functions.
+
+### Kiểm nghiệm (cả 2 cách)
+
 ```bash
-cd role-a-web && BASE_URL=https://<web>.vercel.app node scripts/smoke.mjs
+cd role-a-web && BASE_URL=https://<web> node scripts/smoke.mjs
 ```
-Hoặc chạy GitHub Actions → **"Smoke test URL đã deploy"** → nhập URL. Kết quả hiện ngay trong trang tóm tắt của lần chạy.
+Hoặc chạy GitHub Actions → **"Smoke test URL đã deploy"** → nhập URL. Kết quả hiện ngay trong trang tóm tắt của lần chạy. Nếu agent đang ngủ, mở `https://<agent>.onrender.com/health` trước một lần để đánh thức rồi mới chạy smoke.
 
-> Ở giai đoạn này **chưa có đăng nhập thật**: đăng nhập dev bị tắt ở production. Khách dùng được đầy đủ trong giới hạn 10 lượt tìm/ngày. Quota đếm trong bộ nhớ nên **chưa chính xác** khi Vercel chạy nhiều instance; giai đoạn 3 sẽ sửa.
+> Ở giai đoạn này **chưa có đăng nhập thật**: đăng nhập dev bị tắt ở production. Khách dùng được đầy đủ trong giới hạn 10 lượt tìm/ngày. Quota đếm trong bộ nhớ, nên **chưa chính xác** khi chạy nhiều instance; giai đoạn 3 sẽ sửa.
 
-**Quay lui:** đặt lại `AGENT_MODE=mock` trên Vercel → web vẫn chạy với agent giả, kể cả khi Railway sập.
+**Trước buổi demo:** gói free làm lần mở đầu chậm khoảng 1 phút. Mở web và `/health` của agent khoảng 2 phút trước giờ demo. Hoặc bật monitor UptimeRobot ở giai đoạn 5, gọi 5 phút/lần, để giữ cả 2 service luôn thức.
+
+**Quay lui:** đặt lại `AGENT_MODE=mock` ở web rồi deploy lại → web vẫn chạy với agent giả, kể cả khi agent sập.
+
+**Vẫn dùng được Vercel + Railway:** `services/agent/railway.toml` và hướng dẫn trong `services/agent/README.md` mục 4 vẫn giữ nguyên. Các mục sau gọi chung là "web" và "agent", nên áp dụng cho nền tảng nào cũng được.
 
 ---
 
@@ -104,14 +129,14 @@ Hoặc chạy GitHub Actions → **"Smoke test URL đã deploy"** → nhập URL
 1. Tạo project `momo-prod` (và `momo-dev` nếu muốn tách) → SQL Editor → chạy lần lượt `supabase/migrations/001…`, `002…`, `003_web_accounts.sql`.
 2. **Authentication**:
    - Providers → bật **Email** (giữ "Confirm email") và **Google** (tạo OAuth Client trên Google Cloud Console).
-   - URL Configuration → Site URL `https://<web>.vercel.app`; Redirect URLs thêm `https://<web>.vercel.app/auth/callback` và `http://localhost:3000/auth/callback`.
-3. Vercel → thêm biến, rồi **Redeploy** (biến `NEXT_PUBLIC_*` được nhúng lúc build):
+   - URL Configuration → Site URL `https://<web>`; Redirect URLs thêm `https://<web>/auth/callback` và `http://localhost:3000/auth/callback`.
+3. Web (Render `momo-web` → Environment, hoặc Netlify → Environment variables) → thêm biến, rồi **deploy lại** (biến `NEXT_PUBLIC_*` được nhúng lúc build):
    ```
    NEXT_PUBLIC_SUPABASE_URL=…
    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=…
    SUPABASE_SERVICE_ROLE_KEY=…   # chỉ server — upload ảnh outfit
    ```
-4. Agent (Railway): điền Supabase theo README của B để kho sản phẩm chuyển từ SQLite sang Postgres.
+4. Agent: điền Supabase theo README của B để kho sản phẩm chuyển từ SQLite sang Postgres.
 
 **Kiểm nghiệm bằng tay (5 phút):**
 - [ ] Đăng nhập Google trên điện thoại → chat 1 câu → mở laptop, đăng nhập cùng tài khoản → lịch sử vẫn còn.
@@ -119,13 +144,13 @@ Hoặc chạy GitHub Actions → **"Smoke test URL đã deploy"** → nhập URL
 - [ ] Tạo tài khoản email → nhận mail xác minh → bấm link → vào thẳng Hồ sơ.
 - [ ] Tài khoản B không mở được `/c/<id>` của tài khoản A (RLS).
 
-**Quay lui:** xóa 3 biến Supabase trên Vercel → app quay về chế độ khách (lịch sử trên trình duyệt).
+**Quay lui:** xóa 3 biến Supabase ở web → app quay về chế độ khách (lịch sử trên trình duyệt).
 
 ---
 
 ## 5. Giai đoạn 3 — Quota và job dùng chung (Upstash)
 
-- Tạo Upstash Redis. Điền `UPSTASH_REDIS_REST_URL` và `UPSTASH_REDIS_REST_TOKEN` cho **cả Vercel lẫn Railway**. Trên Railway đặt thêm `JOB_STORE=upstash`: agent tự chạy 2 worker, và hỏi lại trạng thái render không bị 404.
+- Tạo Upstash Redis. Điền `UPSTASH_REDIS_REST_URL` và `UPSTASH_REDIS_REST_TOKEN` cho **cả web lẫn agent**. Ở agent đặt thêm `JOB_STORE=upstash`: agent tự chạy 2 worker, và hỏi lại trạng thái render không bị 404.
 - **Kiểm nghiệm:** chạy smoke test 2 lần liên tiếp bằng cùng một cookie khách → ở lượt tìm thứ 11 phải nhận 429 `GUEST_QUOTA`, dù request rơi vào instance nào.
 - **Quay lui:** xóa 2 biến → quota đếm trong bộ nhớ. Lỗi Redis thì hệ thống tự cho qua (fail-open), demo không sập.
 
@@ -135,7 +160,7 @@ Hoặc chạy GitHub Actions → **"Smoke test URL đã deploy"** → nhập URL
 
 | Bật | Ở đâu | Kiểm nghiệm |
 | --- | --- | --- |
-| Gemini cho hiểu ý định + tóm tắt (B6) | Railway: `GEMINI_API_KEY` (+ model theo README của B) | `eval/eval_queries.json`: 30 câu, tiêu chí ≥ 8/10 kết quả đầu đúng loại (B14) |
+| Gemini cho hiểu ý định + tóm tắt (B6) | Agent: `GEMINI_API_KEY` (+ model theo README của B) | `eval/eval_queries.json`: 30 câu, tiêu chí ≥ 8/10 kết quả đầu đúng loại (B14) |
 | Vision tách món (C4) | `VISION_PROVIDER=gemini`, `GEMINI_VISION_MODEL` | `eval_decompose`: 5/5 ảnh |
 | Render hình nhân (C8) | `RENDER_PROVIDERS=nano_banana,fashn`, `GEMINI_IMAGE_MODEL`, `FASHN_API_KEY` | `benchmark_render --runs 1`: ≤ 40 giây |
 
@@ -184,7 +209,7 @@ Smoke test **không** chạy luồng render trên production (`SMOKE_OUTFIT` m�
 
 ## 9. Phát triển tính năng mới mà không làm hỏng bản đang chạy
 
-1. **Làm trên nhánh** → mở PR → CI chạy typecheck, lint, test, build và **e2e `./run-local.sh --smoke`** → Vercel cho URL preview → cả đội thử trên điện thoại → merge.
+1. **Làm trên nhánh** → mở PR → CI chạy typecheck, lint, test, build và **e2e `./run-local.sh --smoke`** → URL preview nếu nền tảng có (Netlify: Deploy Preview; Render: PR Preview, tùy gói) → cả đội thử trên điện thoại → merge.
 2. **Tính năng chưa xong thì giấu sau công tắc** (biến môi trường hoặc kiểm tra cấu hình), không để dở dang trên `main`.
 3. **Đổi hợp đồng API**:
    - B cập nhật `contracts/openapi.yaml` **và** `contracts/mock_responses.json` trong cùng PR.
@@ -201,8 +226,8 @@ Smoke test **không** chạy luồng render trên production (`SMOKE_OUTFIT` m�
 ## 10. Việc cần làm ngay (theo thứ tự)
 
 1. [ ] Cả đội chạy `./run-local.sh` trên máy mình. Ai không chạy được thì báo lỗi kèm log (`$TMPDIR/momo-run-logs/`).
-2. [ ] B: deploy agent lên Railway (giai đoạn 1, bước 1), gửi URL và `AGENT_API_KEY` cho A qua kênh riêng.
-3. [ ] A: deploy web lên Vercel (giai đoạn 1, bước 2) → chạy smoke → gửi URL cho cả đội.
+2. [ ] A hoặc B: deploy cả hệ thống lên Render bằng `render.yaml` (giai đoạn 1, cách A). Key do Render tự sinh, không cần gửi qua chat.
+3. [ ] Chạy smoke vào URL web → gửi URL cho cả đội.
 4. [ ] A: tạo Supabase, chạy 3 migration, bật Google (giai đoạn 2).
 5. [ ] Kiểm tra `.gitignore` gốc đã chặn `.venv/`, `.data/`, `__pycache__/` và `.env*` (trừ `.env.example`). Hiện repo đang có file `__pycache__` của Python bị commit; `role-a-web/.gitignore` đã chặn `node_modules/`, `.next/`, `.env*`.
 6. [ ] B quyết các điểm hợp đồng mở (06 §9): hỏi lại khi thiếu giới tính, `min_rating`/`min_sold`, nội dung `why_recommended`.
