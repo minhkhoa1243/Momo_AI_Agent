@@ -50,7 +50,10 @@ def test_full_flow(client):
     man = client.get("/v1/mannequins/match", params={"gender": "male", "height_cm": 170, "weight_kg": 62}).json()
     assert man["id"] == "male_medium_regular"
 
-    start = client.post("/v1/outfit/render", json={"combo_id": combos[0]["id"], "mannequin_id": man["id"]})
+    start = client.post(
+        "/v1/outfit/render",
+        json={"combo_id": combos[0]["id"], "combo": combos[0], "mannequin_id": man["id"]},
+    )
     assert start.status_code == 202, start.text
     rid = start.json()["render_id"]
     assert start.json()["fallback_flatlay_url"]

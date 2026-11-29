@@ -189,7 +189,10 @@ paths:
                 seed: { type: integer, nullable: true }
       responses:
         "200":
-          description: 3–4 combo kèm điểm, lý do tiếng Việt, flatlay_url và tổng giá mua thêm
+          description: Combo kèm điểm, lý do, ảnh flat-lay và tiền mua thêm
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OutfitComposeResponse" }
 
   /v1/outfit/render:
     post:
@@ -298,6 +301,49 @@ components:
       description: Shared AGENT_API_KEY (required when configured on cloud; open in local dev)
 
   schemas:
+    OutfitComposeResponse:
+      type: object
+      required: [combos, relaxed_constraints, latency_ms]
+      properties:
+        combos:
+          type: array
+          items: { $ref: "#/components/schemas/OutfitCombo" }
+        relaxed_constraints: { type: array, items: { type: string } }
+        latency_ms: { type: number }
+        trace: { type: array, items: { type: object } }
+
+    OutfitCombo:
+      type: object
+      required: [id, items, total_price, within_budget, score, reason]
+      properties:
+        id: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            required: [slot, locked, owned]
+            properties:
+              slot: { type: string, enum: [tops, bottoms, outerwear, dresses, shoes, bags, accessories] }
+              locked: { type: boolean }
+              owned: { type: boolean }
+              source_item: { type: object }
+              product: { type: object }
+        total_price:
+          type: integer
+          readOnly: true
+          description: Tiền mua thêm (VNĐ) gồm các sản phẩm chưa khóa và chưa có. Dùng cùng số tiền này để kiểm tra ngân sách.
+        within_budget: { type: boolean }
+        score:
+          type: object
+          required: [color, formality, occasion, total]
+          properties:
+            color: { type: number }
+            formality: { type: number }
+            occasion: { type: number }
+            total: { type: number }
+        reason: { type: string }
+        flatlay_url: { type: string }
+
     ChipType:
       type: string
       enum: [cheapest, premium, top_rated, best_selling]
