@@ -121,18 +121,10 @@ async def run_sync(
         collected.extend(apify_items)
         logger.info("Loaded %d items from Apify Shopee dataset.", len(apify_items))
 
-<<<<<<< HEAD
     # Compute 768-dim text embeddings with the configured backend (EMBEDDING_PROVIDER, default = chat provider).
     # Query-time embeddings use the same `llm.embed_text`, so catalog and query vectors share one space.
-    if repo.name == "supabase" and llm.embedding_backend is not None:
-=======
-    # Store vectors for hybrid retrieval. Cloud pgvector uses its configured 768d models;
-    # local SQLite accepts vectors from any configured embedding provider.
-    should_embed = (repo.name == "supabase" and llm.name in {"gemini", "openai"}) or (
-        repo.name == "sqlite" and llm.name in {"gemini", "openai", "ollama", "hybrid"}
-    )
-    if should_embed:
->>>>>>> f7100dddb3bff14c2ce88ab04e809e0a1a128f6e
+    # Supabase pgvector and local SQLite both store the vectors for hybrid retrieval.
+    if repo.name in {"supabase", "sqlite"} and llm.embedding_backend is not None:
         for p in collected:
             if p.text_embedding is None:
                 p.text_embedding = await llm.embed_text(f"{p.title} {p.brand or ''} {p.category}")

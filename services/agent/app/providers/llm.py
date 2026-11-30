@@ -709,6 +709,11 @@ class HybridLLMRouter(LLMProvider):
                 return vec
         return await self.local.embed_text(text)
 
+    @property
+    def embedding_backend(self) -> str | None:
+        cloud = self.cloud.embedding_backend if self.cloud is not None else None
+        return cloud or self.local.embedding_backend
+
 
 class EmbeddingOverrideProvider(LLMProvider):
     """
@@ -887,6 +892,10 @@ class FallbackCloudLLMRouter(LLMProvider):
                 return vec
         return await self.fallback.embed_text(text)
 
+    @property
+    def embedding_backend(self) -> str | None:
+        return self.primary.embedding_backend or self.fallback.embedding_backend
+
 
 def _try_build_cloud_llm(settings: Settings) -> LLMProvider | None:
     openai = _try_build_openai(settings)
@@ -954,11 +963,8 @@ def build_llm_provider(settings: Settings) -> LLMProvider:
 
 # Export json helper for tests/debugging
 __all__ = [
-<<<<<<< HEAD
     "EmbeddingOverrideProvider",
-=======
     "FallbackCloudLLMRouter",
->>>>>>> f7100dddb3bff14c2ce88ab04e809e0a1a128f6e
     "GeminiProvider",
     "HybridLLMRouter",
     "LLMProvider",
