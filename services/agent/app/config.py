@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dimensions: int = 768
-    openai_timeout_seconds: float = 30.0
+    openai_timeout_seconds: float = 12.0
 
     # Supabase Postgres + pgvector (falls back to SQLite when empty)
     supabase_url: str = ""
