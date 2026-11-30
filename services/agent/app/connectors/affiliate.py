@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from app.connectors.base import BaseConnector
-from app.connectors.tiki import infer_category
+from app.connectors.normalizers import classify_fashion_title, infer_category
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
@@ -87,7 +87,8 @@ class ShopeeAffiliateConnector(BaseConnector):
             ext_id = str(n.get("itemId") or "")
             title = (n.get("productName") or "").strip()
             price = int(float(n.get("priceMin") or 0))
-            if not ext_id or not title or price <= 0:
+            category = classify_fashion_title(title)
+            if not ext_id or price <= 0 or not category or (intent.category and category != intent.category):
                 continue
             products.append(
                 Product(
@@ -95,7 +96,7 @@ class ShopeeAffiliateConnector(BaseConnector):
                     source=ProductSource.SHOPEE,
                     external_id=ext_id,
                     title=title,
-                    category=infer_category(title, fallback=intent.category or "tops"),
+                    category=category,
                     price=price,
                     rating=float(n.get("ratingStar")) if n.get("ratingStar") else None,
                     rating_count=0,
@@ -178,7 +179,8 @@ class AccesstradeTikTokConnector(BaseConnector):
             ext_id = str(raw.get("product_id") or raw.get("id") or "")
             title = (raw.get("product_name") or raw.get("name") or "").strip()
             price = int(float(raw.get("price") or 0))
-            if not ext_id or not title or price <= 0:
+            category = classify_fashion_title(title)
+            if not ext_id or price <= 0 or not category or (intent.category and category != intent.category):
                 continue
             products.append(
                 Product(
@@ -186,7 +188,7 @@ class AccesstradeTikTokConnector(BaseConnector):
                     source=ProductSource.TIKTOK_SHOP,
                     external_id=ext_id,
                     title=title,
-                    category=infer_category(title, fallback=intent.category or "tops"),
+                    category=category,
                     price=price,
                     rating=float(raw.get("rating")) if raw.get("rating") else None,
                     sold_count=int(raw.get("sold_count") or 0),

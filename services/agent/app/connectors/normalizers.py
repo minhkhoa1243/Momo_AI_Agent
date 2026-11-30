@@ -302,6 +302,11 @@ def infer_category(text: str, fallback: str = "tops") -> str:
             " jorts ",
             " short ",
             " shorts ",
+            " culottes ",
+            " sweatpants ",
+            " sweatshorts ",
+            " boxer ",
+            " briefs ",
         )
     ):
         return "bottoms"
@@ -341,6 +346,12 @@ def infer_category(text: str, fallback: str = "tops") -> str:
             " vi da ",
             " vi nam ",
             " vi nu ",
+            " vi dung the ",
+            " vi cam tay ",
+            " vi card ",
+            " wallet ",
+            " wallets ",
+            " cap da ",
             " clutch ",
             " crossbody ",
             " bowler ",
@@ -367,6 +378,9 @@ def infer_category(text: str, fallback: str = "tops") -> str:
             " longsleeve ",
             " croptop ",
             " top ",
+            " jersey ",
+            " tanktop ",
+            " bra ",
         )
     ):
         return "tops"
@@ -389,10 +403,32 @@ def infer_category(text: str, fallback: str = "tops") -> str:
             " vo ",
             " tat ",
             " socks ",
+            " gang tay ",
+            " khau trang ",
         )
     ):
         return "accessories"
     return fallback
+
+
+NON_FASHION_TITLE = re.compile(
+    r"\b(?:sua rua mat|sua uong|sua tuoi|len men|nuoc hoa|my pham|kem duong|dung dich ve sinh|"
+    r"dau goi|prozyme|men tieu hoa|thuc an cho ca|dien thoai|op lung|"
+    r"face wash|cleanser|shampoo|fish food|phone case)\b"
+)
+
+
+def classify_fashion_title(title: str) -> str | None:
+    """Require evidence from the product itself before showing it in fashion search."""
+    text = _pad_ascii(title)
+    if NON_FASHION_TITLE.search(text) or text.startswith((" sach ", " book ", " yakult ")):
+        return None
+    # Words describing appearance and products can fold to the same Vietnamese token.
+    if not re.search(r"\bdép\b", title, re.IGNORECASE) and not text.startswith(" dep "):
+        text = text.replace(" dep ", " ")
+    if re.search(r"\b(?:so mi|shirts?)\b", text):
+        text = text.replace(" oxford ", " ").replace(" dress shirt ", " shirt ")
+    return infer_category(text, fallback="") or None
 
 
 def infer_gender(text: str, default: str = "unisex") -> str:

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from asyncio import run
 
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.jobs.seed_demo import get_demo_products
 from app.main import create_app
+from app.schemas.product import ProductSource
 
 
 def _make_client(tmp_path) -> TestClient:
@@ -110,3 +113,49 @@ def test_sse_chat_stream_and_clarify_branch(tmp_path):
         assert metrics["metrics"]["counts"]["search"] >= 1
         assert metrics["metrics"]["counts"]["click_out"] >= 1
         assert isinstance(json.dumps(metrics), str)
+
+
+def test_dress_search_keeps_scope_after_replying_to_a_legacy_chip(tmp_path):
+    q = "Red party dress under 1 million"
+    with _make_client(tmp_path) as client:
+        product = get_demo_products()[0]
+        dress = product.model_copy(
+            update={
+                "id": "tiki:scope-dress",
+                "source": ProductSource.TIKI,
+                "external_id": "scope-dress",
+                "title": "Red party dress",
+                "category": "dresses",
+                "attributes": {"gender": "female", "color": "red"},
+                "price": 450000,
+            }
+        )
+        unrelated = dress.model_copy(
+            update={
+                "id": "tiki:scope-cleanser",
+                "external_id": "scope-cleanser",
+                "title": "Sữa Rửa Mặt NIVEA MEN Red",
+                "attributes": {"gender": "male", "color": "red"},
+                "price": 67000,
+            }
+        )
+        run(client.app.state.container.repo.upsert_products([dress, unrelated]))
+        search = client.post("/v1/search", json={"query": q, "locale": "en"}).json()
+        assert search["intent"]["price_max"] == 1000000
+        assert dress.id in {p["id"] for p in search["items"]}
+        assert unrelated.id not in {p["id"] for p in search["items"]}
+
+        previous = {**search["intent"], "price_max": None, "needs_clarification": True}
+        reply = client.post(
+            "/v1/chat/stream",
+            json={"message": "Men · under 500k", "locale": "en", "previous_intent": previous},
+        )
+        events = {
+            lines[0].removeprefix("event: "): json.loads(lines[1].removeprefix("data: "))
+            for block in reply.text.strip().split("\n\n")
+            if len(lines := block.splitlines()) >= 2
+        }
+        assert events["intent"]["category"] == "dresses"
+        assert events["intent"]["price_max"] == 500000
+        assert events["products"]["items"] == []
+        assert "done" in events
