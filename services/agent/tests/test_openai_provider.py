@@ -15,9 +15,13 @@ from app.main import create_app
 from app.outfit.config import OutfitSettings
 from app.outfit.providers.vision import OpenAIVision, build_vision
 from app.providers.llm import (
+    FallbackCloudLLMRouter,
+    GeminiProvider,
+    LLMProvider,
     LocalHeuristicProvider,
     OllamaProvider,
     OpenAIProvider,
+    TokenUsage,
     build_llm_provider,
 )
 
@@ -114,8 +118,10 @@ def test_provider_priority_openai_over_gemini_and_heuristic():
         gemini_api_key=FAKE_TOKEN,
     )
     provider = build_llm_provider(s_both)
-    assert isinstance(provider, OpenAIProvider)
-    assert provider.name == "openai"
+    assert isinstance(provider, FallbackCloudLLMRouter)
+    assert isinstance(provider.primary, OpenAIProvider)
+    assert isinstance(provider.fallback, GeminiProvider)
+    assert provider.name == "openai+gemini"
 
     s_local = Settings(_env_file=None, llm_mode="full_local", openai_api_key=FAKE_TOKEN)
     assert isinstance(build_llm_provider(s_local), OllamaProvider)
@@ -240,3 +246,61 @@ def test_health_reports_openai_provider(tmp_path):
         assert data["llm_provider"] == "openai"
         assert data["openai_enabled"] is True
         assert data["outfit"]["vision"] == "openai"
+
+
+def test_fallback_cloud_router_circuit_breaker():
+    class _DeadPrimary(LLMProvider):
+        name = "openai"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            self.calls += 1
+            return None, TokenUsage(model="dead")
+
+        async def generate_text(self, prompt, system_instruction="", temperature=0.3):
+            self.calls += 1
+            return None, TokenUsage(model="dead")
+
+        async def embed_text(self, text: str):
+            self.calls += 1
+            return None
+
+    class _HealthyFallback(LLMProvider):
+        name = "gemini"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            self.calls += 1
+            return response_model(ok=True, category="outerwear"), TokenUsage(model="gemini")
+
+        async def generate_text(self, prompt, system_instruction="", temperature=0.3):
+            self.calls += 1
+            return "OK from Gemini", TokenUsage(model="gemini")
+
+        async def embed_text(self, text: str):
+            self.calls += 1
+            return [0.1] * 8
+
+    primary = _DeadPrimary()
+    fallback = _HealthyFallback()
+    router = FallbackCloudLLMRouter(primary=primary, fallback=fallback, cooldown_seconds=60.0)
+
+    # First call tries primary, fails, trips circuit breaker, and falls back to Gemini
+    text1, _ = asyncio.run(router.generate_text("hello"))
+    assert text1 == "OK from Gemini"
+    assert primary.calls == 1
+    assert fallback.calls == 1
+
+    # Second call skips dead primary completely (0 wasted latency)
+    parsed, _ = asyncio.run(router.generate_structured("bomber", _SampleIntent))
+    assert parsed is not None and parsed.category == "outerwear"
+    assert primary.calls == 1
+    assert fallback.calls == 2
+
+    # Embeddings also fall back cleanly
+    vec = asyncio.run(router.embed_text("bomber"))
+    assert vec == [0.1] * 8

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SearchLine } from "./SearchLine";
 import type { OutfitItemData } from "./types";
 
@@ -21,6 +21,7 @@ export function InsertGapLine({
   onRemoteSearch,
   onPick
 }: InsertGapLineProps) {
+  const zoneRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState("");
@@ -29,6 +30,19 @@ export function InsertGapLine({
   const [isSearching, setIsSearching] = useState(false);
 
   const isOpen = hovered || focused;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onOutside = (e: PointerEvent) => {
+      if (!zoneRef.current?.contains(e.target as Node)) {
+        setHovered(false);
+        setFocused(false);
+        setPreviewItem(null);
+      }
+    };
+    document.addEventListener("pointerdown", onOutside);
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [isOpen]);
   const localRecs = getRecommendations(query);
 
   useEffect(() => {
@@ -71,21 +85,31 @@ export function InsertGapLine({
 
   return (
     <div
+      ref={zoneRef}
       className={`insert-zone insert-zone--${align} ${isOpen ? "insert-zone--open" : ""}`}
       data-insert={id}
-      onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
         setHovered(false);
         setPreviewItem(null);
       }}
     >
-      <div className="insert-hairline" aria-hidden="true">
+      <div
+        className="insert-hairline"
+        aria-hidden="true"
+        onMouseEnter={() => setHovered(true)}
+        onClick={() => setHovered((v) => !v)}
+      >
         <span className="insert-line-left" />
         <span className="insert-dot" />
         <span className="insert-line-right" />
       </div>
 
-      <div className="insert-popover">
+      <div
+        className="insert-popover"
+        onMouseEnter={() => {
+          if (isOpen) setHovered(true);
+        }}
+      >
         <div className="insert-popover-row">
           <div className={`insert-preview ${previewItem ? "insert-preview--visible" : ""}`}>
             {previewItem && (

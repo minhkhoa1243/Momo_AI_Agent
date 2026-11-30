@@ -62,10 +62,15 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     repo = build_catalog_repository(cfg)
     obs = ObservabilityService(cfg, repo)
 
+    is_cloud_runtime = cfg.app_env.lower() in {"production", "cloud"}
+    # When running in production/cloud without Supabase, automatically enable live Tiki search
+    # so users still get real products, real images, and real links instead of placeholder SQLite demo cards.
+    auto_live_tiki = cfg.enable_live_tiki or (is_cloud_runtime and repo.name != "supabase")
+
     # Non-Affiliate-First Real-Time Connectors
     connectors: list[BaseConnector] = [
         IndexedCatalogConnector(repo=repo, llm=llm),
-        TikiPublicConnector(enabled=cfg.enable_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
+        TikiPublicConnector(enabled=auto_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
         WooCommerceStoreConnector(
             enabled_live=cfg.enable_live_woocommerce,
             timeout_seconds=cfg.source_timeout_seconds,
@@ -75,6 +80,10 @@ def build_container(settings: Settings | None = None) -> AppContainer:
             timeout_seconds=cfg.source_timeout_seconds,
         ),
     ]
+
+    fallback_connectors: list[BaseConnector] = []
+    if is_cloud_runtime:
+        fallback_connectors.append(TikiPublicConnector(enabled=True, timeout_seconds=cfg.source_timeout_seconds))
 
     # Legacy Affiliate Connectors — disabled by default unless explicitly opted in
     if cfg.enable_affiliate_connectors:
@@ -109,6 +118,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         cache=cache,
         timeout_seconds=cfg.source_timeout_seconds,
         cache_ttl_seconds=cfg.search_cache_ttl_seconds,
+        fallback_connectors=fallback_connectors,
     )
     ranking_engine = RankingEngine()
     orchestrator = AgentOrchestrator(

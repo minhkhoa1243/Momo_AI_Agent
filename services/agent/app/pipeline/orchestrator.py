@@ -8,6 +8,7 @@ from typing import Any
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.pipeline.price_compare import group_and_compare_prices
+from app.pipeline.product_rag import ProductRAG
 from app.pipeline.ranking import RankingEngine
 from app.providers.database import CatalogRepository
 from app.providers.llm import LLMProvider, TokenUsage
@@ -48,6 +49,7 @@ class AgentOrchestrator:
         self._ranking = ranking_engine
         self._repo = repo
         self._llm = llm
+        self._rag = ProductRAG(llm)
         self._obs = observability
 
     async def _execute_search_with_relaxation(
@@ -77,6 +79,12 @@ class AgentOrchestrator:
             res = await self._search.search(relaxed_intent)
             cards = self._ranking.rank(res.products, relaxed_intent, sort_by=sort_by)
 
+        # When real live products (non-placeholder images) are available alongside SQLite demo cards,
+        # prefer real products so placeholder demo cards don't crowd out real photos/links.
+        real_cards = [c for c in cards if c.images and not all("placehold.co" in str(u) for u in c.images)]
+        if real_cards and len(real_cards) < len(cards):
+            cards = real_cards
+
         if group_by_product and cards:
             img_embeddings = {p.id: p.image_embedding for p in res.products if p.image_embedding}
             cards, groups = group_and_compare_prices(cards, image_embeddings=img_embeddings or None)
@@ -92,52 +100,9 @@ class AgentOrchestrator:
         relaxed: list[str],
         failed_sources: list[str],
     ) -> tuple[str, TokenUsage]:
-        if not cards:
-            if intent.locale == "en":
-                return (
-                    "No matching products were found right now. Try broadening your price range or keywords.",
-                    TokenUsage(),
-                )
-            return (
-                "Hiện chưa tìm thấy món khớp hoàn toàn. Bạn thử nới khoảng giá hoặc bỏ bớt tiêu chí lọc nhé.",
-                TokenUsage(),
-            )
-
-        # Optionally let Gemini craft a natural 1-2 sentence lead-in without inventing prices/URLs
-        safe_facts = [
-            {"title": c.title, "source": c.source.value, "price": c.price, "rating": c.rating} for c in cards[:3]
-        ]
-        prompt = (
-            f"Write a concise 1-2 sentence shopping assistant summary in {'English' if intent.locale == 'en' else 'Vietnamese'}.\n"
-            f"User query: {intent.raw_query}\n"
-            f"Found total: {len(cards)} products.\n"
-            f"Top 3 verified items (DO NOT alter any number): {json.dumps(safe_facts, ensure_ascii=False)}\n"
-            f"Relaxed constraints: {relaxed}\n"
-            f"Failed sources: {failed_sources}\n"
-        )
-        llm_text, usage = await self._llm.generate_text(
-            prompt=prompt,
-            system_instruction="Be concise, helpful, and NEVER invent prices, ratings, or links not in the verified items.",
-            temperature=0.3,
-        )
-        if llm_text:
-            return llm_text, usage
-
-        # Deterministic clean summary fallback (local mode)
-        sources = sorted({c.source.value for c in cards})
-        top = cards[0]
-        top_price = f"{top.price:,}đ".replace(",", ".")
-        if intent.locale == "en":
-            summary = (
-                f"Found {len(cards)} matching items across {', '.join(sources)}. Top pick: {top.title} ({top_price})."
-            )
-        else:
-            summary = f"Mình tìm được {len(cards)} sản phẩm phù hợp nhất từ {', '.join(sources)}. Gợi ý nổi bật: {top.title} ({top_price})."
-        if relaxed:
-            summary += f" (Đã tự động nới tiêu chí: {', '.join(relaxed)}.)"
-        if failed_sources:
-            summary += f" Lưu ý: nguồn {', '.join(failed_sources)} phản hồi chậm nên tạm bỏ qua."
-        return summary, usage
+        # RAG: retrieve verified cards, generate a constrained narrative, then render all
+        # product facts deterministically from those same cards to prevent summary/card drift.
+        return await self._rag.summarize(intent, cards, relaxed, failed_sources)
 
     async def stream_chat(self, req: ChatStreamRequest) -> AsyncGenerator[str, None]:
         t0 = time.perf_counter()

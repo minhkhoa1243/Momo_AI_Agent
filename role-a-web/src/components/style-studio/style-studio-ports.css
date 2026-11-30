@@ -337,6 +337,21 @@
   opacity: 0.72;
 }
 
+@media (max-width: 720px) {
+  .momo-style-studio .studio-assistant-pill {
+    height: 36px;
+    padding: 0 12px;
+    gap: 6px;
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+  }
+  .momo-style-studio .studio-assistant {
+    width: min(340px, calc(100vw - 24px));
+    max-height: min(60dvh, 440px);
+    padding: 12px 13px;
+  }
+}
+
 /* ---------- Vỏ chung (thanh tab cố định + nền boutique ở layout gốc) ----------
  * Studio không còn topbar riêng: nằm dưới thanh tab chung, nền trong suốt để thấy nền boutique dùng chung
  * (cùng ảnh store-backdrop-3d) → chuyển tab Chat ↔ Studio là chuyển "khu" trong cùng một cửa hàng. */

@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     # Gemini API (google-genai)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     # Review #5: text-embedding-004 is deprecated; use gemini-embedding-001 with MRL 768 dims.
     gemini_embedding_model: str = "gemini-embedding-001"
     gemini_embedding_dimensions: int = 768
@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dimensions: int = 768
-    openai_timeout_seconds: float = 30.0
+    openai_timeout_seconds: float = 12.0
 
     # Text-embedding backend, independent of the chat/vision provider:
     # auto (same provider as chat) | gemini | openai | ollama | none.

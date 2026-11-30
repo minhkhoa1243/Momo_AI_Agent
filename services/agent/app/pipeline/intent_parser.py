@@ -18,7 +18,7 @@ Rules:
 4. Map chips:
    - cheapest: 'rẻ thôi', 'tiết kiệm', 'giá rẻ', 'cheap'
    - premium: 'cao cấp', 'xịn', 'hàng hiệu', 'chính hãng', 'premium'
-   - top_rated: 'đánh giá cao', 'review tốt', 'uy tín', 'top rated'
+   - top_rated: 'đánh giá cao', 'review tốt', 'uy tín', 'top rated', 'well reviewed', 'well rated', 'highly rated', 'good reviews'
    - best_selling: 'bán chạy', 'nhiều người mua', 'hot', 'best selling'
 5. Set needs_clarification=true ONLY when critical info (gender AND budget) is missing on a broad/vague request like 'đồ đi đám cưới' or 'áo khoác đi Đà Lạt'. Ask at most 1 concise question with 3-4 quick_replies.
 6. Treat a clarification reply ('Men · under 500k', 'Nữ') as updates to the previous search. Keep its product category and keywords unless the user names a new product.
@@ -65,7 +65,7 @@ COLOR_MAP: list[tuple[str, tuple[str, ...]]] = [
 MATERIAL_MAP: list[tuple[str, tuple[str, ...]]] = [
     ("cotton", ("cotton",)),
     ("linen", ("linen", "vai dui", "dui")),
-    ("denim", ("denim", "bo")),
+    ("denim", ("denim", "quan bo")),
     ("leather", ("da ", "da nam", "da nu", "leather")),
     ("fleece", ("ni bong", "ni")),
     ("wool", ("len", "wool")),
@@ -193,6 +193,10 @@ class IntentParser:
                 intent.price_max = rule_intent.price_max
             if rule_intent.price_min is not None:
                 intent.price_min = rule_intent.price_min
+            if rule_intent.chips:
+                merged_chips = list(dict.fromkeys([*intent.chips, *rule_intent.chips]))
+                intent = intent.model_copy(update={"chips": merged_chips})
+                intent = ParsedIntent.model_validate(intent.model_dump())
             if not intent.exclude_sources and rule_intent.exclude_sources:
                 intent.exclude_sources = rule_intent.exclude_sources
             if not intent.include_sources and rule_intent.include_sources:
@@ -221,10 +225,30 @@ class IntentParser:
         previous_intent: dict[str, Any] | None = None,
         profile: UserProfileContext | None = None,
     ) -> ParsedIntent:
-        norm = f" {normalize_vi(message)} "
+        norm_raw = normalize_vi(message)
+        norm_clean = re.sub(r"['’]s\b", "", norm_raw)
+        norm_clean = re.sub(r"[^\w\s-]+", " ", norm_clean)
+        norm_clean = re.sub(r"\s+", " ", norm_clean).strip()
+        norm = f" {norm_clean} "
         detected_locale = (
             "en"
-            if (locale == "en" or any(w in norm for w in (" under ", " men ", " women ", " jacket ", " sneaker ")))
+            if (
+                locale == "en"
+                or any(
+                    w in norm
+                    for w in (
+                        " under ",
+                        " men ",
+                        " women ",
+                        " jacket ",
+                        " sneaker ",
+                        " jeans ",
+                        " dress ",
+                        " shoes ",
+                        " shirt ",
+                    )
+                )
+            )
             else "vi"
         )
 
@@ -271,14 +295,14 @@ class IntentParser:
         # Color
         color = base.get("color")
         for canonical_color, patterns in COLOR_MAP:
-            if any(p in norm for p in patterns):
+            if any(re.search(rf"\b{re.escape(p.strip())}\b", norm) for p in patterns):
                 color = canonical_color
                 break
 
         # Material
         material = base.get("material")
         for mat, patterns in MATERIAL_MAP:
-            if any(p in norm for p in patterns):
+            if any(re.search(rf"\b{re.escape(p.strip())}\b", norm) for p in patterns):
                 material = mat
                 break
 
@@ -301,7 +325,22 @@ class IntentParser:
             chips.append(ChipType.CHEAPEST)
         if any(k in norm for k in ("cao cap", "xin", "hang hieu", "chinh hang", "premium", "luxury")):
             chips.append(ChipType.PREMIUM)
-        if any(k in norm for k in ("danh gia cao", "review tot", "uy tin", "top rated", "high rating")):
+        top_rated_text = norm.replace("-", " ")
+        if any(
+            k in top_rated_text
+            for k in (
+                "danh gia cao",
+                "review tot",
+                "uy tin",
+                "top rated",
+                "high rating",
+                "well reviewed",
+                "well rated",
+                "highly rated",
+                "good reviews",
+                "good review",
+            )
+        ):
             chips.append(ChipType.TOP_RATED)
         if any(k in norm for k in ("ban chay", "nhieu nguoi mua", "hot", "best selling", "bestseller")):
             chips.append(ChipType.BEST_SELLING)
@@ -333,7 +372,7 @@ class IntentParser:
         elif any(k in norm for k in ("di choi", "streetwear", "casual", "hen ho")):
             occasion = "casual"
 
-        # Keywords extraction (preserve core product nouns)
+        # Keywords extraction (preserve core product nouns, strip gender/color/fit/conversational filler)
         stopwords = {
             "tim",
             "giup",
@@ -370,26 +409,102 @@ class IntentParser:
             "hang",
             "chinh",
             "under",
+            "over",
+            "below",
             "million",
             "trieu",
             "top",
             "rated",
             "best",
             "selling",
+            "well",
+            "reviewed",
+            "reviews",
+            "good",
+            "highly",
+            "for",
+            "with",
+            "and",
+            "the",
+            "men",
+            "women",
+            "male",
+            "female",
+            "unisex",
+            "nam",
+            "nu",
+            "mau",
+            "black",
+            "white",
+            "red",
+            "blue",
+            "navy",
+            "grey",
+            "gray",
+            "beige",
+            "cream",
+            "brown",
+            "olive",
+            "green",
+            "pink",
+            "trang",
+            "xam",
+            "ghi",
+            "be",
+            "kem",
+            "nau",
+            "reu",
+            "hong",
+            "vang",
+            "straight",
+            "slim",
+            "regular",
+            "oversize",
+            "oversized",
+            "relaxed",
+            "nao",
+            "ok",
+            "okay",
+            "gi",
+            "sao",
+            "vay",
+            "nhi",
+            "nha",
+            "nhe",
+            "roi",
+            "duoc",
+            "chon",
+            "dep",
+            "hon",
+            "cai",
+            "co",
+            "which",
+            "one",
+            "hello",
+            "hi",
+            "hey",
+            "thanks",
         }
-        raw_tokens = [t for t in re.split(r"[\s,./!?]+", message.strip()) if t]
+        raw_tokens = [t for t in re.split(r"[\s,./!?-]+", re.sub(r"['’]s\b", "", message.strip())) if t]
         keywords_vi: list[str] = list(base.get("keywords_vi", [])) if is_refinement else []
         if not is_refinement:
             cleaned = [
                 t
                 for t in raw_tokens
-                if normalize_vi(t) not in stopwords and not re.match(r"^\d+(?:k|tr)?$", normalize_vi(t))
+                if normalize_vi(t).strip("'’-") not in stopwords
+                and not re.fullmatch(r"\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)?", normalize_vi(t))
             ]
             if cleaned:
                 keywords_vi.append(" ".join(cleaned[:5]))
             for tok in cleaned:
                 if len(tok) >= 3 and tok not in keywords_vi:
                     keywords_vi.append(tok)
+            if (
+                detected_locale == "en"
+                and any(w in norm for w in (" jean ", " jeans "))
+                and "quan jean" not in keywords_vi
+            ):
+                keywords_vi.append("quan jean")
 
         keywords_en: list[str] = list(base.get("keywords_en", [])) if is_refinement else []
         en_hints = {

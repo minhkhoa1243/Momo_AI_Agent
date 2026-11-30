@@ -5,6 +5,7 @@ import base64
 import json
 import logging
 import re
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -332,7 +333,7 @@ class GeminiProvider(LLMProvider):
             )
 
         try:
-            response = await asyncio.to_thread(_call)
+            response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=15.0)
             usage_meta = getattr(response, "usage_metadata", None)
             usage = TokenUsage(
                 input_tokens=getattr(usage_meta, "prompt_token_count", 0) or 0,
@@ -412,7 +413,7 @@ class GeminiProvider(LLMProvider):
             )
 
         try:
-            response = await asyncio.to_thread(_call)
+            response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=15.0)
             usage_meta = getattr(response, "usage_metadata", None)
             usage = TokenUsage(
                 input_tokens=getattr(usage_meta, "prompt_token_count", 0) or 0,
@@ -435,7 +436,7 @@ class GeminiProvider(LLMProvider):
             )
 
         try:
-            response = await asyncio.to_thread(_call)
+            response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=3.5)
             embeddings = getattr(response, "embeddings", None)
             if embeddings and len(embeddings) > 0:
                 return list(embeddings[0].values)
@@ -457,7 +458,7 @@ class OpenAIProvider(LLMProvider):
         base_url: str = "https://api.openai.com/v1",
         embedding_model: str = "text-embedding-3-small",
         embedding_dimensions: int = 768,
-        timeout_seconds: float = 30.0,
+        timeout_seconds: float = 12.0,
     ):
         self._api_key = api_key
         self._model = model
@@ -488,11 +489,13 @@ class OpenAIProvider(LLMProvider):
         # Only pass response_format on official OpenAI endpoint; third-party proxies often reject it.
         if json_mode and "api.openai.com" in self._base_url:
             body["response_format"] = {"type": "json_object"}
-        try:
+
+        async def _do_request() -> tuple[str | None, TokenUsage]:
             chunks: list[str] = []
             in_tok = 0
             out_tok = 0
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            http_timeout = httpx.Timeout(self._timeout, connect=min(5.0, self._timeout))
+            async with httpx.AsyncClient(timeout=http_timeout) as client:
                 async with client.stream(
                     "POST",
                     f"{self._base_url}/chat/completions",
@@ -534,6 +537,9 @@ class OpenAIProvider(LLMProvider):
                         out_tok = int(u.get("completion_tokens") or 0)
             text = "".join(chunks).strip()
             return text or None, TokenUsage(input_tokens=in_tok, output_tokens=out_tok, model=self._model)
+
+        try:
+            return await asyncio.wait_for(_do_request(), timeout=self._timeout)
         except Exception as exc:
             logger.warning(
                 "OpenAI chat failed for model=%s (%s: %s); falling back.",
@@ -613,8 +619,9 @@ class OpenAIProvider(LLMProvider):
         return await self._chat(messages=messages, temperature=temperature, json_mode=False)
 
     async def embed_text(self, text: str) -> list[float] | None:
+        embed_timeout = min(self._timeout, 3.0)
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=embed_timeout) as client:
                 resp = await client.post(
                     f"{self._base_url}/embeddings",
                     headers=self._headers(),
@@ -791,8 +798,102 @@ def _try_build_gemini(settings: Settings) -> GeminiProvider | None:
         return None
 
 
+class FallbackCloudLLMRouter(LLMProvider):
+    """
+    Resilient cloud LLM router (e.g. OpenAI primary -> Gemini fallback) with a short circuit breaker.
+    Prevents AGENT_TIMEOUT when an OpenAI-compatible proxy hangs, rate-limits, or rejects /embeddings.
+    """
+
+    def __init__(
+        self,
+        primary: LLMProvider,
+        fallback: LLMProvider,
+        cooldown_seconds: float = 300.0,
+    ):
+        self.primary = primary
+        self.fallback = fallback
+        self.name = f"{primary.name}+{fallback.name}"
+        self._cooldown = cooldown_seconds
+        self._primary_down_until = 0.0
+
+    def _primary_healthy(self) -> bool:
+        return time.monotonic() >= self._primary_down_until
+
+    def _trip_primary(self) -> None:
+        self._primary_down_until = time.monotonic() + self._cooldown
+        logger.warning(
+            "Primary cloud LLM '%s' failed; routing directly to '%s' for %.0fs.",
+            self.primary.name,
+            self.fallback.name,
+            self._cooldown,
+        )
+
+    async def generate_structured(
+        self,
+        prompt: str,
+        response_model: type[T],
+        system_instruction: str = "",
+        temperature: float = 0.1,
+    ) -> tuple[T | None, TokenUsage]:
+        if self._primary_healthy():
+            res, usage = await self.primary.generate_structured(
+                prompt, response_model, system_instruction=system_instruction, temperature=temperature
+            )
+            if res is not None:
+                return res, usage
+            self._trip_primary()
+        return await self.fallback.generate_structured(
+            prompt, response_model, system_instruction=system_instruction, temperature=temperature
+        )
+
+    async def generate_vision_structured(
+        self,
+        prompt: str,
+        images: list[bytes],
+        response_model: type[T],
+        system_instruction: str = "",
+        temperature: float = 0.1,
+    ) -> tuple[T | None, TokenUsage]:
+        if self._primary_healthy():
+            res, usage = await self.primary.generate_vision_structured(
+                prompt, images, response_model, system_instruction=system_instruction, temperature=temperature
+            )
+            if res is not None:
+                return res, usage
+            self._trip_primary()
+        return await self.fallback.generate_vision_structured(
+            prompt, images, response_model, system_instruction=system_instruction, temperature=temperature
+        )
+
+    async def generate_text(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> tuple[str | None, TokenUsage]:
+        if self._primary_healthy():
+            res, usage = await self.primary.generate_text(
+                prompt, system_instruction=system_instruction, temperature=temperature
+            )
+            if res is not None:
+                return res, usage
+            self._trip_primary()
+        return await self.fallback.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
+
+    async def embed_text(self, text: str) -> list[float] | None:
+        if self._primary_healthy():
+            vec = await self.primary.embed_text(text)
+            if vec is not None:
+                return vec
+        return await self.fallback.embed_text(text)
+
+
 def _try_build_cloud_llm(settings: Settings) -> LLMProvider | None:
-    return _try_build_openai(settings) or _try_build_gemini(settings)
+    openai = _try_build_openai(settings)
+    gemini = _try_build_gemini(settings)
+    if openai is not None and gemini is not None:
+        return FallbackCloudLLMRouter(primary=openai, fallback=gemini)
+    return openai or gemini
 
 
 def _build_ollama(settings: Settings) -> OllamaProvider:
@@ -853,7 +954,11 @@ def build_llm_provider(settings: Settings) -> LLMProvider:
 
 # Export json helper for tests/debugging
 __all__ = [
+<<<<<<< HEAD
     "EmbeddingOverrideProvider",
+=======
+    "FallbackCloudLLMRouter",
+>>>>>>> f7100dddb3bff14c2ce88ab04e809e0a1a128f6e
     "GeminiProvider",
     "HybridLLMRouter",
     "LLMProvider",

@@ -34,6 +34,7 @@ export function GarmentBackdropSlot({
   onInspectProduct,
   onRemove
 }: GarmentBackdropSlotProps) {
+  const slotRef = useRef<HTMLElement>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState("");
@@ -44,6 +45,19 @@ export function GarmentBackdropSlot({
   const dragRef = useRef<{ startX: number; startYaw: number } | null>(null);
 
   const isOpen = hovered || focused;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onOutside = (e: PointerEvent) => {
+      if (!slotRef.current?.contains(e.target as Node)) {
+        setHovered(false);
+        setFocused(false);
+        setPreviewItem(null);
+      }
+    };
+    document.addEventListener("pointerdown", onOutside);
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [isOpen]);
   const localRecs = getRecommendations(slot, query);
 
   useEffect(() => {
@@ -99,6 +113,7 @@ export function GarmentBackdropSlot({
 
   return (
     <article
+      ref={slotRef}
       className={[
         "garment",
         `garment--tile-${tileTier}`,
@@ -115,6 +130,11 @@ export function GarmentBackdropSlot({
       onMouseLeave={() => {
         setHovered(false);
         setPreviewItem(null);
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType === "touch" && !(e.target as HTMLElement).closest("button, a, input")) {
+          setHovered((v) => !v);
+        }
       }}
     >
       <div className="garment-backdrop-shadow" aria-hidden="true" />

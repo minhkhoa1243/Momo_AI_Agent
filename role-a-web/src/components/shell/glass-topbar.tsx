@@ -39,20 +39,47 @@ function TopbarWithPath() {
   return <Topbar pathname={pathname} />;
 }
 
+const ROOM_BACKDROPS = ["store-backdrop-3d", "chat-lounge-3d", "saved-wardrobe-3d", "login-entrance-3d"] as const;
+
+function usePreloadRoomBackdrops() {
+  useEffect(() => {
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+    const preload = () => {
+      const isDark = document.documentElement.classList.contains("dark");
+      const suffix = isDark ? "-dark.webp" : ".webp";
+      for (const name of ROOM_BACKDROPS) {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = `/blender-icons/${name}${suffix}`;
+        if (typeof img.decode === "function") void img.decode().catch(() => undefined);
+      }
+    };
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(preload, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(preload, 900);
+    return () => window.clearTimeout(timer);
+  }, []);
+}
+
 function Topbar({ pathname }: { pathname: string | null }) {
   const t = useTranslations("nav");
   const room: Room | null = pathname === null ? null : roomFor(pathname);
   const active = TABS.find((tab) => tab.id === room)?.id ?? null;
   const savedCount = useSavedCount();
+  usePreloadRoomBackdrops();
 
   return (
     <header className="momo-topbar">
-      <Link href="/" className="momo-brand" aria-label={t("home")}>
+      <Link href="/" prefetch className="momo-brand" aria-label={t("home")}>
         momo<span>style</span>
       </Link>
       <SlidingNav active={active}>
         {TABS.map((tab) => (
-          <Link key={tab.id} href={tab.href} data-tab={tab.id} className="momo-nav__item" aria-current={active === tab.id ? "page" : undefined}>
+          <Link key={tab.id} href={tab.href} prefetch data-tab={tab.id} className="momo-nav__item" aria-current={active === tab.id ? "page" : undefined}>
             {t(tab.id)}
             {tab.id === "saved" && savedCount > 0 && <span className="momo-nav__count">{savedCount}</span>}
           </Link>

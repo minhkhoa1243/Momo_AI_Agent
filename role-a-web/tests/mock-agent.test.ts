@@ -25,6 +25,14 @@ describe("hiểu ý định (mock)", () => {
     expect(clarify).toBeNull();
   });
 
+  it("parse query tiếng Anh well-reviewed và bỏ token giá/review khỏi keywords", () => {
+    const { intent } = parseIntent("Men’s bomber jacket under 500k, well reviewed", null, { locale: "en" });
+    expect(intent).toMatchObject({ category: "outerwear", gender: "male", price_max: 500000 });
+    expect(intent.chips).toContain("top_rated");
+    expect(intent.keywords).toEqual(["bomber", "jacket"]);
+    expect(parseIntent("men's bomber under 500k, well-reviewed", null, { locale: "en" }).intent.chips).toContain("top_rated");
+  });
+
   it("khoảng giá: 300k đến 600k, dưới 1 triệu", () => {
     expect(parsePrice("300k den 600k")).toEqual({ min: 300000, max: 600000 });
     expect(parsePrice("duoi 1 trieu")).toMatchObject({ max: 1_000_000 });
