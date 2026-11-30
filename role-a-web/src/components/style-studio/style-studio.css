@@ -1033,10 +1033,10 @@
     left: 50%;
     top: calc(100% - 4px);
     transform: translate(-50%, 0);
-    width: min(290px, 92%);
+    width: min(290px, calc(100vw - 36px));
     padding: 10px 14px;
     border-radius: 14px;
-    background: rgba(242, 244, 239, 0.88);
+    background: rgba(242, 244, 239, 0.92);
     backdrop-filter: blur(18px);
     opacity: 0;
     transition: opacity 0.2s ease;
@@ -1044,6 +1044,129 @@
 
 .momo-style-studio .garment-drawer--open {
     opacity: 1;
+  }
+}
+
+@media (max-width: 720px) {
+.momo-style-studio .look-stage {
+    padding: 8px 34px calc(10px + env(safe-area-inset-bottom));
+  }
+
+.momo-style-studio .canvas-heading {
+    margin-bottom: 4px;
+  }
+
+.momo-style-studio .canvas-heading h1 {
+    font-size: clamp(20px, 6.2vw, 26px);
+  }
+
+.momo-style-studio .edge-shuffle {
+    width: 28px;
+    height: 92px;
+    gap: 6px;
+  }
+
+.momo-style-studio .edge-shuffle:hover, .momo-style-studio .edge-shuffle:focus-visible {
+    width: 34px;
+  }
+
+.momo-style-studio .garment-center {
+    gap: 8px;
+  }
+
+.momo-style-studio .garment-snap-tile--top {
+    width: clamp(170px, 26vh, 260px);
+  }
+
+.momo-style-studio .garment-snap-tile--bottom {
+    width: clamp(150px, 22vh, 220px);
+  }
+
+.momo-style-studio .garment-snap-tile--shoes {
+    width: clamp(160px, 21vh, 230px);
+  }
+
+.momo-style-studio .garment-snap-tile--bag {
+    width: clamp(112px, 15vh, 165px);
+  }
+
+.momo-style-studio .side-left-rail {
+    left: 6px;
+    width: 112px;
+    height: 150px;
+  }
+
+.momo-style-studio .podium-turn-ring {
+    bottom: clamp(56px, 8vh, 88px);
+    width: min(340px, 84vw);
+    height: clamp(92px, 14vh, 132px);
+  }
+
+.momo-style-studio .item-rotator {
+    max-width: calc(100vw - 24px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 4px;
+    padding: 2px 5px;
+  }
+
+.momo-style-studio .item-rotator::-webkit-scrollbar {
+    display: none;
+  }
+
+.momo-style-studio .insert-popover {
+    width: min(320px, calc(100vw - 28px));
+    padding: 8px 12px;
+  }
+
+.momo-style-studio .insert-popover-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+.momo-style-studio .insert-preview {
+    display: none;
+  }
+
+.momo-style-studio .base-turntable {
+    width: 100%;
+    max-width: calc(100vw - 16px);
+    margin: 4px auto 0;
+  }
+
+.momo-style-studio .base-turntable__arc {
+    display: none;
+  }
+
+.momo-style-studio .base-turntable__controls {
+    max-width: calc(100vw - 20px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 4px;
+    padding: 4px 8px;
+  }
+
+.momo-style-studio .base-turntable__controls::-webkit-scrollbar {
+    display: none;
+  }
+
+.momo-style-studio .orbit-readout {
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    padding: 2px 4px;
+  }
+
+.momo-style-studio .side-switch__btn,
+.momo-style-studio .orbit-append-btn,
+.momo-style-studio .orbit-full3d-btn {
+    font-size: 9px;
+    padding: 3.5px 8px;
+  }
+
+.momo-style-studio .stage-port-chatbot--bottom-right {
+    right: 12px;
+    bottom: calc(64px + env(safe-area-inset-bottom));
   }
 }
 
