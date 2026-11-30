@@ -1,6 +1,6 @@
 "use client";
 /**
- * Ứng dụng chat 3 vùng (Overview §5): lịch sử trái · chat giữa · kết quả phải (≥ 1280px).
+ * Ứng dụng chat 3 vùng (Overview §5): lịch sử trái · chat giữa (có kết quả) · outfit mẫu phải (≥ 1280px).
  * Trên điện thoại (390px): lịch sử là ngăn kéo, kết quả nằm trong carousel + trang "Xem tất cả".
  *
  * Dùng chung cho "/" và "/c/[id]". Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
@@ -24,8 +24,8 @@ import type { Conversation, MessagePart, StoredMessage } from "@/lib/store/types
 import { SEARCH_CTX_KEY } from "@/lib/session-keys";
 import { themeVars, type ThemeSetting } from "@/lib/theme";
 import { Composer } from "./composer";
-import { MessageList, compareFor } from "./message-list";
-import { ProductCard } from "./product-card";
+import { MessageList } from "./message-list";
+import { SampleOutfits } from "./sample-outfits";
 import { ThemePicker } from "./theme-picker";
 
 type ProductsPart = Extract<MessagePart, { type: "products" }>;
@@ -174,7 +174,7 @@ export function ChatApp() {
     sessionStorage.setItem(SEARCH_CTX_KEY, JSON.stringify({ query: part.query, intent: part.intent, chips }));
   }
 
-  const latestProducts = [...chat.messages].reverse().flatMap((m) => m.parts).find((p): p is ProductsPart => p.type === "products");
+  const hasResults = chat.messages.some((m) => m.parts.some((p) => p.type === "products" && p.items.length > 0));
   const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
 
   const activeTitle = historyItems.find((h) => h.id === chat.conversationId)?.title;
@@ -247,17 +247,10 @@ export function ChatApp() {
         {!isUser && info && chat.messages.length > 0 && <p className="relative px-4 pb-1 text-center text-[11px] text-muted-foreground">{t("guestNotice")}</p>}
         <Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s) => void send(s)} onStop={chat.stop} streaming={chat.phase === "streaming"} />
       </section>
-      {latestProducts && latestProducts.items.length > 0 && (
-        <aside className="glass animate-glass-rise scroll-thin hidden w-[30rem] shrink-0 overflow-y-auto rounded-[28px] p-4 xl:block" aria-label={ta("results")}>
-          <div className="mb-3 flex items-baseline justify-between gap-2 px-1">
-            <h2 className="font-display text-xl italic">{ta("results")}</h2>
-            <span className="eyebrow-label">{t("resultsCount", { count: latestProducts.total || latestProducts.items.length })}</span>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {latestProducts.items.map((p) => (
-              <ProductCard key={p.id} p={p} compare={compareFor(p, latestProducts.priceCompare)} className="w-full" />
-            ))}
-          </div>
+      {/* Kết quả đã hiện trong khung chat → cột phải dành cho outfit mẫu của Style Studio */}
+      {hasResults && (
+        <aside className="glass animate-glass-rise scroll-thin hidden w-[22rem] shrink-0 overflow-y-auto rounded-[28px] p-4 xl:block" aria-label={t("outfitsTitle")}>
+          <SampleOutfits />
         </aside>
       )}
     </div>

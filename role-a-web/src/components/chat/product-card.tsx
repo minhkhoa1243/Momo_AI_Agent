@@ -48,7 +48,7 @@ export function ProductCard({ p, compare, className }: { p: Card; compare?: Pric
   }
 
   return (
-    <article className={cn("glass group flex w-56 shrink-0 flex-col overflow-hidden rounded-[22px] p-1.5 text-card-foreground transition-transform duration-300 hover:-translate-y-1", className)}>
+    <article className={cn("glass-lite group flex w-56 shrink-0 flex-col overflow-hidden rounded-[22px] p-1.5 text-card-foreground transition-transform duration-300 hover:-translate-y-1", className)}>
       <div className="relative overflow-hidden rounded-2xl">
         {/* Ảnh từ CDN của nhiều sàn khác nhau (+ data URL ở mock) → dùng <img> thay vì next/image để khỏi khai báo từng domain */}
         {/* eslint-disable-next-line @next/next/no-img-element */}

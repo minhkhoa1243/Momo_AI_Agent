@@ -12,7 +12,9 @@
  * AGENT_API_KEY, chỉ BFF giữ được bí mật đó.
  */
 import { useTranslations } from "next-intl";
+import { useTheme } from "next-themes";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { OutfitStage, type OutfitItemData, type OutfitSlot, type ProductInfoPortContext } from "@/components/style-studio/outfit-ui";
@@ -47,14 +49,32 @@ export function StyleStudioView() {
   return (
     <div className="momo-style-studio">
       <link rel="stylesheet" href={FONTS} precedence="default" />
-      {mounted ? <Studio /> : null}
+      {mounted ? <StudioFromUrl /> : null}
     </div>
   );
 }
 
-function seededSlots(): OutfitSlot[] {
-  const base = buildDemoSlots(0);
-  if (!new URLSearchParams(window.location.search).has("seed")) return base;
+/**
+ * Đọc ?style / ?seed / ?outfit bằng useSearchParams, KHÔNG dùng window.location: khi bấm Link từ trang khác,
+ * Studio render trước lúc trình duyệt đổi URL → window.location vẫn là URL cũ (mở sai bộ).
+ * key = query → đổi URL thì dựng lại Studio với đúng tham số mới.
+ */
+function StudioFromUrl() {
+  const params = useSearchParams();
+  return <Studio key={params.toString()} params={params} />;
+}
+
+type UrlParams = Pick<URLSearchParams, "get" | "has">;
+
+/** /studio?style=<id> (từ khung "Outfit mẫu" bên chat) → mở đúng bộ mẫu đó. */
+function initialStyleIndex(params: UrlParams): number {
+  const id = params.get("style");
+  return Math.max(0, OUTFIT_STYLES.findIndex((s) => s.id === id));
+}
+
+function seededSlots(params: UrlParams): OutfitSlot[] {
+  const base = buildDemoSlots(initialStyleIndex(params));
+  if (!params.has("seed")) return base;
   try {
     const p = JSON.parse(sessionStorage.getItem(STUDIO_SEED_KEY) ?? "null") as ProductCard | null;
     return p?.title ? upsertSlot(base, toSlot(productToUi(p))) : base;
@@ -65,13 +85,13 @@ function seededSlots(): OutfitSlot[] {
 
 type Note = { kind: "info" | "error"; text: string; login?: boolean } | null;
 
-function Studio() {
+function Studio({ params }: { params: UrlParams }) {
   const t = useTranslations("styleStudio");
   const { info } = useViewer();
   const user = info?.viewer.kind === "user" ? info.viewer : null;
 
-  const [styleIndex, setStyleIndex] = useState(0);
-  const [slots, setSlots] = useState<OutfitSlot[]>(seededSlots);
+  const [styleIndex, setStyleIndex] = useState(() => initialStyleIndex(params));
+  const [slots, setSlots] = useState<OutfitSlot[]>(() => seededSlots(params));
   const [title, setTitle] = useState<string | null>(null); // tiêu đề riêng của outfit đã lưu (mặc định: tên style)
   const [pulse, setPulse] = useState(false);
   const [budget, setBudget] = useState<number | null>(null);
@@ -91,16 +111,21 @@ function Studio() {
   const fail = (e: unknown) =>
     setNote({ kind: "error", text: e instanceof Error ? e.message : String(e), login: e instanceof ApiCallError && (e.status === 401 || e.status === 429) && !user });
 
-  // Màu nhấn + mực của style hiện tại → thanh tab chung (globals.css: --room-accent/--room-ink chuyển dần)
+  // Màu nhấn + mực của style hiện tại → thanh tab chung (globals.css: --room-accent/--room-ink chuyển dần).
+  // Mực của style là màu TỐI (cho nền sáng) → chế độ tối thì KHÔNG đè, giữ --room-ink sáng của .dark
+  // (style inline trên <html> thắng mọi rule CSS → chữ thanh tab đen trùng nền tối).
+  const { resolvedTheme } = useTheme();
+  const dark = resolvedTheme === "dark";
   useEffect(() => {
     const root = document.documentElement.style;
     root.setProperty("--room-accent", style.theme.accent);
-    if (style.theme.ink) root.setProperty("--room-ink", style.theme.ink);
+    if (style.theme.ink && !dark) root.setProperty("--room-ink", style.theme.ink);
+    else root.removeProperty("--room-ink");
     return () => {
       root.removeProperty("--room-accent");
       root.removeProperty("--room-ink");
     };
-  }, [style.theme.accent, style.theme.ink]);
+  }, [style.theme.accent, style.theme.ink, dark]);
 
   async function save() {
     if (!user) {
@@ -141,7 +166,7 @@ function Studio() {
   // ---------- Mở outfit đã lưu: /studio?outfit=<id> (từ tab "Đã lưu") ----------
   const openedRef = useRef<string | null>(null);
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("outfit");
+    const id = params.get("outfit");
     if (!user || !id || openedRef.current === id) return;
     openedRef.current = id;
     api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" })

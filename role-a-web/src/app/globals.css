@@ -43,7 +43,8 @@
 :root {
   --topbar-h: 58px;
   --room-ease: cubic-bezier(0.4, 0, 0.2, 1);
-  --room-duration: 900ms;
+  /* 450ms (trước 900ms): mỗi khung hình chuyển màu, cả trang phải tính lại style + vẽ lại → ngắn = đỡ giật */
+  --room-duration: 450ms;
 
   /* tên cũ giữ lại cho tương thích */
   --brand-plum: #70164d;
@@ -94,7 +95,11 @@
   --glass-shadow-sm:
     inset 0 1px 0 var(--glass-highlight),
     0 6px 16px -6px rgba(20, 34, 28, 0.18);
-  --glass-blur: blur(26px) saturate(185%);
+  /* Blur nhỏ hơn + saturate nhẹ hơn: nhìn gần như cũ nhưng GPU đỡ tốn hơn nhiều (blur lớn = lấy mẫu nhiều điểm hơn). */
+  --glass-blur: blur(16px) saturate(150%);
+  /* Kính "lite" — KHÔNG backdrop-filter: dùng cho phần tử nằm trong vùng cuộn (thẻ sản phẩm, bong bóng chat),
+     vì mỗi khung hình cuộn trình duyệt phải làm mờ lại toàn bộ phía sau từng phần tử. Nền đặc hơn để bù. */
+  --glass-bg-lite: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 250, 246, 0.8) 55%, rgba(240, 244, 240, 0.84) 100%);
 
   /* theme cuộc trò chuyện — ghi đè theo hội thoại bằng lib/theme.ts → themeVars() */
   --bubble-user-bg: #1f342c;
@@ -103,7 +108,6 @@
   --chat-wallpaper: transparent;
 
   /* Ảnh nền boutique: sáng = nguyên bản; tối = "boutique ban đêm" */
-  --backdrop-filter: saturate(0.92);
   --backdrop-veil: 0.5;
 }
 
@@ -180,6 +184,7 @@
 
   --glass-bg: linear-gradient(180deg, rgba(46, 56, 51, 0.62) 0%, rgba(28, 35, 32, 0.5) 55%, rgba(22, 28, 25, 0.58) 100%);
   --glass-bg-strong: linear-gradient(180deg, rgba(52, 63, 57, 0.82) 0%, rgba(30, 38, 34, 0.74) 100%);
+  --glass-bg-lite: linear-gradient(180deg, rgba(44, 54, 49, 0.92) 0%, rgba(31, 39, 35, 0.88) 55%, rgba(26, 33, 30, 0.9) 100%);
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-highlight: rgba(255, 255, 255, 0.14);
   --glass-shadow:
@@ -192,7 +197,6 @@
     0 8px 18px -8px rgba(0, 0, 0, 0.5);
 
   --bubble-agent-bg: rgba(40, 50, 45, 0.7);
-  --backdrop-filter: saturate(0.6) brightness(0.32) contrast(1.1);
   --backdrop-veil: 0.55;
 }
 .dark:root,
@@ -264,15 +268,16 @@ body {
   background-size: cover;
   background-position: center 62%;
   opacity: 0;
-  filter: var(--backdrop-filter);
+  /* Phòng đang ẩn: visibility hidden SAU khi mờ xong → trình duyệt không phải ghép 4 ảnh toàn màn hình mỗi khung hình */
+  visibility: hidden;
   transform: scale(1.03);
   transition:
     opacity var(--room-duration) var(--room-ease),
     transform 1400ms var(--room-ease),
-    filter var(--room-duration) var(--room-ease);
+    visibility 0s linear var(--room-duration);
 }
 .momo-ambient__room--studio {
-  background-image: url("/blender-icons/store-backdrop-3d.png");
+  background-image: url("/blender-icons/store-backdrop-3d.webp");
 }
 .momo-ambient__room--chat {
   background-image: url("/blender-icons/chat-lounge-3d.webp");
@@ -292,7 +297,23 @@ body {
 :root[data-room="saved"] .momo-ambient__room--saved,
 :root[data-room="login"] .momo-ambient__room--login {
   opacity: 1;
+  visibility: visible;
   transform: scale(1);
+  transition-delay: 0s;
+}
+/* Chế độ tối: ảnh đã làm tối sẵn (saturate 0.6 · brightness 0.32 · contrast 1.1 — trước đây là CSS filter chạy
+   trên ảnh toàn màn hình mỗi khung hình). Tạo lại: xem public/blender-icons/*-dark.webp. */
+.dark .momo-ambient__room--studio {
+  background-image: url("/blender-icons/store-backdrop-3d-dark.webp");
+}
+.dark .momo-ambient__room--chat {
+  background-image: url("/blender-icons/chat-lounge-3d-dark.webp");
+}
+.dark .momo-ambient__room--saved {
+  background-image: url("/blender-icons/saved-wardrobe-3d-dark.webp");
+}
+.dark .momo-ambient__room--login {
+  background-image: url("/blender-icons/login-entrance-3d-dark.webp");
 }
 /* Màn sương màu phòng phủ lên ảnh — đổi màu dần theo --room-* */
 .momo-ambient__veil {
@@ -328,10 +349,32 @@ body {
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
 }
+/* Kính lite: cùng viền + bóng, không làm mờ phía sau (xem --glass-bg-lite) */
+.glass-lite,
+.scroll-thin .glass,
+.scroll-thin .glass-strong,
+.scroll-thin .glass-pill {
+  background: var(--glass-bg-lite);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+/* Người dùng bật "giảm trong suốt" trong hệ điều hành → bỏ hẳn làm mờ */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-strong,
+  .glass-pill,
+  .momo-topbar {
+    background: var(--glass-bg-lite);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
 .glass-pill {
   background: var(--glass-bg-strong);
-  backdrop-filter: blur(18px) saturate(175%);
-  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow-sm);
 }
@@ -368,8 +411,8 @@ body {
   padding: 0 clamp(12px, 4.5vw, 84px);
   background: color-mix(in srgb, var(--room-top) 46%, transparent);
   border-bottom: 1px solid var(--glass-border);
-  backdrop-filter: blur(22px) saturate(170%);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
   view-transition-name: momo-topbar;
 }
 .momo-brand {

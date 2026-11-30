@@ -1,40 +1,55 @@
 "use client";
 /**
  * Đăng nhập (A2): Google + email/mật khẩu (xác minh email, quên mật khẩu) qua Supabase Auth.
+ *   /login?mode=reset   đặt mật khẩu mới (link "Quên mật khẩu" → /auth/callback → đây, đã có phiên tạm)
+ *   /login?error=<khóa> lỗi do /auth/callback chuyển về (link hết hạn, hủy Google…) — lib/auth/errors.ts
+ *   Đang đăng nhập      thẻ "Bạn đã đăng nhập" (Tiếp tục / Đăng xuất) thay cho form
  * Chưa cấu hình Supabase → đăng nhập dev bằng email (chỉ để thử luồng; tắt ở production).
  * Đăng nhập xong: GuestHistoryMerge (components/providers.tsx) tự gộp lịch sử khách vào tài khoản.
  *
  * Giao diện: thẻ Liquid Glass đứng trước "cửa phòng thử" của nền boutique (login-entrance-3d, dựng bằng Blender).
  */
-import { ArrowRight, Eye, EyeOff, History, Lock, Mail, Shirt, Sparkles } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, History, Lock, LogOut, Mail, Shirt, Sparkles } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Skeleton } from "@/components/ui/misc";
 import { useViewer } from "@/hooks/use-viewer";
 import { api } from "@/lib/api-client";
+import { RESET_PATH, authErrorKey, isAuthErrorKey } from "@/lib/auth/errors";
 import { createSupabaseBrowser } from "@/lib/auth/supabase-browser";
 import { safeNextPath } from "@/lib/http";
 import { cn } from "@/lib/utils";
 
-type Mode = "signin" | "signup";
+type Mode = "signin" | "signup" | "reset";
+type Msg = { ok: boolean; text: string } | null;
 
 export function LoginView() {
   const t = useTranslations("login");
   const { info, refresh } = useViewer();
   const router = useRouter();
-  const [mode, setMode] = useState<Mode>("signin");
+  const params = useSearchParams();
+  const [mode, setMode] = useState<Mode>(params.get("mode") === "reset" ? "reset" : "signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [showPw, setShowPw] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Lỗi do /auth/callback chuyển về (?error=linkExpired …) → hiện ngay khi mở trang
+  const [msg, setMsg] = useState<Msg>(() => {
+    const e = params.get("error");
+    return e ? { ok: false, text: t(`errors.${isAuthErrorKey(e) ? e : "unknown"}`) } : null;
+  });
+  /** Email đang chờ xác nhận → hiện nút "Gửi lại thư xác nhận". */
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const callback = (next: string) => `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
   // ?next=/studio → đăng nhập xong quay lại đúng trang. Chỉ nhận đường dẫn nội bộ (chống open redirect).
-  const nextPath = () => safeNextPath(new URLSearchParams(window.location.search).get("next"));
+  const nextPath = safeNextPath(params.get("next"));
+  const user = info?.viewer.kind === "user" ? info.viewer : null;
+  const sb = info?.auth === "supabase" ? createSupabaseBrowser() : null;
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -42,18 +57,25 @@ export function LoginView() {
     try {
       await fn();
     } catch (e) {
-      setMsg({ ok: false, text: `${t("error")}: ${e instanceof Error ? e.message : String(e)}` });
+      const key = authErrorKey(e);
+      if (key === "emailNotConfirmed") setPendingEmail(email);
+      const raw = key === "unknown" && e instanceof Error && e.message ? ` (${e.message})` : "";
+      setMsg({ ok: false, text: t(`errors.${key}`) + raw });
     } finally {
       setBusy(false);
     }
   }
 
-  const sb = info?.auth === "supabase" ? createSupabaseBrowser() : null;
-
   async function after() {
     await refresh();
-    router.push(nextPath());
+    router.push(nextPath);
     router.refresh();
+  }
+
+  function switchMode(m: Mode) {
+    setMode(m);
+    setMsg(null);
+    setPendingEmail(null);
   }
 
   function submitPassword() {
@@ -63,13 +85,58 @@ export function LoginView() {
         const { error } = await sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
         await after();
-      } else {
-        const { error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: callback("/profile") } });
-        if (error) throw error;
-        setMsg({ ok: true, text: t("checkEmail") });
+        return;
       }
+      const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: callback("/profile") } });
+      if (error) throw error;
+      // Project tắt "Confirm email" → có phiên ngay
+      if (data.session) return after();
+      // Email đã có tài khoản: Supabase vẫn trả "thành công" (chống dò email) nhưng identities rỗng
+      if (data.user && data.user.identities?.length === 0) {
+        setMsg({ ok: false, text: t("errors.emailExists") });
+        return;
+      }
+      setPendingEmail(email);
+      setMsg({ ok: true, text: t("checkEmail") });
     });
   }
+
+  function resend() {
+    if (!sb || !pendingEmail) return;
+    void run(async () => {
+      const { error } = await sb.auth.resend({ type: "signup", email: pendingEmail, options: { emailRedirectTo: callback("/profile") } });
+      if (error) throw error;
+      setMsg({ ok: true, text: t("resent") });
+    });
+  }
+
+  function submitReset() {
+    if (!sb) return;
+    if (password !== confirm) {
+      setMsg({ ok: false, text: t("errors.passwordMismatch") });
+      return;
+    }
+    void run(async () => {
+      const { error } = await sb.auth.updateUser({ password });
+      if (error) throw error;
+      setPassword("");
+      setConfirm("");
+      setMode("signin"); // đang có phiên → hiện thẻ "Bạn đã đăng nhập" kèm thông báo
+      setMsg({ ok: true, text: t("resetDone") });
+    });
+  }
+
+  async function signOut() {
+    setBusy(true);
+    if (info?.auth === "supabase") await sb?.auth.signOut();
+    else await api("/api/dev-login", { method: "DELETE" }).catch(() => undefined);
+    await refresh();
+    router.refresh();
+    setMsg(null);
+    setBusy(false);
+  }
+
+  const heading = mode === "reset" ? t("resetTitle") : user ? t("signedInTitle") : mode === "signup" ? t("signUpTitle") : t("title");
 
   return (
     <main className="flex min-h-[calc(100dvh-var(--topbar-h))] items-center justify-center px-4 py-8">
@@ -92,23 +159,60 @@ export function LoginView() {
               m
             </span>
             <h1 id="login-title" className="font-display text-[28px] font-medium italic leading-tight">
-              {mode === "signin" ? t("title") : t("signUpTitle")}
+              {heading}
             </h1>
-            <p className="text-xs text-muted-foreground lg:hidden">{t("subtitle")}</p>
+            {!user && mode !== "reset" && <p className="text-xs text-muted-foreground lg:hidden">{t("subtitle")}</p>}
           </header>
 
           {!info && <Skeleton className="h-64" />}
 
-          {info?.auth === "supabase" && sb && (
+          {/* ---- Đặt mật khẩu mới (mở từ link "Quên mật khẩu" trong email) ---- */}
+          {info && mode === "reset" && (
+            user && sb ? (
+              <form className="flex flex-col gap-2.5" onSubmit={(e) => { e.preventDefault(); submitReset(); }}>
+                <p className="text-center text-xs text-muted-foreground">{t("resetSubtitle", { email: user.email ?? "" })}</p>
+                <PasswordField value={password} onChange={setPassword} placeholder={t("newPassword")} label={t("newPassword")} autoComplete="new-password" show={showPw} onToggle={() => setShowPw((v) => !v)} toggleLabels={[t("showPassword"), t("hidePassword")]} />
+                <PasswordField value={confirm} onChange={setConfirm} placeholder={t("confirmPassword")} label={t("confirmPassword")} autoComplete="new-password" show={showPw} />
+                <Button type="submit" size="lg" disabled={busy} className="mt-1 w-full">
+                  {t("resetButton")}
+                  <ArrowRight />
+                </Button>
+              </form>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <p className="glass-pill rounded-2xl px-4 py-3 text-center text-sm text-muted-foreground">{t("resetNeedsLink")}</p>
+                <Button variant="outline" size="lg" className="w-full" onClick={() => switchMode("signin")}>
+                  {t("backToSignIn")}
+                </Button>
+              </div>
+            )
+          )}
+
+          {/* ---- Đã đăng nhập (mở /login khi đang có phiên) ---- */}
+          {info && mode !== "reset" && user && (
+            <div className="flex flex-col gap-3">
+              <p className="text-center text-sm text-muted-foreground">{t("signedInAs", { email: user.email ?? user.name ?? "" })}</p>
+              <Link href={nextPath} className={cn(buttonVariants({ size: "lg" }), "w-full")}>
+                {t("continue")}
+                <ArrowRight />
+              </Link>
+              <Button variant="outline" size="lg" disabled={busy} className="w-full" onClick={() => void signOut()}>
+                <LogOut />
+                {t("signOut")}
+              </Button>
+            </div>
+          )}
+
+          {info?.auth === "supabase" && sb && mode !== "reset" && !user && (
             <>
-              <ModeSwitch mode={mode} onChange={(m) => { setMode(m); setMsg(null); }} labels={{ signin: t("signIn"), signup: t("signUp") }} />
+              <ModeSwitch mode={mode === "signup" ? "signup" : "signin"} onChange={switchMode} labels={{ signin: t("signIn"), signup: t("signUp") }} />
               <Button
                 variant="outline"
                 size="lg"
                 disabled={busy}
                 className="w-full"
                 onClick={() => run(async () => {
-                  const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback(nextPath()) } });
+                  const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback(nextPath) } });
                   if (error) throw error;
                 })}
               >
@@ -120,28 +224,16 @@ export function LoginView() {
                 <Field icon={<Mail />}>
                   <Input type="email" required autoComplete="email" placeholder={t("email")} aria-label={t("email")} value={email} onChange={(e) => setEmail(e.target.value)} className="pl-11" />
                 </Field>
-                <Field icon={<Lock />}>
-                  <Input
-                    type={showPw ? "text" : "password"}
-                    required
-                    minLength={8}
-                    autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                    placeholder={mode === "signin" ? t("password") : t("passwordNew")}
-                    aria-label={t("password")}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="px-11"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPw((v) => !v)}
-                    className="absolute right-3 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:text-foreground"
-                    aria-label={showPw ? t("hidePassword") : t("showPassword")}
-                    aria-pressed={showPw}
-                  >
-                    {showPw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </Field>
+                <PasswordField
+                  value={password}
+                  onChange={setPassword}
+                  placeholder={mode === "signin" ? t("password") : t("passwordNew")}
+                  label={t("password")}
+                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                  show={showPw}
+                  onToggle={() => setShowPw((v) => !v)}
+                  toggleLabels={[t("showPassword"), t("hidePassword")]}
+                />
                 <Button type="submit" size="lg" disabled={busy} className="mt-1 w-full">
                   {mode === "signin" ? t("signIn") : t("signUp")}
                   <ArrowRight />
@@ -152,9 +244,9 @@ export function LoginView() {
                     disabled={busy || !email}
                     className="self-center text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:opacity-50"
                     onClick={() => run(async () => {
-                      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: callback("/profile") });
+                      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: callback(RESET_PATH) });
                       if (error) throw error;
-                      setMsg({ ok: true, text: t("checkEmail") });
+                      setMsg({ ok: true, text: t("checkEmailReset") });
                     })}
                     title={!email ? t("forgotHint") : undefined}
                   >
@@ -165,7 +257,7 @@ export function LoginView() {
             </>
           )}
 
-          {info?.auth === "dev" && (
+          {info?.auth === "dev" && mode !== "reset" && !user && (
             <form
               className="flex flex-col gap-2.5"
               onSubmit={(e) => {
@@ -190,27 +282,74 @@ export function LoginView() {
             </form>
           )}
 
-          {info?.auth === "none" && <p className="glass-pill rounded-2xl px-4 py-3 text-center text-sm text-muted-foreground">{t("unavailable")}</p>}
+          {info?.auth === "none" && !user && <p className="glass-pill rounded-2xl px-4 py-3 text-center text-sm text-muted-foreground">{t("unavailable")}</p>}
           {msg && (
-            <p className={cn("rounded-2xl px-3.5 py-2.5 text-sm", msg.ok ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive")} role="status">
-              {msg.text}
-            </p>
+            <div className={cn("flex flex-col gap-2 rounded-2xl px-3.5 py-2.5 text-sm", msg.ok ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive")} role={msg.ok ? "status" : "alert"}>
+              <p>{msg.text}</p>
+              {pendingEmail && sb && (
+                <button type="button" disabled={busy} onClick={resend} className="self-start text-xs font-semibold underline underline-offset-4 disabled:opacity-50">
+                  {t("resend")}
+                </button>
+              )}
+            </div>
           )}
 
-          <footer className="flex flex-col items-center gap-1 border-t border-border pt-4 text-center">
-            <Link href="/" className="text-xs font-semibold text-foreground underline-offset-4 hover:underline">
-              {t("guest")} →
-            </Link>
-            <p className="text-[11px] text-muted-foreground">{t("guestHint")}</p>
-          </footer>
+          {!user && (
+            <footer className="flex flex-col items-center gap-1 border-t border-border pt-4 text-center">
+              <Link href="/" className="text-xs font-semibold text-foreground underline-offset-4 hover:underline">
+                {t("guest")} →
+              </Link>
+              <p className="text-[11px] text-muted-foreground">{t("guestHint")}</p>
+            </footer>
+          )}
         </section>
       </div>
     </main>
   );
 }
 
+/** Ô mật khẩu có nút hiện/ẩn (nút chỉ gắn ở ô đầu khi có 2 ô — 2 ô dùng chung trạng thái hiện/ẩn). */
+function PasswordField(props: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  label: string;
+  autoComplete: string;
+  show: boolean;
+  onToggle?: () => void;
+  toggleLabels?: [string, string];
+}) {
+  return (
+    <Field icon={<Lock />}>
+      <Input
+        type={props.show ? "text" : "password"}
+        required
+        minLength={8}
+        autoComplete={props.autoComplete}
+        placeholder={props.placeholder}
+        aria-label={props.label}
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        className="px-11"
+      />
+      {props.onToggle && props.toggleLabels && (
+        <button
+          type="button"
+          onClick={props.onToggle}
+          className="absolute right-3 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+          aria-label={props.show ? props.toggleLabels[1] : props.toggleLabels[0]}
+          aria-pressed={props.show}
+        >
+          {props.show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        </button>
+      )}
+    </Field>
+  );
+}
+
 /** Công tắc 2 nấc kiểu side-switch "Trước | Sau" của Studio, viên kính trượt giữa 2 nấc. */
-function ModeSwitch({ mode, onChange, labels }: { mode: Mode; onChange: (m: Mode) => void; labels: Record<Mode, string> }) {
+type SwitchMode = Exclude<Mode, "reset">;
+function ModeSwitch({ mode, onChange, labels }: { mode: SwitchMode; onChange: (m: SwitchMode) => void; labels: Record<SwitchMode, string> }) {
   return (
     <div className="relative grid grid-cols-2 rounded-full bg-muted p-1 shadow-[inset_0_1px_3px_rgba(20,34,28,0.1)]" role="tablist">
       <span
