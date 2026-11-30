@@ -21,12 +21,11 @@ Rules:
    - top_rated: 'đánh giá cao', 'review tốt', 'uy tín', 'top rated'
    - best_selling: 'bán chạy', 'nhiều người mua', 'hot', 'best selling'
 5. Set needs_clarification=true ONLY when critical info (gender AND budget) is missing on a broad/vague request like 'đồ đi đám cưới' or 'áo khoác đi Đà Lạt'. Ask at most 1 concise question with 3-4 quick_replies.
-6. If previous_intent is given and message is a short refinement ('rẻ hơn chút', 'màu đen thôi'), merge with previous_intent and set is_refinement=true.
+6. Treat a clarification reply ('Men · under 500k', 'Nữ') as updates to the previous search. Keep its product category and keywords unless the user names a new product.
 """
 
 CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
     ("outerwear", ("bomber", "ao khoac", "jacket", "hoodie", "blazer", "cardigan", "coat", "mang to")),
-    ("dresses", ("vay midi", "dam", "dress", "vay di tiec", "vay lien")),
     (
         "bottoms",
         (
@@ -43,6 +42,7 @@ CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
             "pants",
         ),
     ),
+    ("dresses", ("vay", "dam", "dress", "dresses")),
     ("shoes", ("giay", "sneaker", "loafer", "boots", "boot", "sandal", "dep", "shoe")),
     ("bags", ("tui", "tote", "balo", "backpack", "crossbody", "bag")),
     ("accessories", ("kinh mat", "kinh", "mu luoi trai", "mu", "non", "that lung", "belt", "sunglass", "cap", "hat")),
@@ -97,6 +97,8 @@ SOURCE_KEYWORDS: dict[ProductSource, tuple[str, ...]] = {
 }
 
 REFINEMENT_HINTS = ("re hon", "cheaper", "mau ", "thoi", "doi sang", "duoi ", "chi ", "khong lay", "them ")
+MONEY_PATTERN = r"(\d+(?:[.,]\d+)?)\s*(million|trieu|tr|k|m)\b"
+GENDER_REPLY = r"\b(nam|nu|men|women|male|female|unisex)\b"
 
 
 def _parse_money_token(num_str: str, unit: str) -> int:
@@ -112,7 +114,7 @@ def _parse_money_token(num_str: str, unit: str) -> int:
 def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
     # Range: "300k den 600k" / "300k - 600k" / "from 300k to 600k"
     range_match = re.search(
-        r"(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)\s*(?:den|toi|to|-|~)\s*(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)",
+        rf"{MONEY_PATTERN}\s*(?:den|toi|to|[-–—~])\s*{MONEY_PATTERN}",
         norm_text,
     )
     if range_match:
@@ -122,14 +124,14 @@ def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
 
     # Max price: "duoi 500k", "under 500k", "< 500k", "toi da 1 trieu"
     max_match = re.search(
-        r"(?:duoi|under|toi da|max|<|<=|tam|khoang)\s*(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)",
+        rf"(?:\b(?:duoi|under|toi da|max|tam|khoang)\b|<=?)\s*{MONEY_PATTERN}",
         norm_text,
     )
     if max_match:
         return None, _parse_money_token(max_match.group(1), max_match.group(2))
 
     # Min price: "tren 500k", "over 500k"
-    min_match = re.search(r"(?:tren|over|tu|>|>=)\s*(\d+(?:[.,]\d+)?)\s*(k|tr|trieu)", norm_text)
+    min_match = re.search(rf"(?:\b(?:tren|over|tu)\b|>=?)\s*{MONEY_PATTERN}", norm_text)
     if min_match:
         return _parse_money_token(min_match.group(1), min_match.group(2)), None
 
@@ -174,12 +176,22 @@ class IntentParser:
             profile=profile,
         )
 
+        # A short clarification reply has a known scope and only updates its stated filters.
+        answering_clarification = bool(
+            previous_intent and previous_intent.get("needs_clarification") and rule_intent.is_refinement
+        )
         intent = llm_intent or rule_intent
-        if llm_intent is not None:
+        if answering_clarification:
+            intent = rule_intent
+        elif llm_intent is not None:
+            intent.category = rule_intent.category or intent.category
+            if rule_intent.category == "dresses" and rule_intent.price_max is not None:
+                intent.needs_clarification = False
+                intent.clarify = None
             # Ensure deterministic hard filters (prices, explicit source exclusions) aren't lost
-            if intent.price_max is None and rule_intent.price_max is not None:
+            if rule_intent.price_max is not None:
                 intent.price_max = rule_intent.price_max
-            if intent.price_min is None and rule_intent.price_min is not None:
+            if rule_intent.price_min is not None:
                 intent.price_min = rule_intent.price_min
             if not intent.exclude_sources and rule_intent.exclude_sources:
                 intent.exclude_sources = rule_intent.exclude_sources
@@ -216,19 +228,34 @@ class IntentParser:
             else "vi"
         )
 
-        # Check multi-turn refinement ("rẻ hơn chút", "màu đen thôi")
+        # "Đám cưới" is an occasion. It must not be classified as "đầm".
+        product_text = norm.replace(" dam cuoi ", " ")
+        category = next(
+            (
+                cat
+                for cat, patterns in CATEGORY_PATTERNS
+                if any(re.search(rf"\b{re.escape(p)}s?\b", product_text) for p in patterns)
+            ),
+            None,
+        )
+        price_min, price_max = _extract_prices(norm)
+        clarification_reply = (
+            previous_intent
+            and previous_intent.get("needs_clarification")
+            and (re.search(GENDER_REPLY, norm) or price_min is not None or price_max is not None)
+        )
         base: dict[str, Any] = {}
         is_refinement = False
-        if previous_intent and len(message.split()) <= 6 and any(h in norm for h in REFINEMENT_HINTS):
+        if (
+            previous_intent
+            and category is None
+            and len(message.split()) <= 6
+            and (clarification_reply or any(h in norm for h in REFINEMENT_HINTS))
+        ):
             base = dict(previous_intent)
             is_refinement = True
 
-        # Category
-        category = base.get("category")
-        for cat, patterns in CATEGORY_PATTERNS:
-            if any(p in norm for p in patterns):
-                category = cat
-                break
+        category = category or base.get("category")
 
         # Gender
         gender = base.get("gender")
@@ -263,11 +290,8 @@ class IntentParser:
                 break
 
         # Prices
-        price_min, price_max = _extract_prices(norm)
-        if price_min is None:
-            price_min = base.get("price_min")
-        if price_max is None:
-            price_max = base.get("price_max")
+        if price_min is None and price_max is None:
+            price_min, price_max = base.get("price_min"), base.get("price_max")
         if is_refinement and any(k in norm for k in ("re hon", "cheaper")) and price_max:
             price_max = int(round(price_max * 0.85))
 
@@ -346,6 +370,8 @@ class IntentParser:
             "hang",
             "chinh",
             "under",
+            "million",
+            "trieu",
             "top",
             "rated",
             "best",

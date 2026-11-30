@@ -4,6 +4,7 @@ import math
 import re
 from datetime import UTC, datetime
 
+from app.connectors.normalizers import classify_fashion_title
 from app.providers.database import normalize_vi
 from app.schemas.intent import ChipType, ParsedIntent
 from app.schemas.product import Product, ProductCard
@@ -128,7 +129,10 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         return 0.0
 
     # Hard subtype gate (whole-word boundaries so "mu" never matches "muon"/"mua", "short" ignores "short sleeve")
-    padded_query = _pad_tokens(intent.raw_query).replace(" short sleeve ", " ")
+    query = intent.raw_query
+    if intent.is_refinement:
+        query = " ".join([query, *intent.keywords_vi, *intent.keywords_en])
+    padded_query = _pad_tokens(query).replace(" short sleeve ", " ")
     required_subtypes = [st for st in SUBTYPE_TOKENS if f" {st} " in padded_query]
     if required_subtypes:
         matches_any = any(
@@ -214,6 +218,9 @@ class RankingEngine:
         # Step 1: Hard price & source filter + Mandatory Relevance Gate
         relevant: list[tuple[Product, float]] = []
         for p in products:
+            # Recheck old indexed/cached rows as well as new connector results.
+            if classify_fashion_title(p.title) != p.category:
+                continue
             if intent.include_sources and p.source not in intent.include_sources:
                 continue
             if intent.exclude_sources and p.source in intent.exclude_sources:

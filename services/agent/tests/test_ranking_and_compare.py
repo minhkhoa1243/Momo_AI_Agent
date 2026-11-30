@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from app.connectors.base import BaseConnector
+from app.connectors.serper_shopping import SerperShoppingConnector
 from app.jobs.seed_demo import get_demo_products
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.pipeline.price_compare import group_and_compare_prices
@@ -58,6 +59,37 @@ def test_relevance_gate_blocks_wrong_category_even_when_cheapest():
     assert len(ranked) >= 3
     assert all(c.category == "outerwear" for c in ranked)
     assert all("bomber" in c.title.lower() for c in ranked[:3])
+
+
+def test_search_rejects_non_fashion_titles_even_with_a_fashion_label():
+    outfit = get_demo_products()[0].model_copy(
+        update={"title": "Red party dress", "category": "dresses", "attributes": {"color": "red"}}
+    )
+    titles = [
+        "Sữa Rửa Mặt NIVEA MEN Bọt Mịn",
+        "Sách Chuẩn 'men'",
+        "Lốc 5 Chai Sữa Uống Lên Men Yakult",
+        "Prozyme for fish, men tiêu hoá cho cá",
+        "Dung Dịch Vệ Sinh Chuyên Biệt Nam",
+        "Áo Khoác Bomber Nam Đen",
+    ]
+    polluted_rows = [
+        outfit.model_copy(update={"id": f"tiki:{idx}", "title": title}) for idx, title in enumerate(titles)
+    ]
+    engine = RankingEngine()
+    for category in (None, "dresses"):
+        intent = ParsedIntent(raw_query="red party dress", category=category, keywords_vi=["dress"])
+        cards = engine.rank([*polluted_rows, outfit], intent)
+        assert [c.id for c in cards] == [outfit.id]
+
+
+def test_marketplace_results_require_a_matching_fashion_category():
+    results = [
+        {"title": title, "link": f"https://tiki.vn/p{idx}.html", "price": "250.000 ₫", "source": "Tiki"}
+        for idx, title in enumerate(("Red party dress", "Sữa Rửa Mặt NIVEA MEN", "Áo sơ mi Oxford"))
+    ]
+    products = SerperShoppingConnector(api_key="").normalize_shopping_results(results, category_hint="dresses")
+    assert [(p.title, p.category) for p in products] == [("Red party dress", "dresses")]
 
 
 def test_bayesian_rating_prevents_low_sample_5star_manipulation():

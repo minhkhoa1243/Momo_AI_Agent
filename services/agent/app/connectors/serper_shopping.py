@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from app.connectors.base import BaseConnector
-from app.connectors.normalizers import infer_category, infer_color, infer_gender, infer_material, infer_style
+from app.connectors.normalizers import classify_fashion_title, infer_color, infer_gender, infer_material, infer_style
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
@@ -73,7 +73,8 @@ class SerperShoppingConnector(BaseConnector):
             title = (raw.get("title") or "").strip()
             link = (raw.get("link") or "").strip()
             price = _parse_vnd_price(raw.get("price"))
-            if not title or not link or price <= 0:
+            category = classify_fashion_title(title)
+            if not link or price <= 0 or not category or (category_hint and category != category_hint):
                 continue
 
             shop = (raw.get("source") or "Online Store").strip()
@@ -90,7 +91,7 @@ class SerperShoppingConnector(BaseConnector):
                     external_id=f"serper-{ext_id}",
                     title=title,
                     brand=None,
-                    category=infer_category(title, fallback=category_hint or "tops"),
+                    category=category,
                     attributes={
                         "gender": infer_gender(title, default=gender_hint or "unisex"),
                         "color": infer_color(title),

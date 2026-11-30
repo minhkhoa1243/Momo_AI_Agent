@@ -8,7 +8,7 @@ import httpx
 
 from app.connectors.base import BaseConnector
 from app.connectors.normalizers import (
-    infer_category,
+    classify_fashion_title,
     infer_color,
     infer_gender,
     infer_material,
@@ -69,7 +69,8 @@ class TikiPublicConnector(BaseConnector):
             pid = str(raw.get("id", ""))
             title = (raw.get("name") or "").strip()
             price = int(raw.get("price") or 0)
-            if not pid or not title or price <= 0:
+            category = classify_fashion_title(title)
+            if not pid or price <= 0 or not category or (category_hint and category != category_hint):
                 continue
 
             url_path = raw.get("url_path") or ""
@@ -89,7 +90,7 @@ class TikiPublicConnector(BaseConnector):
                     external_id=pid,
                     title=title,
                     brand=(raw.get("brand_name") or "").strip() or None,
-                    category=infer_category(context_text, fallback=category_hint or "tops"),
+                    category=category,
                     attributes={
                         "source_category": primary_cat or None,
                         "gender": infer_gender(context_text),

@@ -74,3 +74,27 @@ def test_multiturn_query_refinement():
     assert refined.gender == "male"
     assert refined.color == "black"
     assert refined.price_max == 500000
+
+
+def test_party_dress_and_clarification_reply_keep_search_scope():
+    parser = IntentParser(llm=LocalHeuristicProvider())
+    first = parser.parse_deterministic("Red party dress under 1 million", locale="en")
+    assert first.category == "dresses"
+    assert first.color == "red"
+    assert first.price_max == 1_000_000
+    assert not first.needs_clarification
+
+    # A user may click a chip from a conversation created before the price parser was fixed.
+    previous = first.model_dump(mode="json")
+    previous.update(needs_clarification=True, price_max=None)
+    replied = parser.parse_deterministic("Men · under 500k", locale="en", previous_intent=previous)
+    assert replied.is_refinement
+    assert replied.category == "dresses"
+    assert replied.color == "red"
+    assert replied.occasion == "party"
+    assert replied.gender == "male"
+    assert replied.price_max == 500_000
+    assert replied.keywords_vi == first.keywords_vi
+
+    assert parser.parse_deterministic("tìm một bộ đồ đi đám cưới").category is None
+    assert parser.parse_deterministic("chân váy đen nữ").category == "bottoms"
