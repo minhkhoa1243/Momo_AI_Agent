@@ -108,6 +108,13 @@ describe("cấu hình", () => {
     expect(text).not.toContain("service-secret");
     expect(text).toContain("https://agent.example");
   });
+  it("QUOTA_DISABLED chỉ bật khi đúng 'true' (mặc định vẫn giới hạn)", () => {
+    expect(readConfig({}).quotaDisabled).toBe(false);
+    expect(readConfig({ QUOTA_DISABLED: "1" }).quotaDisabled).toBe(false);
+    const c = readConfig({ QUOTA_DISABLED: "true" });
+    expect(c.quotaDisabled).toBe(true);
+    expect(describeConfig(c).guest_limits).toContain("KHÔNG GIỚI HẠN");
+  });
 });
 
 describe("i18n (A10)", () => {

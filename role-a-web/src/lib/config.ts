@@ -20,6 +20,8 @@ export interface AppConfig {
   guestDailySearches: number;
   guestDailyOutfits: number;
   userHourlyRequests: number;
+  /** QUOTA_DISABLED=true → bỏ mọi giới hạn lượt (chỉ dùng khi test). */
+  quotaDisabled: boolean;
   debugTrace: boolean;
 }
 
@@ -51,6 +53,7 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     guestDailySearches: int(env.GUEST_DAILY_SEARCHES, 10),
     guestDailyOutfits: int(env.GUEST_DAILY_OUTFITS, 1),
     userHourlyRequests: int(env.USER_HOURLY_REQUESTS, 60),
+    quotaDisabled: env.QUOTA_DISABLED === "true",
     debugTrace: env.DEBUG_TRACE !== "false",
   };
 }
@@ -68,8 +71,8 @@ export function describeConfig(c: AppConfig = getConfig()) {
     outfit: c.outfitMode === "http" ? `http ${c.outfitUrl}` : "mock",
     auth_and_data: c.supabase ? "supabase" : "memory (dev login)",
     quota: c.upstash ? "upstash" : "memory",
-    guest_limits: `${c.guestDailySearches} tìm/ngày, ${c.guestDailyOutfits} outfit/ngày`,
-    user_limit: `${c.userHourlyRequests} lượt/giờ`,
+    guest_limits: c.quotaDisabled ? "KHÔNG GIỚI HẠN (QUOTA_DISABLED)" : `${c.guestDailySearches} tìm/ngày, ${c.guestDailyOutfits} outfit/ngày`,
+    user_limit: c.quotaDisabled ? "KHÔNG GIỚI HẠN (QUOTA_DISABLED)" : `${c.userHourlyRequests} lượt/giờ`,
     agent_timeout_ms: c.agentTimeoutMs,
   };
 }
