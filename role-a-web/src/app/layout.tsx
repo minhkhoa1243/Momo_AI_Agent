@@ -33,6 +33,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="vi" suppressHydrationWarning className={`${font.variable} ${display.variable} ${mono.variable} h-full antialiased`}>
+      <head>
+        <link rel="preload" as="image" href="/blender-icons/chat-bubble-glass.webp" type="image/webp" fetchPriority="high" />
+        <link rel="preload" as="image" href="/blender-icons/chat-lounge-3d.webp" type="image/webp" />
+      </head>
       <body className="min-h-full font-sans">
         <script dangerouslySetInnerHTML={{ __html: ROOM_BOOT_SCRIPT }} />
         <div className="momo-ambient" aria-hidden>
