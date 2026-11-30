@@ -5,7 +5,6 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppHeader } from "@/components/app-header";
 import { compareFor } from "@/components/chat/message-list";
 import { ProductCard } from "@/components/chat/product-card";
 import { Button } from "@/components/ui/button";
@@ -123,7 +122,7 @@ export function SearchView() {
       </fieldset>
       <label>
         {t("minRating")}
-        <select className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2" value={draft.min_rating ?? ""} onChange={(e) => setDraft({ ...draft, min_rating: e.target.value ? Number(e.target.value) : undefined })}>
+        <select className="glass-pill mt-1 h-9 w-full rounded-full px-3" value={draft.min_rating ?? ""} onChange={(e) => setDraft({ ...draft, min_rating: e.target.value ? Number(e.target.value) : undefined })}>
           <option value="">{t("any")}</option>
           {[4, 4.5, 4.8].map((r) => (
             <option key={r} value={r}>
@@ -134,7 +133,7 @@ export function SearchView() {
       </label>
       <label>
         {t("minSold")}
-        <select className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2" value={draft.min_sold ?? ""} onChange={(e) => setDraft({ ...draft, min_sold: e.target.value ? Number(e.target.value) : undefined })}>
+        <select className="glass-pill mt-1 h-9 w-full rounded-full px-3" value={draft.min_sold ?? ""} onChange={(e) => setDraft({ ...draft, min_sold: e.target.value ? Number(e.target.value) : undefined })}>
           <option value="">{t("any")}</option>
           {[100, 1000, 10000].map((n) => (
             <option key={n} value={n}>
@@ -150,27 +149,26 @@ export function SearchView() {
   );
 
   return (
-    <div className="flex min-h-dvh flex-col">
-      <AppHeader />
+    <div className="flex flex-col">
       <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 lg:flex-row">
         {/* Điện thoại: bộ lọc gập sẵn để kết quả nằm ngay màn hình đầu. Desktop: luôn hiện ở cột trái. */}
-        <details className="rounded-xl border border-border p-3 lg:hidden">
+        <details className="glass rounded-3xl p-4 lg:hidden">
           <summary className="cursor-pointer text-sm font-semibold">{t("filters")}</summary>
           <div className="mt-3">{filterPanel}</div>
         </details>
-        <aside className="hidden rounded-xl border border-border p-3 lg:block lg:w-64 lg:shrink-0 lg:self-start">
+        <aside className="glass hidden rounded-[28px] p-4 lg:sticky lg:top-[calc(var(--topbar-h)+16px)] lg:block lg:w-64 lg:shrink-0 lg:self-start">
           <h2 className="mb-3 text-sm font-semibold">{t("filters")}</h2>
           {filterPanel}
         </aside>
         <section className="min-w-0 flex-1">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h1 className="text-lg font-semibold">{t("title")}</h1>
+              <h1 className="font-display text-2xl font-medium italic">{t("title")}</h1>
               {query && <p className="text-sm text-muted-foreground">{t("results", { total, query })}</p>}
             </div>
             <label className="flex items-center gap-2 text-sm">
               {t("sort")}
-              <select className="h-9 rounded-lg border border-input bg-background px-2" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+              <select className="glass-pill h-9 rounded-full px-3" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                 {SORTS.map((s) => (
                   <option key={s} value={s}>
                     {t(`sorts.${s}`)}
@@ -188,7 +186,7 @@ export function SearchView() {
             </p>
           )}
           {error && (
-            <p className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive" role="alert">
+            <p className="glass rounded-2xl p-3 text-sm text-destructive" role="alert">
               {error}
             </p>
           )}

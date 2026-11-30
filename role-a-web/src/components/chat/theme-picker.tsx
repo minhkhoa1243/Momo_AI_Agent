@@ -20,9 +20,9 @@ export function ThemePicker({ value, onChange }: { value: ThemeSetting | null; o
         <Palette />
       </Button>
       {open && (
-        <div className="absolute right-0 top-10 z-50 w-72 rounded-xl border border-border bg-card p-3 shadow-lg">
-          <p className="mb-2 text-sm font-medium">{t("chatTheme")}</p>
-          <div className="grid grid-cols-5 gap-2">
+        <div className="glass-strong animate-glass-rise absolute right-0 top-10 z-50 w-80 rounded-3xl p-4">
+          <p className="eyebrow-label mb-3">{t("chatTheme")}</p>
+          <div className="grid grid-cols-6 gap-2">
             {PRESETS.map((p) => (
               <button
                 key={p.id}
@@ -31,7 +31,7 @@ export function ThemePicker({ value, onChange }: { value: ThemeSetting | null; o
                 aria-label={p.name[locale]}
                 aria-pressed={current.preset === p.id}
                 onClick={() => onChange({ ...current, preset: p.id })}
-                className={cn("size-10 rounded-full border-2", current.preset === p.id ? "border-ring" : "border-transparent")}
+                className={cn("size-10 rounded-full border-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_10px_-4px_rgba(0,0,0,0.3)] transition-transform hover:scale-105", current.preset === p.id ? "border-ring" : "border-white/60")}
                 style={{ background: `linear-gradient(135deg, ${p.from}, ${p.to})` }}
               />
             ))}

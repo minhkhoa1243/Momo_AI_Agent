@@ -6,18 +6,17 @@
  * Dùng chung cho "/" và "/c/[id]". Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
  * history.replaceState (không điều hướng) để không cắt stream; ref `knownId` chặn việc nạp lại.
  */
-import { Bug } from "lucide-react";
+import { ArrowUpRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { AppHeader } from "@/components/app-header";
 import { HistorySidebar } from "@/components/history/sidebar";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useAgentChat } from "@/hooks/use-agent-chat";
 import { useViewer } from "@/hooks/use-viewer";
 import { api } from "@/lib/api-client";
-import { toggleChip as toggle, type Chip, type SearchResponse } from "@/lib/contracts/product";
+import { SOURCES, toggleChip as toggle, type Chip, type SearchResponse } from "@/lib/contracts/product";
 import { guestStore, useGuestConversations } from "@/lib/guest-store";
 import type { HistoryItem } from "@/lib/history";
 import { useLocaleSetting } from "@/lib/i18n";
@@ -178,8 +177,10 @@ export function ChatApp() {
   const latestProducts = [...chat.messages].reverse().flatMap((m) => m.parts).find((p): p is ProductsPart => p.type === "products");
   const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
 
+  const activeTitle = historyItems.find((h) => h.id === chat.conversationId)?.title;
+
   return (
-    <div className="flex h-dvh overflow-hidden" style={themeVars(chatTheme) as CSSProperties}>
+    <div className="flex h-[calc(100dvh-var(--topbar-h))] gap-3 overflow-hidden lg:p-3" style={themeVars(chatTheme) as CSSProperties}>
       <HistorySidebar
         items={historyItems}
         activeId={chat.conversationId}
@@ -191,17 +192,32 @@ export function ChatApp() {
         onTogglePin={(id, pinned) => void mutate(id, { pinned })}
         onDelete={(id) => void remove(id)}
       />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <AppHeader
-          onMenu={() => setSidebarOpen(true)}
-          extra={
-            <>
-              {debug && <Bug className="size-4 text-warning" aria-label={t("debug")} />}
-              <ThemePicker value={chatTheme} onChange={onTheme} />
-            </>
-          }
-        />
-        <main className="flex-1 overflow-y-auto" style={{ background: "var(--chat-wallpaper)" }}>
+      <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden lg:rounded-[28px]">
+        {/* Hình nền theme hội thoại: phủ mờ để vẫn thấy nền boutique phía sau */}
+        <div className="pointer-events-none absolute inset-0 opacity-55 transition-[background] duration-700" style={{ background: "var(--chat-wallpaper)" }} aria-hidden />
+        <div className="relative flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
+          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen(true)} aria-label={ta("menu")}>
+            <Menu />
+          </Button>
+          <div className="glass-pill flex min-w-0 items-center gap-2 rounded-full py-1.5 pl-2 pr-3.5">
+            <span className="size-2 shrink-0 rounded-full bg-room-accent shadow-[0_0_10px_var(--room-accent)]" aria-hidden />
+            {activeTitle ? (
+              <span className="truncate font-display text-sm italic">{activeTitle}</span>
+            ) : (
+              <span className="eyebrow-label truncate text-[9.5px]">{t("assistantPill", { name: chatTheme?.agentNickname || t("agentLabel") })}</span>
+            )}
+          </div>
+          <div className="ml-auto flex items-center gap-1">
+            {debug && <Bug className="size-4 text-warning" aria-label={t("debug")} />}
+            {chat.messages.length > 0 && (
+              <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={newChat} aria-label={ta("newChat")}>
+                <MessageSquarePlus />
+              </Button>
+            )}
+            <ThemePicker value={chatTheme} onChange={onTheme} />
+          </div>
+        </div>
+        <main className="scroll-thin relative flex-1 overflow-y-auto">
           {chat.messages.length === 0 ? (
             <EmptyState onPick={(s) => void send(s)} />
           ) : (
@@ -215,8 +231,9 @@ export function ChatApp() {
             />
           )}
           {chat.phase === "quota" && (
-            <div className="mx-auto mb-4 max-w-3xl rounded-xl border border-warning/50 bg-warning/10 p-4 text-sm" role="alert">
-              <p className="font-medium">{t("quotaTitle")}</p>
+            <div className="glass mx-auto mb-4 max-w-3xl rounded-3xl p-5 text-sm" role="alert">
+              <p className="eyebrow-label text-warning">{t("quotaEyebrow")}</p>
+              <p className="mt-1 font-display text-lg italic">{t("quotaTitle")}</p>
               <p className="mt-1 text-muted-foreground">
                 {t("quotaBody", { searches: info?.limits.guestDailySearches ?? 10, outfits: info?.limits.guestDailyOutfits ?? 1 })}
               </p>
@@ -227,12 +244,15 @@ export function ChatApp() {
           )}
           {debug && <DebugPanel events={chat.events} requestId={chat.requestId} />}
         </main>
-        {!isUser && info && chat.messages.length > 0 && <p className="px-4 pb-1 text-center text-[11px] text-muted-foreground">{t("guestNotice")}</p>}
+        {!isUser && info && chat.messages.length > 0 && <p className="relative px-4 pb-1 text-center text-[11px] text-muted-foreground">{t("guestNotice")}</p>}
         <Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s) => void send(s)} onStop={chat.stop} streaming={chat.phase === "streaming"} />
-      </div>
+      </section>
       {latestProducts && latestProducts.items.length > 0 && (
-        <aside className="hidden w-[30rem] shrink-0 overflow-y-auto border-l border-border p-4 xl:block" aria-label={ta("results")}>
-          <h2 className="mb-3 text-sm font-semibold">{ta("results")}</h2>
+        <aside className="glass animate-glass-rise scroll-thin hidden w-[30rem] shrink-0 overflow-y-auto rounded-[28px] p-4 xl:block" aria-label={ta("results")}>
+          <div className="mb-3 flex items-baseline justify-between gap-2 px-1">
+            <h2 className="font-display text-xl italic">{ta("results")}</h2>
+            <span className="eyebrow-label">{t("resultsCount", { count: latestProducts.total || latestProducts.items.length })}</span>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             {latestProducts.items.map((p) => (
               <ProductCard key={p.id} p={p} compare={compareFor(p, latestProducts.priceCompare)} className="w-full" />
@@ -246,16 +266,36 @@ export function ChatApp() {
 
 function EmptyState({ onPick }: { onPick: (s: string) => void }) {
   const t = useTranslations("chat");
+  const ts = useTranslations("sources");
   const samples = t.raw("samples") as string[];
   return (
-    <div className="mx-auto flex max-w-2xl flex-col items-center gap-4 px-4 py-16 text-center">
-      <h1 className="text-2xl font-semibold">{t("emptyTitle")}</h1>
-      <p className="text-sm text-muted-foreground">{t("emptySubtitle")}</p>
-      <div className="grid w-full gap-2 sm:grid-cols-2">
-        {samples.map((s) => (
-          <button key={s} type="button" onClick={() => onPick(s)} className="rounded-xl border border-border bg-card p-3 text-left text-sm hover:bg-accent">
-            {s}
+    <div className="mx-auto flex max-w-2xl flex-col items-center gap-3 px-4 pb-8 pt-[6vh] text-center">
+      {/* Icon Liquid Glass dựng bằng Blender (tools/blender_boutique_backdrops.py) */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/blender-icons/chat-bubble-glass.webp" alt="" width={112} height={112} className="momo-float size-28 drop-shadow-[0_18px_30px_rgba(20,34,28,0.18)]" />
+      <p className="eyebrow-label">{t("emptyEyebrow")}</p>
+      <h1 className="font-display text-[clamp(28px,4vw,42px)] font-medium italic leading-tight tracking-tight">{t("emptyTitle")}</h1>
+      <p className="max-w-md text-sm text-muted-foreground">{t("emptySubtitle")}</p>
+      <div className="mt-4 grid w-full gap-3 sm:grid-cols-2">
+        {samples.map((s, i) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => onPick(s)}
+            className="glass group animate-glass-rise flex items-start gap-3 rounded-3xl p-4 text-left text-sm transition-transform duration-200 hover:-translate-y-0.5"
+            style={{ animationDelay: `${120 + i * 70}ms` }}
+          >
+            <span className="font-mono text-[10px] tracking-widest text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
+            <span className="flex-1 font-medium">{s}</span>
+            <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-room-accent" />
           </button>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap justify-center gap-1.5" aria-label={t("sourcesLabel")}>
+        {SOURCES.map((src) => (
+          <span key={src} className="glass-pill rounded-full px-3 py-1 font-mono text-[10px] tracking-wider text-muted-foreground">
+            {ts(src)}
+          </span>
         ))}
       </div>
     </div>
@@ -264,7 +304,7 @@ function EmptyState({ onPick }: { onPick: (s: string) => void }) {
 
 function DebugPanel({ events, requestId }: { events: { at: number; event: { type: string } }[]; requestId: string | null }) {
   return (
-    <details open className="mx-auto mb-4 max-w-3xl rounded-xl border border-dashed border-warning p-3 font-mono text-xs">
+    <details open className="glass mx-auto mb-4 max-w-3xl rounded-2xl border-dashed p-3 font-mono text-xs">
       <summary className="cursor-pointer">
         debug · request {requestId ?? "-"} · {events.length} events
       </summary>

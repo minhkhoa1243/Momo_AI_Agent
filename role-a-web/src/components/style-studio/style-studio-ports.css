@@ -1,48 +1,9 @@
 /*
- * CSS cho phần web A cắm vào Style Studio qua Extension Ports (ProductInfo, ChatBot) + nút "Đã lưu" trên topbar.
+ * CSS cho phần web A cắm vào Style Studio qua Extension Ports (ProductInfo, ChatBot).
  * Đồng bộ 100% với ngôn ngữ Apple Liquid Glass của MoMo Style Studio (style-studio.css) và biến theme theo style:
  *   --ink (chữ chính), --muted (chữ phụ), --coral (màu nhấn theo từng OutfitStageTheme).
  * Bọc dưới .momo-style-studio như style-studio.css.
  */
-
-.momo-style-studio .topbar-link {
-  font: inherit;
-  font-size: 13px;
-  font-weight: 800;
-  color: #66736b;
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  transition: color 180ms ease;
-}
-.momo-style-studio .topbar-link:hover,
-.momo-style-studio .topbar nav a:hover {
-  color: var(--ink);
-}
-.momo-style-studio .profile {
-  text-decoration: none;
-}
-.momo-style-studio .profile--login span {
-  width: auto;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  font-family: 'DM Mono', monospace;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(238, 243, 239, 0.48) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  color: var(--ink);
-  backdrop-filter: blur(18px) saturate(175%);
-  -webkit-backdrop-filter: blur(18px) saturate(175%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.94),
-    0 6px 16px -6px rgba(20, 34, 28, 0.18);
-}
 
 /* ---------- ProductInfoPort: giá + link mua trên thanh xoay Liquid Glass khi hover ---------- */
 .momo-style-studio .studio-buy-badge {
@@ -99,9 +60,8 @@
   font-size: 8.5px;
 }
 
-/* ---------- ChatBotTabPort & SavedPanel: Apple Liquid Glass floating surfaces ---------- */
-.momo-style-studio .studio-assistant,
-.momo-style-studio .studio-saved {
+/* ---------- ChatBotTabPort: Apple Liquid Glass floating surfaces ---------- */
+.momo-style-studio .studio-assistant {
   width: min(330px, calc(100vw - 32px));
   max-height: min(68dvh, 540px);
   display: flex;
@@ -127,8 +87,7 @@
   overflow: auto;
   font-size: 12.5px;
 }
-.momo-style-studio .studio-assistant > header,
-.momo-style-studio .studio-saved > header {
+.momo-style-studio .studio-assistant > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -139,8 +98,7 @@
   text-transform: uppercase;
   color: var(--ink);
 }
-.momo-style-studio .studio-assistant > header button,
-.momo-style-studio .studio-saved > header button {
+.momo-style-studio .studio-assistant > header button {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -155,8 +113,7 @@
   place-items: center;
   transition: transform 160ms ease, background 160ms ease;
 }
-.momo-style-studio .studio-assistant > header button:hover,
-.momo-style-studio .studio-saved > header button:hover {
+.momo-style-studio .studio-assistant > header button:hover {
   transform: scale(1.06);
   background: rgba(255, 255, 255, 0.9);
 }
@@ -380,91 +337,21 @@
   opacity: 0.72;
 }
 
-/* ---------- Đã lưu (mở từ topbar) ---------- */
-.momo-style-studio .studio-saved {
-  position: fixed;
-  top: 70px;
-  right: 18px;
-  z-index: 60;
+/* ---------- Vỏ chung (thanh tab cố định + nền boutique ở layout gốc) ----------
+ * Studio không còn topbar riêng: nằm dưới thanh tab chung, nền trong suốt để thấy nền boutique dùng chung
+ * (cùng ảnh store-backdrop-3d) → chuyển tab Chat ↔ Studio là chuyển "khu" trong cùng một cửa hàng. */
+.momo-style-studio {
+  background: transparent;
+  height: auto;
 }
-.momo-style-studio .studio-saved p {
-  margin: 0;
-  line-height: 1.5;
+.momo-style-studio .app-shell {
+  height: calc(100dvh - var(--topbar-h));
 }
-.momo-style-studio .studio-saved p a {
-  font-weight: 700;
-  color: var(--coral);
+.momo-style-studio .store-backdrop {
+  animation: studio-backdrop-in 700ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
-.momo-style-studio .studio-saved ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.momo-style-studio .studio-saved li {
-  display: flex;
-  align-items: center;
-  border-radius: 14px;
-  border: 1px solid transparent;
-  transition: background 160ms ease, border-color 160ms ease;
-}
-.momo-style-studio .studio-saved li:hover,
-.momo-style-studio .studio-saved li.is-active {
-  background: rgba(255, 255, 255, 0.62);
-  border-color: rgba(255, 255, 255, 0.78);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-.momo-style-studio .studio-saved li > button:first-child {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.momo-style-studio .studio-saved img,
-.momo-style-studio .studio-saved__ph {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border-radius: 10px;
-  object-fit: contain;
-  background: rgba(255, 255, 255, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-}
-.momo-style-studio .studio-saved b,
-.momo-style-studio .studio-saved small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.momo-style-studio .studio-saved small {
-  font-family: 'DM Mono', monospace;
-  font-size: 10px;
-  opacity: 0.65;
-}
-.momo-style-studio .studio-saved__del {
-  width: 26px;
-  height: 26px;
-  margin-right: 4px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: inherit;
-  opacity: 0.5;
-  cursor: pointer;
-  transition: opacity 150ms ease, background 150ms ease;
-}
-.momo-style-studio .studio-saved__del:hover {
-  opacity: 1;
-  background: rgba(31, 52, 44, 0.08);
+@keyframes studio-backdrop-in {
+  from {
+    opacity: 0;
+  }
 }

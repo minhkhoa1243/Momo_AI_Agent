@@ -4,76 +4,202 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * DESIGN TOKENS (A1) — mọi màu trong UI lấy từ các biến này. Sáng/tối và theme kiểu Messenger
- * chỉ là các bộ giá trị khác nhau của cùng bộ biến (Overview §5) → thêm theme gần như không tốn công.
- * Tên biến theo chuẩn shadcn/ui để component thêm bằng `npx shadcn add` dùng được ngay.
+ * DESIGN TOKENS — một ngôn ngữ Apple Liquid Glass cho MỌI tab (Chat · Style studio · Đã lưu · Đăng nhập),
+ * cùng bảng màu với Style Studio: ink xanh rêu #1f342c, sage #8bb395, coral #ee765f, nền kem.
+ * Tên biến theo shadcn/ui để component có sẵn dùng được ngay. Sáng/tối và theme hội thoại chỉ là các bộ giá trị.
  */
-/* Bảng màu thương hiệu: plum #70164D · rust #B6460E · red #B60E0E · ink #1A141F */
+
+/*
+ * "Phòng" (room) — mỗi tab là một khu của cùng 1 boutique dựng bằng Blender (tools/blender_boutique_backdrops.py).
+ * Màu phòng đăng ký bằng @property nên đổi tab là màu CHUYỂN DẦN (nội suy), không nhảy.
+ * <html data-room="…"> được đặt trước khi vẽ (script trong layout) và cập nhật khi điều hướng (RoomSync).
+ */
+@property --room-top {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f1f3ee;
+}
+@property --room-bottom {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e3e7de;
+}
+@property --room-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ee765f;
+}
+@property --room-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1f342c;
+}
+@property --room-glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(139, 179, 149, 0.22);
+}
+
 :root {
+  --topbar-h: 58px;
+  --room-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --room-duration: 900ms;
+
+  /* tên cũ giữ lại cho tương thích */
   --brand-plum: #70164d;
   --brand-rust: #b6460e;
   --brand-red: #b60e0e;
-  --brand-ink: #1a141f;
-  --brand-gradient: linear-gradient(135deg, var(--brand-plum), var(--brand-rust));
+  --brand-ink: #1f342c;
+  --brand-gradient: linear-gradient(135deg, #1f342c, #4f6f5b);
 
-  --background: #fcfafb;
-  --foreground: #1a141f;
-  --card: #ffffff;
-  --card-foreground: #1a141f;
-  --muted: #f5eff3;
-  --muted-foreground: #6e6273;
-  --accent: #f3ebf0;
-  --accent-foreground: #1a141f;
-  --primary: #70164d;
-  --primary-foreground: #ffffff;
-  --secondary: #f6e8f0;
-  --secondary-foreground: #70164d;
-  --destructive: #b60e0e;
-  --success: #15803d;
-  --warning: #b6460e;
-  --border: #eae1e6;
-  --input: #dccfd7;
-  --ring: #70164d;
-  /* Sidebar Studio + nền làm việc + "giấy" của bảng phối đồ (giấy luôn sáng như ảnh chụp studio) */
-  --sidebar: #1a141f;
-  --sidebar-foreground: #f4eef2;
-  --sidebar-muted: #a99bb0;
-  --sidebar-accent: #2c2232;
-  --canvas: #efe8ec;
+  --sage: #8bb395;
+  --coral: #ee765f;
+
+  --background: #f4f3ef;
+  --foreground: #1f342c;
+  --card: rgba(255, 255, 255, 0.62);
+  --card-foreground: #1f342c;
+  --popover: rgba(252, 252, 249, 0.86);
+  --muted: rgba(31, 52, 44, 0.06);
+  --muted-foreground: #5a6d62;
+  --accent: rgba(255, 255, 255, 0.6);
+  --accent-foreground: #1f342c;
+  --primary: #1f342c;
+  --primary-foreground: #fffef9;
+  --secondary: rgba(139, 179, 149, 0.2);
+  --secondary-foreground: #1f342c;
+  --destructive: #c2412d;
+  --success: #2f7d4f;
+  --warning: #b6560e;
+  --border: rgba(31, 52, 44, 0.11);
+  --input: rgba(31, 52, 44, 0.14);
+  --ring: #ee765f;
+  --sidebar: #1f342c;
+  --sidebar-foreground: #f4f6f2;
+  --sidebar-muted: #a7b6ac;
+  --sidebar-accent: #2c4239;
+  --canvas: #e9ece6;
   --paper: #f4f1ee;
+
+  /* Liquid Glass — cùng công thức với thanh xoay / turntable của Style Studio */
+  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(246, 248, 244, 0.4) 55%, rgba(236, 241, 237, 0.48) 100%);
+  --glass-bg-strong: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, rgba(248, 250, 246, 0.64) 100%);
+  --glass-border: rgba(255, 255, 255, 0.74);
+  --glass-highlight: rgba(255, 255, 255, 0.94);
+  --glass-shadow:
+    inset 0 1px 0.5px var(--glass-highlight),
+    inset 0 -1px 1px rgba(31, 52, 44, 0.07),
+    0 14px 32px -12px rgba(20, 34, 28, 0.22),
+    0 2px 6px rgba(20, 34, 28, 0.06);
+  --glass-shadow-sm:
+    inset 0 1px 0 var(--glass-highlight),
+    0 6px 16px -6px rgba(20, 34, 28, 0.18);
+  --glass-blur: blur(26px) saturate(185%);
+
   /* theme cuộc trò chuyện — ghi đè theo hội thoại bằng lib/theme.ts → themeVars() */
-  --bubble-user-bg: var(--primary);
-  --bubble-user-fg: var(--primary-foreground);
-  --bubble-agent-bg: var(--muted);
+  --bubble-user-bg: #1f342c;
+  --bubble-user-fg: #ffffff;
+  --bubble-agent-bg: rgba(255, 255, 255, 0.62);
   --chat-wallpaper: transparent;
+
+  /* Ảnh nền boutique: sáng = nguyên bản; tối = "boutique ban đêm" */
+  --backdrop-filter: saturate(0.92);
+  --backdrop-veil: 0.5;
+}
+
+/* ---------- Bảng màu từng phòng (chuyển dần nhờ @property ở trên) ---------- */
+:root,
+:root[data-room="studio"] {
+  --room-top: #f1f3ee;
+  --room-bottom: #e3e7de;
+  --room-accent: #ee765f;
+  --room-ink: #1f342c;
+  --room-glow: rgba(139, 179, 149, 0.22);
+}
+:root[data-room="chat"] {
+  --room-top: #f2f2ec;
+  --room-bottom: #e5e9e1;
+  --room-accent: #ee765f;
+  --room-ink: #1f342c;
+  --room-glow: rgba(139, 179, 149, 0.26);
+}
+:root[data-room="saved"] {
+  --room-top: #f6f1ea;
+  --room-bottom: #ebe2d8;
+  --room-accent: #c46d46;
+  --room-ink: #2d241e;
+  --room-glow: rgba(214, 160, 128, 0.22);
+}
+:root[data-room="login"] {
+  --room-top: #f4efec;
+  --room-bottom: #e8e3e2;
+  --room-accent: #d4776a;
+  --room-ink: #2a2a2c;
+  --room-glow: rgba(228, 178, 168, 0.24);
+}
+:root[data-room="search"] {
+  --room-top: #eef2f4;
+  --room-bottom: #e0e7ea;
+  --room-accent: #3b6ea5;
+  --room-ink: #1c2c3e;
+  --room-glow: rgba(136, 170, 200, 0.2);
+}
+
+:root {
+  transition:
+    --room-top var(--room-duration) var(--room-ease),
+    --room-bottom var(--room-duration) var(--room-ease),
+    --room-accent var(--room-duration) var(--room-ease),
+    --room-ink var(--room-duration) var(--room-ease),
+    --room-glow var(--room-duration) var(--room-ease);
 }
 
 .dark {
-  --background: #1a141f;
-  --foreground: #f1ebf0;
-  --card: #231b29;
-  --card-foreground: #f1ebf0;
-  --muted: #2a2130;
-  --muted-foreground: #b3a6b8;
-  --accent: #33283a;
-  --accent-foreground: #f1ebf0;
-  --primary: #b6460e;
-  --primary-foreground: #ffffff;
-  --secondary: #3a1a2e;
-  --secondary-foreground: #f0c9de;
-  --destructive: #e5484d;
-  --success: #22c55e;
-  --warning: #f08a4b;
-  --border: #3a2e42;
-  --input: #4a3b52;
-  --ring: #d0643a;
-  --sidebar: #120d16;
-  --sidebar-foreground: #f4eef2;
-  --sidebar-muted: #a99bb0;
-  --sidebar-accent: #2a2030;
-  --canvas: #1a141f;
-  --paper: #f4f1ee;
-  --bubble-agent-bg: var(--muted);
+  --background: #121815;
+  --foreground: #eef2ee;
+  --card: rgba(30, 38, 34, 0.62);
+  --card-foreground: #eef2ee;
+  --popover: rgba(26, 33, 30, 0.9);
+  --muted: rgba(255, 255, 255, 0.06);
+  --muted-foreground: #a7b6ac;
+  --accent: rgba(255, 255, 255, 0.09);
+  --accent-foreground: #eef2ee;
+  --primary: #eaf1ea;
+  --primary-foreground: #14201a;
+  --secondary: rgba(139, 179, 149, 0.18);
+  --secondary-foreground: #d6e7da;
+  --destructive: #f07062;
+  --success: #5fd08f;
+  --warning: #f0a060;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.15);
+  --ring: #ee765f;
+  --sidebar: #0d1210;
+  --sidebar-accent: #1d2823;
+  --canvas: #121815;
+
+  --glass-bg: linear-gradient(180deg, rgba(46, 56, 51, 0.62) 0%, rgba(28, 35, 32, 0.5) 55%, rgba(22, 28, 25, 0.58) 100%);
+  --glass-bg-strong: linear-gradient(180deg, rgba(52, 63, 57, 0.82) 0%, rgba(30, 38, 34, 0.74) 100%);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-highlight: rgba(255, 255, 255, 0.14);
+  --glass-shadow:
+    inset 0 1px 0.5px var(--glass-highlight),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.3),
+    0 18px 40px -14px rgba(0, 0, 0, 0.6),
+    0 2px 6px rgba(0, 0, 0, 0.25);
+  --glass-shadow-sm:
+    inset 0 1px 0 var(--glass-highlight),
+    0 8px 18px -8px rgba(0, 0, 0, 0.5);
+
+  --bubble-agent-bg: rgba(40, 50, 45, 0.7);
+  --backdrop-filter: saturate(0.6) brightness(0.32) contrast(1.1);
+  --backdrop-veil: 0.55;
+}
+.dark:root,
+.dark[data-room] {
+  --room-top: #18201c;
+  --room-bottom: #0f1412;
+  --room-ink: #eef2ee;
 }
 
 @theme inline {
@@ -81,6 +207,7 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
@@ -102,17 +229,389 @@
   --color-canvas: var(--canvas);
   --color-paper: var(--paper);
   --color-ink: var(--brand-ink);
+  --color-sage: var(--sage);
+  --color-coral: var(--coral);
+  --color-room-accent: var(--room-accent);
   --color-plum: var(--brand-plum);
   --color-rust: var(--brand-rust);
   --font-sans: var(--font-app), system-ui, sans-serif;
+  --font-display: var(--font-display-serif), Georgia, serif;
+  --font-mono: var(--font-label-mono), ui-monospace, monospace;
+}
+
+html {
+  background: var(--room-bottom);
 }
 
 body {
-  background: var(--background);
+  background: transparent;
   color: var(--foreground);
 }
 
-/* Nền gradient thương hiệu (viền bảng phối đồ, nút shuffle) */
+/* ================= Nền boutique (AmbientBackdrop) ================= */
+.momo-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--room-top) 0%, var(--room-bottom) 100%);
+  view-transition-name: momo-ambient;
+  pointer-events: none;
+}
+.momo-ambient__room {
+  position: absolute;
+  inset: -2%;
+  background-size: cover;
+  background-position: center 62%;
+  opacity: 0;
+  filter: var(--backdrop-filter);
+  transform: scale(1.03);
+  transition:
+    opacity var(--room-duration) var(--room-ease),
+    transform 1400ms var(--room-ease),
+    filter var(--room-duration) var(--room-ease);
+}
+.momo-ambient__room--studio {
+  background-image: url("/blender-icons/store-backdrop-3d.png");
+}
+.momo-ambient__room--chat {
+  background-image: url("/blender-icons/chat-lounge-3d.webp");
+  background-position: center 58%;
+}
+.momo-ambient__room--saved {
+  background-image: url("/blender-icons/saved-wardrobe-3d.webp");
+}
+.momo-ambient__room--login {
+  background-image: url("/blender-icons/login-entrance-3d.webp");
+  background-position: center 55%;
+}
+:root:not([data-room]) .momo-ambient__room--studio,
+:root[data-room="studio"] .momo-ambient__room--studio,
+:root[data-room="search"] .momo-ambient__room--studio,
+:root[data-room="chat"] .momo-ambient__room--chat,
+:root[data-room="saved"] .momo-ambient__room--saved,
+:root[data-room="login"] .momo-ambient__room--login {
+  opacity: 1;
+  transform: scale(1);
+}
+/* Màn sương màu phòng phủ lên ảnh — đổi màu dần theo --room-* */
+.momo-ambient__veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120% 70% at 50% 0%, var(--room-glow) 0%, transparent 60%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--room-top) 72%, transparent) 0%,
+      color-mix(in srgb, var(--room-top) 50%, transparent) 45%,
+      color-mix(in srgb, var(--room-bottom) 74%, transparent) 100%
+    );
+  opacity: var(--backdrop-veil);
+}
+.dark .momo-ambient__veil {
+  opacity: 0.8;
+}
+
+@layer components {
+/* ================= Liquid Glass primitives ================= */
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+.glass-strong {
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+.glass-pill {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-sm);
+}
+/* Nút tối kiểu "3D CẢ OUTFIT" của Studio */
+.ink-pill {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 88%, white 6%) 0%, var(--primary) 100%);
+  color: var(--primary-foreground);
+  border: 1px solid color-mix(in srgb, var(--primary) 70%, white 30%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 10px 22px -10px rgba(15, 26, 21, 0.55);
+}
+/* Nhãn nhỏ kiểu "SMART CASUAL" của Studio */
+.eyebrow-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+}
+
+/* ================= Thanh tab cố định (GlassTopbar) ================= */
+.momo-topbar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 60;
+  height: var(--topbar-h);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 0 clamp(12px, 4.5vw, 84px);
+  background: color-mix(in srgb, var(--room-top) 46%, transparent);
+  border-bottom: 1px solid var(--glass-border);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  view-transition-name: momo-topbar;
+}
+.momo-brand {
+  justify-self: start;
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: -1.6px;
+  line-height: 1;
+  color: var(--room-ink);
+  text-decoration: none;
+  font-family: var(--font-app), sans-serif;
+  white-space: nowrap;
+}
+.momo-brand span {
+  margin-left: 3px;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-style: italic;
+  letter-spacing: -0.5px;
+  color: var(--room-accent);
+}
+.momo-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+}
+.momo-nav__item {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  color: color-mix(in srgb, var(--room-ink) 62%, transparent);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 320ms var(--room-ease);
+}
+.momo-nav__item:hover,
+.momo-nav__item[aria-current="page"] {
+  color: var(--room-ink);
+}
+.momo-nav__item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.momo-nav__count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--primary-foreground);
+  background: var(--room-accent);
+}
+/* Viên kính trượt dưới tab đang mở + chấm coral (giống Studio), di chuyển kiểu lò xo */
+.momo-nav__indicator {
+  position: absolute;
+  z-index: 0;
+  top: 4px;
+  left: 0;
+  height: 34px;
+  width: var(--ind-w, 0px);
+  transform: translateX(var(--ind-x, 0px));
+  border-radius: 999px;
+  opacity: var(--ind-o, 0);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-sm);
+  transition:
+    transform 560ms cubic-bezier(0.34, 1.32, 0.5, 1),
+    width 560ms cubic-bezier(0.34, 1.32, 0.5, 1),
+    opacity 300ms ease;
+}
+.momo-nav__indicator::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--room-accent);
+}
+.momo-nav[data-ready="false"] .momo-nav__indicator {
+  transition: none;
+}
+.momo-topbar__right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.momo-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  color: var(--room-ink);
+  transition: transform 160ms ease, background 200ms ease;
+}
+.momo-icon-btn:hover {
+  transform: translateY(-1px);
+}
+.momo-icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.momo-account {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--room-ink);
+  text-decoration: none;
+  transition: transform 160ms ease;
+}
+.momo-account:hover {
+  transform: translateY(-1px);
+}
+.momo-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 800;
+  color: #416043;
+  background: radial-gradient(circle at 30% 25%, #e9f3e9 0%, rgba(199, 220, 199, 0.9) 60%, rgba(160, 196, 165, 0.9) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: var(--glass-shadow-sm);
+  text-decoration: none;
+}
+@media (max-width: 720px) {
+  .momo-topbar {
+    grid-template-columns: auto 1fr auto;
+    gap: 6px;
+  }
+  .momo-brand {
+    font-size: 19px;
+  }
+  .momo-brand span {
+    display: none;
+  }
+  .momo-nav {
+    justify-self: center;
+  }
+  .momo-nav__item {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .momo-topbar__right .momo-hide-sm {
+    display: none;
+  }
+}
+
+/* Nội dung trang nằm dưới thanh tab cố định */
+.momo-page {
+  min-height: 100dvh;
+  padding-top: var(--topbar-h);
+}
+
+/* ================= Chuyển trang (React <ViewTransition>) =================
+ * Thanh tab và nền KHÔNG chụp ảnh tĩnh: hiện "live" để viên kính trượt và màu phòng chuyển dần theo CSS.
+ * Chỉ nội dung trang cross-fade + nhòe nhẹ, như đi từ khu này sang khu khác trong cùng cửa hàng. */
+::view-transition-old(momo-topbar),
+::view-transition-old(momo-ambient) {
+  display: none;
+}
+::view-transition-new(momo-topbar),
+::view-transition-new(momo-ambient) {
+  animation: none;
+}
+::view-transition-group(momo-topbar) {
+  z-index: 10;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-old(root) {
+  display: none;
+}
+::view-transition-old(.room-swap) {
+  animation: room-out 260ms var(--room-ease) both;
+}
+::view-transition-new(.room-swap) {
+  animation: room-in 520ms var(--room-ease) 120ms both;
+}
+::view-transition-group(.room-swap) {
+  animation-duration: 0s;
+}
+@keyframes room-out {
+  to {
+    opacity: 0;
+    filter: blur(6px);
+    transform: scale(0.985);
+  }
+}
+@keyframes room-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(10px) scale(1.01);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --room-duration: 0ms;
+  }
+  ::view-transition-old(.room-swap),
+  ::view-transition-new(.room-swap) {
+    animation: none;
+  }
+  .momo-nav__indicator {
+    transition: none;
+  }
+}
+
+/* Nền gradient thương hiệu */
 .bg-brand-gradient {
   background-image: var(--brand-gradient);
 }
@@ -120,4 +619,32 @@ body {
 /* Thanh cuộn ngang mảnh cho carousel thẻ sản phẩm */
 .scroll-thin {
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+}
+
+/* Hiện dần khi vào (thẻ sản phẩm, tin nhắn) */
+@keyframes glass-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+}
+.animate-glass-rise {
+  animation: glass-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Icon Blender lơ lửng nhẹ */
+@keyframes momo-float {
+  50% {
+    transform: translateY(-6px) rotate(-2deg);
+  }
+}
+.momo-float {
+  animation: momo-float 5.5s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .momo-float {
+    animation: none;
+  }
 }

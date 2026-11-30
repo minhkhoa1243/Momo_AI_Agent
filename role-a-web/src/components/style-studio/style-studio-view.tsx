@@ -14,6 +14,7 @@
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { OutfitStage, type OutfitItemData, type OutfitSlot, type ProductInfoPortContext } from "@/components/style-studio/outfit-ui";
 import { useViewer } from "@/hooks/use-viewer";
 import { ApiCallError, api } from "@/lib/api-client";
@@ -78,8 +79,6 @@ function Studio() {
   const [locked, setLocked] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<null | "compose" | "save">(null);
   const [note, setNote] = useState<Note>(null);
-  const [saved, setSaved] = useState<SavedOutfit[] | null>(null);
-  const [savedOpen, setSavedOpen] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(null);
   const seed = useRef(1);
   const realPoolRef = useRef<Partial<Record<ItemSubkind, OutfitItemData[]>>>({});
@@ -92,17 +91,16 @@ function Studio() {
   const fail = (e: unknown) =>
     setNote({ kind: "error", text: e instanceof Error ? e.message : String(e), login: e instanceof ApiCallError && (e.status === 401 || e.status === 429) && !user });
 
-  // ---------- Đã lưu (Supabase) ----------
-  const loadSaved = useCallback(async () => {
-    try {
-      setSaved((await api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" })).items);
-    } catch {
-      setSaved([]);
-    }
-  }, []);
+  // Màu nhấn + mực của style hiện tại → thanh tab chung (globals.css: --room-accent/--room-ink chuyển dần)
   useEffect(() => {
-    if (user) void loadSaved(); // eslint-disable-line react-hooks/set-state-in-effect -- tải dữ liệu từ server khi biết là user
-  }, [user, loadSaved]);
+    const root = document.documentElement.style;
+    root.setProperty("--room-accent", style.theme.accent);
+    if (style.theme.ink) root.setProperty("--room-ink", style.theme.ink);
+    return () => {
+      root.removeProperty("--room-accent");
+      root.removeProperty("--room-ink");
+    };
+  }, [style.theme.accent, style.theme.ink]);
 
   async function save() {
     if (!user) {
@@ -118,8 +116,8 @@ function Studio() {
           reason: (title ?? style.title).slice(0, 500), occasion, sourceImageUrl: null, flatlayUrl: null, renderUrl: null,
         },
       });
-      setSaved((l) => [out, ...(l ?? [])]);
       setSavedId(out.id);
+      window.dispatchEvent(new Event(SAVED_CHANGED_EVENT));
       setNote({ kind: "info", text: t("saved") });
     } catch (e) {
       fail(e);
@@ -137,20 +135,23 @@ function Studio() {
     setOccasion(o.occasion);
     setLocked(new Set());
     setSavedId(o.id);
-    setSavedOpen(false);
-    setNote(null);
+    setNote({ kind: "info", text: t("openedSaved", { title: o.reason ?? "Outfit" }) });
   }
 
-  async function deleteSaved(o: SavedOutfit) {
-    if (!window.confirm(t("deleteConfirm"))) return;
-    try {
-      await api(`/api/outfits/${o.id}`, { method: "DELETE" });
-      setSaved((l) => (l ?? []).filter((x) => x.id !== o.id));
-      if (savedId === o.id) setSavedId(null);
-    } catch (e) {
-      fail(e);
-    }
-  }
+  // ---------- Mở outfit đã lưu: /studio?outfit=<id> (từ tab "Đã lưu") ----------
+  const openedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("outfit");
+    if (!user || !id || openedRef.current === id) return;
+    openedRef.current = id;
+    api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" })
+      .then((d) => {
+        const o = d.items.find((x) => x.id === id);
+        if (o) openSaved(o);
+      })
+      .catch(fail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ mở 1 lần khi biết là user
+  }, [user]);
 
   // ---------- Gợi ý cả bộ từ hàng thật (C: /api/outfit/compose, sản phẩm lấy từ kho của B) ----------
   async function compose(over: { budget?: number | null; occasion?: Occasion | null; fallbackDemoIndex?: number } = {}) {
@@ -324,31 +325,6 @@ function Studio() {
 
   return (
     <main className="app-shell">
-      <header className="topbar">
-        <Link className="brand" href="/" aria-label={t("backToChat")}>
-          momo<span>style</span>
-        </Link>
-        <nav>
-          <Link href="/">{t("navChat")}</Link>
-          <a className="nav-active" href="#studio">Style studio</a>
-          <button type="button" className="topbar-link" onClick={() => setSavedOpen((v) => !v)} aria-expanded={savedOpen}>
-            {t("navSaved")}
-            {user && saved?.length ? ` (${saved.length})` : ""}
-          </button>
-        </nav>
-        {user ? (
-          <Link className="profile" href="/profile" aria-label={t("account")} title={user.email ?? ""}>
-            <span>{(user.name ?? user.email ?? "?").slice(0, 2).toUpperCase()}</span>
-          </Link>
-        ) : (
-          <Link className="profile profile--login" href="/login?next=/studio">
-            <span>{t("login")}</span>
-          </Link>
-        )}
-      </header>
-
-      {savedOpen && <SavedPanel user={Boolean(user)} saved={saved} activeId={savedId} onOpen={openSaved} onDelete={(o) => void deleteSaved(o)} onClose={() => setSavedOpen(false)} />}
-
       <div className="studio-layout" id="studio">
         <OutfitStage
           eyebrow={style.eyebrow}
@@ -521,52 +497,5 @@ function Assistant(props: {
         </button>
       </div>
     </section>
-  );
-}
-
-function SavedPanel({ user, saved, activeId, onOpen, onDelete, onClose }: {
-  user: boolean;
-  saved: SavedOutfit[] | null;
-  activeId: string | null;
-  onOpen: (o: SavedOutfit) => void;
-  onDelete: (o: SavedOutfit) => void;
-  onClose: () => void;
-}) {
-  const t = useTranslations("styleStudio");
-  return (
-    <aside className="studio-saved" aria-label={t("navSaved")}>
-      <header>
-        <strong>{t("navSaved")}</strong>
-        <button type="button" onClick={onClose} aria-label={t("collapse")}>×</button>
-      </header>
-      {!user ? (
-        <p>
-          <Link href="/login?next=/studio">{t("login")}</Link> {t("savedLogin")}
-        </p>
-      ) : saved === null ? (
-        <p>…</p>
-      ) : saved.length === 0 ? (
-        <p>{t("savedEmpty")}</p>
-      ) : (
-        <ul>
-          {saved.map((o) => {
-            const img = o.items.find((i) => i.product?.images?.[0])?.product?.images[0];
-            return (
-              <li key={o.id} className={o.id === activeId ? "is-active" : ""}>
-                <button type="button" onClick={() => onOpen(o)}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {img ? <img src={img} alt="" /> : <span className="studio-saved__ph" />}
-                  <span>
-                    <b>{o.reason ?? "Outfit"}</b>
-                    <small>{formatVnd(o.totalPrice) || "—"} · {new Date(o.createdAt).toLocaleDateString("vi-VN")}</small>
-                  </span>
-                </button>
-                <button type="button" className="studio-saved__del" onClick={() => onDelete(o)} aria-label={t("deleteSaved")}>×</button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </aside>
   );
 }

@@ -42,7 +42,10 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
       {messages.map((m) =>
         m.role === "user" ? (
           <div key={m.id} className="flex justify-end">
-            <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2 text-sm" style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}>
+            <div
+              className="animate-glass-rise max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-md px-4 py-2.5 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_26px_-14px_rgba(15,26,21,0.55)] transition-[background] duration-700"
+              style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}
+            >
               {m.content}
             </div>
           </div>
@@ -75,29 +78,32 @@ function AssistantMessage({
   const error = m.parts.find((p): p is Extract<MessagePart, { type: "error" }> => p.type === "error");
 
   return (
-    <div className="flex flex-col gap-2">
-      <span className="text-xs font-medium text-muted-foreground">{agentName || t("agentLabel")}</span>
+    <div className="animate-glass-rise flex flex-col gap-2">
+      <span className="flex items-center gap-2">
+        <span className="size-5 rounded-full bg-[radial-gradient(circle_at_32%_28%,#ffffff_0%,#cfe3d3_45%,#8bb395_100%)] shadow-[0_2px_8px_rgba(31,52,44,0.25)]" aria-hidden />
+        <span className="eyebrow-label">{agentName || t("agentLabel")}</span>
+      </span>
 
       {m.pending && !m.content && !m.parts.length && (
         <div className="flex flex-col gap-2" aria-live="polite">
-          <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
+          <p className="glass-pill inline-flex items-center gap-2 self-start rounded-full px-3.5 py-1.5 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin text-room-accent" />
             {t.has(`status.${m.status}`) ? t(`status.${m.status}`) : t("status.working")}
           </p>
           {m.status === "searching_sources" && (
             <div className="flex gap-3 overflow-hidden">
               {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="h-72 w-56 shrink-0 rounded-xl" />
+                <Skeleton key={i} className="glass h-72 w-56 shrink-0 rounded-[22px]" />
               ))}
             </div>
           )}
         </div>
       )}
 
-      {m.content && <div className="whitespace-pre-wrap rounded-2xl rounded-bl-md bg-[var(--bubble-agent-bg)] px-4 py-2 text-sm">{m.content}</div>}
+      {m.content && <div className="glass max-w-[92%] self-start whitespace-pre-wrap rounded-[22px] rounded-tl-md px-4 py-2.5 text-sm leading-relaxed">{m.content}</div>}
 
       {clarify && (
-        <div className="flex flex-col gap-2 rounded-2xl rounded-bl-md bg-[var(--bubble-agent-bg)] px-4 py-3 text-sm">
+        <div className="glass flex max-w-[92%] flex-col gap-2.5 self-start rounded-[22px] rounded-tl-md px-4 py-3 text-sm">
           <p>{clarify.question}</p>
           <div className="flex flex-wrap gap-2">
             {clarify.quickReplies.map((r) => (
@@ -118,13 +124,13 @@ function AssistantMessage({
               <Loader2 className="size-3 animate-spin" /> {tc("reordering")}
             </p>
           )}
-          <div className={`scroll-thin -mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-2 sm:-mx-4 sm:px-4 ${reordering ? "opacity-60" : ""}`}>
+          <div className={`scroll-thin -mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 transition-opacity sm:-mx-4 sm:px-4 ${reordering ? "opacity-60" : ""}`}>
             {products.items.map((p) => (
               <ProductCard key={p.id} p={p} compare={compareFor(p, products.priceCompare)} className="snap-start" />
             ))}
           </div>
           {products.total > products.items.length && (
-            <Link href={searchHref(products)} onClick={() => onViewAll(products)} className="self-start text-sm font-medium text-primary hover:underline">
+            <Link href={searchHref(products)} onClick={() => onViewAll(products)} className="glass-pill self-start rounded-full px-4 py-1.5 text-xs font-semibold transition-transform hover:-translate-y-px">
               {t("viewAll", { total: products.total })} →
             </Link>
           )}
@@ -132,7 +138,7 @@ function AssistantMessage({
       )}
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm" role="alert">
+        <div className="glass flex items-start gap-2 rounded-2xl border-destructive/40 px-3.5 py-2.5 text-sm" role="alert">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="flex-1">
             <p>

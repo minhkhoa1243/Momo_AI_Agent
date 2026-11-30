@@ -61,7 +61,12 @@
     "sourcesMissing": "No results yet from: {list}",
     "guestNotice": "You're a guest — history is saved in this browser only.",
     "debug": "Debug",
-    "agentLabel": "Assistant"
+    "agentLabel": "Assistant",
+    "assistantPill": "{name} · online",
+    "emptyEyebrow": "Personal shopper · 5 marketplaces",
+    "sourcesLabel": "Marketplaces searched",
+    "resultsCount": "{count} items",
+    "quotaEyebrow": "Guest limit reached"
   },
   "chips": {
     "label": "Criteria",
@@ -249,7 +254,8 @@
     "saved": "Saved",
     "skip": "Skip",
     "privacy": "Measurements are personal data: only you can see them; they're used to pick a mannequin and suggest sizes. You can delete them anytime.",
-    "guestNote": "You're a guest — your profile is saved in this browser."
+    "guestNote": "You're a guest — your profile is saved in this browser.",
+    "eyebrow": "Style profile"
   },
   "login": {
     "title": "Sign in",
@@ -266,7 +272,19 @@
     "devHint": "Supabase isn't configured — sign in with any email to try the history flow. Never use in production.",
     "devButton": "Dev sign-in",
     "unavailable": "Sign-in isn't configured in this environment.",
-    "error": "Sign-in failed"
+    "error": "Sign-in failed",
+    "eyebrow": "MOMO style members",
+    "heroTitle": "Step into your fitting room",
+    "signUpTitle": "Create account",
+    "passwordNew": "Password (at least 8 characters)",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "forgotHint": "Enter your email first",
+    "guest": "Continue as guest",
+    "guestHint": "Guests: history stays in this browser only.",
+    "perkHistory": "Chat history on every device",
+    "perkOutfits": "Save outfits to your wardrobe, reopen in Studio",
+    "perkUnlimited": "Unlimited searches & styling"
   },
   "styleStudio": {
     "backToChat": "Back to chat",
@@ -302,6 +320,30 @@
     "buy": "Buy",
     "buyOn": "Buy on {source}",
     "demo": "sample",
-    "demoHint": "Studio sample item — no shop link yet. Press \"Suggest real items\" to get items from shops."
+    "demoHint": "Studio sample item — no shop link yet. Press \"Suggest real items\" to get items from shops.",
+    "openedSaved": "Opened \"{title}\" from your wardrobe."
+  },
+  "nav": {
+    "home": "MOMO style — back to chat",
+    "chat": "Chat",
+    "studio": "Style studio",
+    "saved": "Saved"
+  },
+  "saved": {
+    "eyebrow": "Your wardrobe",
+    "title": "Saved outfits",
+    "subtitle": "Looks you put together in Style studio — reopen to tweak or shop.",
+    "guestTitle": "Your wardrobe is locked",
+    "guestBody": "Sign in to save outfits and reopen them on any device.",
+    "login": "Sign in",
+    "newOutfit": "Style a new look",
+    "newOutfitHint": "Open Style studio",
+    "empty": "No outfits yet — style one and press \"Save outfit\" in the assistant.",
+    "open": "Open in Studio",
+    "delete": "Delete outfit",
+    "deleteConfirm": "Delete this outfit?",
+    "outfit": "Outfit",
+    "pieces": "{count} pieces",
+    "noImage": "No image yet"
   }
 }

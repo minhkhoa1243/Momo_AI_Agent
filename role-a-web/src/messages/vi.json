@@ -61,7 +61,12 @@
     "sourcesMissing": "Chưa lấy được kết quả từ: {list}",
     "guestNotice": "Bạn đang dùng chế độ khách — lịch sử chỉ lưu trên trình duyệt này.",
     "debug": "Debug",
-    "agentLabel": "Trợ lý"
+    "agentLabel": "Trợ lý",
+    "assistantPill": "{name} · đang trực tuyến",
+    "emptyEyebrow": "Personal shopper · 5 sàn",
+    "sourcesLabel": "Các sàn được tìm",
+    "resultsCount": "{count} món",
+    "quotaEyebrow": "Hết lượt khách"
   },
   "chips": {
     "label": "Tiêu chí",
@@ -249,7 +254,8 @@
     "saved": "Đã lưu",
     "skip": "Bỏ qua",
     "privacy": "Số đo là dữ liệu cá nhân: chỉ bạn xem được, dùng để chọn hình nhân và gợi ý size. Bạn có thể xóa bất kỳ lúc nào.",
-    "guestNote": "Bạn đang là khách — hồ sơ lưu trên trình duyệt này."
+    "guestNote": "Bạn đang là khách — hồ sơ lưu trên trình duyệt này.",
+    "eyebrow": "Hồ sơ phong cách"
   },
   "login": {
     "title": "Đăng nhập",
@@ -266,7 +272,19 @@
     "devHint": "Chưa cấu hình Supabase — đăng nhập giả bằng email để thử luồng lưu lịch sử. Không dùng ở production.",
     "devButton": "Đăng nhập dev",
     "unavailable": "Đăng nhập chưa được cấu hình ở môi trường này.",
-    "error": "Đăng nhập không thành công"
+    "error": "Đăng nhập không thành công",
+    "eyebrow": "Thành viên MOMO style",
+    "heroTitle": "Bước vào phòng thử của bạn",
+    "signUpTitle": "Tạo tài khoản",
+    "passwordNew": "Mật khẩu (ít nhất 8 ký tự)",
+    "showPassword": "Hiện mật khẩu",
+    "hidePassword": "Ẩn mật khẩu",
+    "forgotHint": "Nhập email trước",
+    "guest": "Tiếp tục với tư cách khách",
+    "guestHint": "Khách: lịch sử chỉ lưu trên trình duyệt này.",
+    "perkHistory": "Lịch sử chat trên mọi thiết bị",
+    "perkOutfits": "Lưu outfit vào tủ đồ, mở lại trong Studio",
+    "perkUnlimited": "Không giới hạn lượt tìm & phối đồ"
   },
   "styleStudio": {
     "backToChat": "Về trò chuyện",
@@ -302,6 +320,30 @@
     "buy": "Mua",
     "buyOn": "Mua trên {source}",
     "demo": "mẫu",
-    "demoHint": "Món mẫu của studio — chưa có link mua. Bấm \"Gợi ý hàng thật\" để lấy hàng từ cửa hàng."
+    "demoHint": "Món mẫu của studio — chưa có link mua. Bấm \"Gợi ý hàng thật\" để lấy hàng từ cửa hàng.",
+    "openedSaved": "Đã mở \"{title}\" từ tủ đồ."
+  },
+  "nav": {
+    "home": "MOMO style — về trò chuyện",
+    "chat": "Trò chuyện",
+    "studio": "Style studio",
+    "saved": "Đã lưu"
+  },
+  "saved": {
+    "eyebrow": "Tủ đồ của bạn",
+    "title": "Outfit đã lưu",
+    "subtitle": "Những bộ bạn đã phối trong Style studio — mở lại để chỉnh hoặc mua.",
+    "guestTitle": "Tủ đồ đang khóa",
+    "guestBody": "Đăng nhập để lưu outfit và mở lại trên mọi thiết bị.",
+    "login": "Đăng nhập",
+    "newOutfit": "Phối bộ mới",
+    "newOutfitHint": "Mở Style studio",
+    "empty": "Chưa có outfit nào — phối một bộ rồi bấm \"Lưu outfit\" trong trợ lý.",
+    "open": "Mở trong Studio",
+    "delete": "Xóa outfit",
+    "deleteConfirm": "Xóa outfit này?",
+    "outfit": "Outfit",
+    "pieces": "{count} món",
+    "noImage": "Chưa có ảnh"
   }
 }

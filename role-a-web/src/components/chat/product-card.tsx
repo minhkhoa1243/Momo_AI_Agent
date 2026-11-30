@@ -48,22 +48,22 @@ export function ProductCard({ p, compare, className }: { p: Card; compare?: Pric
   }
 
   return (
-    <article className={cn("flex w-56 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground", className)}>
-      <div className="relative">
+    <article className={cn("glass group flex w-56 shrink-0 flex-col overflow-hidden rounded-[22px] p-1.5 text-card-foreground transition-transform duration-300 hover:-translate-y-1", className)}>
+      <div className="relative overflow-hidden rounded-2xl">
         {/* Ảnh từ CDN của nhiều sàn khác nhau (+ data URL ở mock) → dùng <img> thay vì next/image để khỏi khai báo từng domain */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={p.images[0]} alt={p.title} loading="lazy" className="aspect-square w-full bg-muted object-cover" />
+        <img src={p.images[0]} alt={p.title} loading="lazy" className="aspect-square w-full bg-white/60 object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
         <div className="absolute left-2 top-2 flex gap-1">
           <SourceBadge source={p.source} />
           {discount > 0 && <Badge className="border-transparent bg-destructive text-white">-{discount}%</Badge>}
         </div>
       </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-3">
+      <div className="flex flex-1 flex-col gap-1.5 px-2 pb-1.5 pt-2.5">
         <h3 className="line-clamp-2 text-sm font-medium leading-snug" title={p.title}>
           {p.title}
         </h3>
         <div className="flex items-baseline gap-2">
-          <span className="text-base font-semibold text-primary">{formatVnd(p.price)}</span>
+          <span className="font-mono text-[15px] font-medium tracking-tight text-foreground">{formatVnd(p.price)}</span>
           {p.original_price && p.original_price > p.price && <span className="text-xs text-muted-foreground line-through">{formatVnd(p.original_price)}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
@@ -80,11 +80,11 @@ export function ProductCard({ p, compare, className }: { p: Card; compare?: Pric
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <span className="truncate">{p.shop_name}</span>
             {/* B gửi chữ hiển thị sẵn ("Shopee Mall"); khóa ngắn (mall/official) thì dịch */}
-            {p.shop_badge && <Badge className="border-primary/40 text-primary">{t.has(p.shop_badge) ? t(p.shop_badge) : p.shop_badge}</Badge>}
+            {p.shop_badge && <Badge className="border-room-accent/40 text-room-accent">{t.has(p.shop_badge) ? t(p.shop_badge) : p.shop_badge}</Badge>}
           </div>
         )}
         {p.why_recommended && <p className="line-clamp-2 text-xs text-muted-foreground">✓ {p.why_recommended}</p>}
-        {group ? <PriceCompareLine group={group} /> : p.price_comparison_summary && <p className="rounded-md bg-secondary px-2 py-1 text-xs text-secondary-foreground">{p.price_comparison_summary}</p>}
+        {group ? <PriceCompareLine group={group} /> : p.price_comparison_summary && <p className="rounded-xl bg-secondary px-2 py-1 text-xs text-secondary-foreground">{p.price_comparison_summary}</p>}
         <p className="text-[11px] text-muted-foreground" title={t("finalPrice")}>
           {mins == null ? "" : mins < 1 ? t("updatedNow") : t("updated", { minutes: mins })}
         </p>

@@ -29,8 +29,8 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-3 pb-3 sm:px-4">
-      <div className="scroll-thin mb-2 flex gap-2 overflow-x-auto" role="group" aria-label={tc("label")}>
+    <div className="relative mx-auto w-full max-w-3xl px-3 pb-3 sm:px-4">
+      <div className="scroll-thin -mx-1 mb-2 flex gap-2 overflow-x-auto px-1 py-1" role="group" aria-label={tc("label")}>
         {CHIPS.map((c) => (
           <Chip key={c} active={chips.includes(c)} onClick={() => onToggleChip(c)}>
             {tc(c)}
@@ -38,13 +38,13 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
         ))}
       </div>
       <form
-        className="flex items-end gap-2 rounded-2xl border border-border bg-card p-2 shadow-sm focus-within:ring-2 focus-within:ring-ring"
+        className="glass-strong flex items-end gap-1.5 rounded-[28px] p-2 transition-shadow focus-within:ring-2 focus-within:ring-ring/60"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <Link href="/studio" className={buttonVariants({ variant: "ghost", size: "icon" })} aria-label={t("attach")} title={t("attach")}>
+        <Link href="/studio" className={`${buttonVariants({ variant: "ghost", size: "icon" })} text-muted-foreground hover:text-foreground`} aria-label={t("attach")} title={t("attach")}>
           <ImagePlus />
         </Link>
         <textarea
@@ -60,7 +60,7 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
           maxLength={2000}
           placeholder={t("placeholder")}
           aria-label={t("placeholder")}
-          className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
+          className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-1 py-2.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
           style={{ fieldSizing: "content" } as CSSProperties}
           disabled={disabled}
         />

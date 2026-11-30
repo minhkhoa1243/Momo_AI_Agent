@@ -8,7 +8,6 @@ import { Check } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { AppHeader } from "@/components/app-header";
 import { Button } from "@/components/ui/button";
 import { Chip, Input, Skeleton } from "@/components/ui/misc";
 import { useViewer } from "@/hooks/use-viewer";
@@ -25,9 +24,8 @@ export function ProfileView() {
   const mounted = useSyncExternalStore(noop, () => true, () => false);
   const { info } = useViewer();
   return (
-    <div className="flex min-h-dvh flex-col">
-      <AppHeader />
-      {mounted && info ? <ProfileForm isUser={info.viewer.kind === "user"} /> : <Skeleton className="m-4 h-96" />}
+    <div className="flex flex-col px-4 py-8">
+      {mounted && info ? <ProfileForm isUser={info.viewer.kind === "user"} /> : <Skeleton className="glass mx-auto h-96 w-full max-w-xl rounded-[32px]" />}
     </div>
   );
 }
@@ -68,15 +66,16 @@ function ProfileForm({ isUser }: { isUser: boolean }) {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-xl flex-col gap-6 p-4">
+    <main className="glass-strong animate-glass-rise mx-auto flex w-full max-w-xl flex-col gap-6 rounded-[32px] p-6 sm:p-8">
       <header>
-        <h1 className="text-xl font-semibold">{t("title")}</h1>
+        <p className="eyebrow-label">{t("eyebrow")}</p>
+        <h1 className="mt-1 font-display text-3xl font-medium italic">{t("title")}</h1>
         <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         {!isUser && <p className="mt-1 text-xs text-warning">{t("guestNote")}</p>}
       </header>
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-medium">{t("q1")}</h2>
+        <h2 className="font-semibold">{t("q1")}</h2>
         <div className="flex gap-2" role="group" aria-label={t("gender")}>
           {(["male", "female"] as const).map((g) => (
             <Chip key={g} active={p.gender === g} onClick={() => setP({ ...p, gender: p.gender === g ? null : g })}>
@@ -105,7 +104,7 @@ function ProfileForm({ isUser }: { isUser: boolean }) {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-medium">{t("q2")}</h2>
+        <h2 className="font-semibold">{t("q2")}</h2>
         <div className="flex flex-wrap gap-2">
           {STYLES.map((s) => (
             <Chip key={s} active={p.styles.includes(s)} onClick={() => setP({ ...p, styles: toggle(p.styles, s) })}>
@@ -116,7 +115,7 @@ function ProfileForm({ isUser }: { isUser: boolean }) {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-medium">{t("q3")}</h2>
+        <h2 className="font-semibold">{t("q3")}</h2>
         <label className="text-sm">
           {t("budget")}
           <Input inputMode="numeric" className="mt-1 h-9" value={p.default_budget ?? ""} onChange={(e) => setP({ ...p, default_budget: num(e.target.value) })} />
@@ -131,7 +130,7 @@ function ProfileForm({ isUser }: { isUser: boolean }) {
         </div>
       </section>
 
-      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">{t("privacy")}</p>
+      <p className="rounded-2xl bg-muted p-3.5 text-xs text-muted-foreground">{t("privacy")}</p>
       {err && (
         <p className="text-sm text-destructive" role="alert">
           {err}

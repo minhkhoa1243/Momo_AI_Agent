@@ -6,14 +6,14 @@ export function Badge({ className, ...props }: ComponentProps<"span">) {
 }
 
 export function Skeleton({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("animate-pulse rounded-md bg-muted", className)} {...props} />;
+  return <div className={cn("animate-pulse rounded-2xl bg-muted", className)} {...props} />;
 }
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return (
     <input
       className={cn(
-        "h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        "glass-pill h-11 w-full rounded-2xl px-4 text-sm text-foreground outline-none transition-shadow placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/70",
         className,
       )}
       {...props}
@@ -28,8 +28,8 @@ export function Chip({ active, className, type = "button", ...props }: Component
       type={type}
       aria-pressed={active}
       className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
-        active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-accent",
+        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-[transform,background,color] duration-200 hover:-translate-y-px disabled:pointer-events-none disabled:opacity-50",
+        active ? "ink-pill" : "glass-pill text-foreground",
         className,
       )}
       {...props}

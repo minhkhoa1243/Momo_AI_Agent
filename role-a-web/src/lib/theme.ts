@@ -23,8 +23,10 @@ export interface ThemePreset {
 }
 
 export const PRESETS: ThemePreset[] = [
-  { id: "default", name: { vi: "Mặc định", en: "Default" }, from: "#70164d", to: "#70164d", wallpaper: "transparent", emoji: "👍" },
-  { id: "momo", name: { vi: "MOMO", en: "MOMO" }, from: "#70164d", to: "#b6460e", wallpaper: "linear-gradient(180deg,#fbf4f8,#fdf3ee)", emoji: "🍷" },
+  // Mặc định = mực xanh rêu của Style Studio; MOMO = rêu → coral đậm (cùng bảng màu Liquid Glass)
+  { id: "default", name: { vi: "Mặc định", en: "Default" }, from: "#1f342c", to: "#1f342c", wallpaper: "transparent", emoji: "👍" },
+  { id: "momo", name: { vi: "MOMO", en: "MOMO" }, from: "#1f342c", to: "#b4472f", wallpaper: "linear-gradient(180deg,#f3f6f1,#fbefe9)", emoji: "🌿" },
+  { id: "plum", name: { vi: "Mận", en: "Plum" }, from: "#70164d", to: "#b6460e", wallpaper: "linear-gradient(180deg,#fbf4f8,#fdf3ee)", emoji: "🍷" },
   { id: "rose", name: { vi: "Hồng", en: "Rose" }, from: "#f43f5e", to: "#ec4899", wallpaper: "linear-gradient(180deg,#fff1f2,#fdf2f8)", emoji: "💖" },
   { id: "ocean", name: { vi: "Đại dương", en: "Ocean" }, from: "#0369a1", to: "#1d4ed8", wallpaper: "linear-gradient(180deg,#f0f9ff,#eff6ff)", emoji: "🌊" },
   { id: "forest", name: { vi: "Rừng xanh", en: "Forest" }, from: "#15803d", to: "#3f6212", wallpaper: "linear-gradient(180deg,#f0fdf4,#f7fee7)", emoji: "🌿" },

@@ -20,7 +20,7 @@ export function PriceCompareLine({ group }: { group: PriceCompare }) {
   const { first, second, rest } = comparePieces(group);
   const src = (s: string) => (ts.has(s) ? ts(s) : s);
   return (
-    <p className="rounded-md bg-secondary px-2 py-1 text-xs text-secondary-foreground" aria-label={t("title")}>
+    <p className="rounded-xl bg-secondary px-2 py-1 text-xs text-secondary-foreground" aria-label={t("title")}>
       <a href={first.url} target="_blank" rel="noopener noreferrer sponsored" className="font-semibold hover:underline">
         {t("from", { price: formatVnd(first.price), source: src(first.source) })}
       </a>
