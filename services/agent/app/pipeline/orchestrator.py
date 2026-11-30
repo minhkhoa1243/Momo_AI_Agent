@@ -79,6 +79,12 @@ class AgentOrchestrator:
             res = await self._search.search(relaxed_intent)
             cards = self._ranking.rank(res.products, relaxed_intent, sort_by=sort_by)
 
+        # When real live products (non-placeholder images) are available alongside SQLite demo cards,
+        # prefer real products so placeholder demo cards don't crowd out real photos/links.
+        real_cards = [c for c in cards if c.images and not all("placehold.co" in str(u) for u in c.images)]
+        if real_cards and len(real_cards) < len(cards):
+            cards = real_cards
+
         if group_by_product and cards:
             img_embeddings = {p.id: p.image_embedding for p in res.products if p.image_embedding}
             cards, groups = group_and_compare_prices(cards, image_embeddings=img_embeddings or None)

@@ -33,8 +33,10 @@ class ParallelSearchEngine:
         cache: CacheProvider,
         timeout_seconds: float = 5.0,
         cache_ttl_seconds: int = 300,
+        fallback_connectors: list[BaseConnector] | None = None,
     ):
         self._connectors = connectors
+        self._fallback_connectors = list(fallback_connectors or [])
         self._cache = cache
         self._timeout = timeout_seconds
         self._cache_ttl = cache_ttl_seconds
@@ -70,6 +72,12 @@ class ParallelSearchEngine:
             logger.warning("Connector '%s' failed: %s", connector.name, exc)
             return connector.name, None
 
+    @staticmethod
+    def _is_placeholder_only(products: list[Product]) -> bool:
+        if not products:
+            return True
+        return all(not p.images or all("placehold.co" in str(img) for img in p.images) for p in products)
+
     async def search(
         self, intent: ParsedIntent, limit_per_source: int = 60, use_cache: bool = True
     ) -> ParallelSearchResult:
@@ -89,6 +97,7 @@ class ParallelSearchEngine:
 
         deduped: dict[str, Product] = {}
         failed_sources: list[str] = []
+        active_names = {c.name for c in active}
         for name, items in outcomes:
             if items is None:
                 failed_sources.append(name)
@@ -96,6 +105,25 @@ class ParallelSearchEngine:
             for p in items:
                 if p.id not in deduped:
                     deduped[p.id] = p
+
+        # Auto-fallback to live connectors when Supabase/catalog fails, returns 0 items,
+        # or only returns placeholder demo items.
+        catalog_unavailable = "indexed_catalog" in failed_sources or self._is_placeholder_only(list(deduped.values()))
+        if catalog_unavailable and self._fallback_connectors:
+            extra = [c for c in self._fallback_connectors if c.is_enabled and c.name not in active_names]
+            if extra:
+                logger.info(
+                    "Indexed catalog unavailable/empty; triggering live fallback connectors: %s",
+                    [c.name for c in extra],
+                )
+                fb_outcomes = await asyncio.gather(*(self._run_connector(c, intent, limit_per_source) for c in extra))
+                for name, items in fb_outcomes:
+                    if items is None:
+                        failed_sources.append(name)
+                        continue
+                    for p in items:
+                        if p.id not in deduped:
+                            deduped[p.id] = p
 
         products = list(deduped.values())
         if use_cache and products:

@@ -20,6 +20,57 @@ from app.schemas.product import Product, ProductSource
 logger = logging.getLogger(__name__)
 
 
+_CATEGORY_VI_QUERY: dict[str, str] = {
+    "outerwear": "áo khoác",
+    "tops": "áo thun sơ mi",
+    "bottoms": "quần dài",
+    "dresses": "váy đầm",
+    "shoes": "giày sneaker",
+    "bags": "túi xách",
+    "accessories": "phụ kiện thời trang",
+}
+
+_COLOR_VI_QUERY: dict[str, str] = {
+    "black": "đen",
+    "white": "trắng",
+    "red": "đỏ",
+    "blue": "xanh",
+    "navy": "xanh navy",
+    "beige": "be",
+    "cream": "kem",
+    "brown": "nâu",
+    "gray": "xám",
+    "grey": "xám",
+    "olive": "rêu",
+    "green": "xanh lá",
+    "pink": "hồng",
+}
+
+
+def build_tiki_live_query(intent: ParsedIntent) -> str:
+    """Build a clean Vietnamese Tiki search query from either VN or EN ParsedIntent."""
+    parts: list[str] = []
+    if intent.keywords_vi:
+        # Prefer concise Vietnamese terms (avoid long raw English sentences)
+        vi_terms = [k for k in intent.keywords_vi if len(k.split()) <= 3]
+        parts.extend(vi_terms[:2] if vi_terms else intent.keywords_vi[:1])
+    elif intent.category and intent.category in _CATEGORY_VI_QUERY:
+        parts.append(_CATEGORY_VI_QUERY[intent.category])
+    elif intent.raw_query.strip():
+        parts.append(intent.raw_query.strip())
+
+    joined_lower = " ".join(parts).lower()
+    if intent.gender == "male" and "nam" not in joined_lower:
+        parts.append("nam")
+    elif intent.gender == "female" and "nữ" not in joined_lower and "nu" not in joined_lower:
+        parts.append("nữ")
+    if intent.color and intent.color in _COLOR_VI_QUERY:
+        vi_color = _COLOR_VI_QUERY[intent.color]
+        if vi_color not in joined_lower:
+            parts.append(vi_color)
+    return " ".join(parts).strip() or intent.raw_query.strip()
+
+
 class TikiPublicConnector(BaseConnector):
     """Tiki public catalog connector (non-affiliate; safe for offline sync cron & optional live lookup)."""
 
@@ -43,7 +94,7 @@ class TikiPublicConnector(BaseConnector):
         if ProductSource.TIKI in intent.exclude_sources:
             return []
 
-        query = " ".join(intent.keywords_vi[:3]) or intent.raw_query
+        query = build_tiki_live_query(intent)
         return await self.fetch_by_keyword(query=query, category_hint=intent.category, limit=limit)
 
     async def fetch_by_keyword(
