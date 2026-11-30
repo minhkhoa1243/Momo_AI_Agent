@@ -73,19 +73,27 @@ export function InsertGapLine({
     <div
       className={`insert-zone insert-zone--${align} ${isOpen ? "insert-zone--open" : ""}`}
       data-insert={id}
-      onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
         setHovered(false);
         setPreviewItem(null);
       }}
     >
-      <div className="insert-hairline" aria-hidden="true">
+      <div
+        className="insert-hairline"
+        aria-hidden="true"
+        onMouseEnter={() => setHovered(true)}
+      >
         <span className="insert-line-left" />
         <span className="insert-dot" />
         <span className="insert-line-right" />
       </div>
 
-      <div className="insert-popover">
+      <div
+        className="insert-popover"
+        onMouseEnter={() => {
+          if (isOpen) setHovered(true);
+        }}
+      >
         <div className="insert-popover-row">
           <div className={`insert-preview ${previewItem ? "insert-preview--visible" : ""}`}>
             {previewItem && (

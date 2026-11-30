@@ -364,6 +364,7 @@
   padding: 0 12px;
   border: 0;
   background: transparent;
+  pointer-events: none;
 }
 
 .momo-style-studio .garment--active, .momo-style-studio .garment:hover, .momo-style-studio .garment:focus-within {
@@ -424,6 +425,7 @@
   align-items: center;
   justify-content: center;
   gap: 20px;
+  pointer-events: auto;
 }
 
 .momo-style-studio .item-arrow {
@@ -615,11 +617,11 @@
 /* FRAMELESS single search line + Gemini-clean recommendation lines anchored cleanly to the RIGHT of the right arrow */
 .momo-style-studio .garment-drawer {
   position: absolute;
-  left: calc(100% + 22px);
+  left: calc(100% + 16px);
   top: 50%;
   transform: translateY(-50%);
-  width: min(300px, 28vw);
-  min-width: 210px;
+  width: min(248px, 23vw);
+  min-width: 190px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -630,14 +632,14 @@
   z-index: 20;
 }
 
-/* Invisible hover bridge across the 22px gap between right arrow and search line */
+/* Invisible hover bridge across the 16px gap between right arrow and search line */
 .momo-style-studio .garment-drawer::before {
   content: "";
   position: absolute;
-  left: -26px;
-  top: -12px;
-  bottom: -12px;
-  width: 26px;
+  left: -20px;
+  top: -6px;
+  bottom: -6px;
+  width: 20px;
 }
 
 .momo-style-studio .garment-drawer--open {
@@ -849,39 +851,45 @@
   color: var(--muted);
 }
 
-/* Generous invisible hover hit-zone between layers (especially top Hat/Eyewear slot) */
+/* Tight center hover trigger between layers — only activates directly over the center hairline */
 .momo-style-studio .insert-zone {
-  flex: 0 0 20px;
-  height: 20px;
-  margin: -4px 0;
+  flex: 0 0 18px;
+  height: 18px;
+  margin: -3px auto;
+  width: fit-content;
+  align-self: center;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 16;
-  cursor: pointer;
+  pointer-events: none;
 }
 
 .momo-style-studio .insert-zone--top {
-  flex: 0 0 34px;
-  height: 34px;
-  margin: 0 0 -4px;
+  flex: 0 0 28px;
+  height: 28px;
+  margin: 0 auto -3px;
 }
 
 .momo-style-studio .insert-zone--open {
   z-index: 32;
+  pointer-events: auto;
 }
 
 .momo-style-studio .insert-hairline {
-  width: min(280px, 52%);
+  width: 120px;
+  height: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
-  opacity: 0.3;
+  opacity: 0.35;
+  pointer-events: auto;
+  cursor: pointer;
   transition: opacity 0.22s ease;
 }
 
-.momo-style-studio .insert-zone:hover .insert-hairline {
+.momo-style-studio .insert-hairline:hover, .momo-style-studio .insert-zone--open .insert-hairline {
   opacity: 0.9;
 }
 
@@ -889,7 +897,7 @@
   flex: 1;
   height: 1px;
   background: rgba(31, 52, 44, 0.34);
-  transform: scaleX(0.2);
+  transform: scaleX(0.25);
   transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -901,7 +909,7 @@
   transform-origin: left center;
 }
 
-.momo-style-studio .insert-zone:hover .insert-line-left, .momo-style-studio .insert-zone:hover .insert-line-right {
+.momo-style-studio .insert-hairline:hover .insert-line-left, .momo-style-studio .insert-hairline:hover .insert-line-right, .momo-style-studio .insert-zone--open .insert-line-left, .momo-style-studio .insert-zone--open .insert-line-right {
   transform: scaleX(1);
 }
 
@@ -912,14 +920,14 @@
   background: var(--coral);
 }
 
-/* Frameless airy insert popover (same Gemini clean aesthetic) */
+/* Compact frameless airy insert popover (same Gemini clean aesthetic) */
 .momo-style-studio .insert-popover {
   position: absolute;
   left: 50%;
-  width: min(440px, 92%);
+  width: min(340px, 84vw);
   opacity: 0;
   pointer-events: none;
-  padding: 10px 18px;
+  padding: 8px 14px;
   border-radius: 16px;
   background: rgba(242, 244, 239, 0.86);
   backdrop-filter: blur(20px);
