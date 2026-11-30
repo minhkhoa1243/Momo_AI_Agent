@@ -33,10 +33,14 @@ def create_app(
     elif settings is not None:
         # Keep explicit Settings(...) overrides isolated in tests (avoid leaking ambient env keys)
         effective_gemini_key = cfg.gemini_api_key if cfg.uses_gemini else ""
+        effective_openai_key = cfg.openai_api_key if cfg.uses_openai else ""
         o_cfg = get_outfit_settings().model_copy(
             update={
                 "gemini_api_key": effective_gemini_key,
                 "gemini_model": cfg.gemini_model,
+                "openai_api_key": effective_openai_key,
+                "openai_base_url": cfg.openai_base_url,
+                "openai_model": cfg.openai_model,
                 "supabase_url": cfg.supabase_url,
                 "supabase_service_role_key": cfg.supabase_service_role_key,
                 "upstash_redis_rest_url": cfg.upstash_redis_rest_url,
@@ -45,16 +49,15 @@ def create_app(
         )
     else:
         o_cfg = get_outfit_settings()
+        updates: dict[str, object] = {}
         if not cfg.uses_gemini:
-            # Enforce DISABLE_GEMINI_API / LLM_MODE=full_local across Role C as well
-            o_cfg = o_cfg.model_copy(
-                update={
-                    "gemini_api_key": "",
-                    "vision_provider": "heuristic"
-                    if o_cfg.vision_provider in ("auto", "gemini")
-                    else o_cfg.vision_provider,
-                }
-            )
+            updates["gemini_api_key"] = ""
+        if not cfg.uses_openai:
+            updates["openai_api_key"] = ""
+        if not cfg.uses_gemini and not cfg.uses_openai and o_cfg.vision_provider in ("auto", "gemini", "openai"):
+            updates["vision_provider"] = "heuristic"
+        if updates:
+            o_cfg = o_cfg.model_copy(update=updates)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

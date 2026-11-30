@@ -16,7 +16,7 @@ class OutfitSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # Provider
-    vision_provider: Literal["auto", "gemini", "heuristic"] = "auto"
+    vision_provider: Literal["auto", "gemini", "openai", "heuristic"] = "auto"
     render_providers: str = "local"  # danh sách cách nhau bởi dấu phẩy, thử theo thứ tự
     product_search: Literal["fixtures", "b_pipeline"] = "fixtures"
     storage_provider: Literal["local", "supabase"] = "local"
@@ -38,6 +38,12 @@ class OutfitSettings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     gemini_vision_model: str = ""
     gemini_image_model: str = ""
+
+    # OpenAI / ChatGPT (dùng chung OPENAI_API_KEY & OPENAI_MODEL từ cấu hình B)
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    openai_vision_model: str = ""
 
     # FASHN
     fashn_api_key: str = ""
@@ -77,6 +83,14 @@ class OutfitSettings(BaseSettings):
     @property
     def gemini_vision_ready(self) -> bool:
         return bool(self.gemini_api_key and self.effective_vision_model)
+
+    @property
+    def effective_openai_vision_model(self) -> str:
+        return self.openai_vision_model or self.openai_model
+
+    @property
+    def openai_vision_ready(self) -> bool:
+        return bool(self.openai_api_key and self.effective_openai_vision_model)
 
 
 @lru_cache

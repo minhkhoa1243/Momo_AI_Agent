@@ -50,6 +50,14 @@ class Settings(BaseSettings):
     gemini_embedding_model: str = "gemini-embedding-001"
     gemini_embedding_dimensions: int = 768
 
+    # OpenAI / ChatGPT API (REST via httpx — zero extra SDK dependency)
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
+    openai_embedding_dimensions: int = 768
+    openai_timeout_seconds: float = 30.0
+
     # Supabase Postgres + pgvector (falls back to SQLite when empty)
     supabase_url: str = ""
     supabase_service_role_key: str = ""
@@ -107,6 +115,12 @@ class Settings(BaseSettings):
         if self.disable_gemini_api or self.normalized_llm_mode == "full_local":
             return False
         return bool(self.gemini_api_key)
+
+    @property
+    def uses_openai(self) -> bool:
+        if self.normalized_llm_mode == "full_local":
+            return False
+        return bool(self.openai_api_key)
 
     @property
     def uses_ollama(self) -> bool:

@@ -440,17 +440,209 @@ class GeminiProvider(LLMProvider):
             return None
 
 
+class OpenAIProvider(LLMProvider):
+    """OpenAI / ChatGPT REST provider via httpx supporting structured JSON, vision, and embeddings."""
+
+    name = "openai"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gpt-4o-mini",
+        base_url: str = "https://api.openai.com/v1",
+        embedding_model: str = "text-embedding-3-small",
+        embedding_dimensions: int = 768,
+        timeout_seconds: float = 30.0,
+    ):
+        self._api_key = api_key
+        self._model = model
+        self._base_url = base_url.rstrip("/")
+        self._embedding_model = embedding_model
+        self._embedding_dimensions = embedding_dimensions
+        self._timeout = timeout_seconds
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+
+    async def _chat(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        temperature: float = 0.2,
+        json_mode: bool = False,
+    ) -> tuple[str | None, TokenUsage]:
+        body: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": True,
+        }
+        # Only pass response_format on official OpenAI endpoint; third-party proxies often reject it.
+        if json_mode and "api.openai.com" in self._base_url:
+            body["response_format"] = {"type": "json_object"}
+        try:
+            chunks: list[str] = []
+            in_tok = 0
+            out_tok = 0
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self._base_url}/chat/completions",
+                    headers=self._headers(),
+                    json=body,
+                ) as resp:
+                    resp.raise_for_status()
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    if "text/event-stream" in ctype or "stream" in ctype:
+                        async for line in resp.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            payload = line[5:].strip()
+                            if not payload or payload == "[DONE]":
+                                break
+                            try:
+                                obj = json.loads(payload)
+                            except Exception:
+                                continue
+                            u = obj.get("usage")
+                            if isinstance(u, dict):
+                                in_tok = int(u.get("prompt_tokens") or in_tok)
+                                out_tok = int(u.get("completion_tokens") or out_tok)
+                            choices = obj.get("choices") or []
+                            if choices:
+                                delta = choices[0].get("delta") or choices[0].get("message") or {}
+                                piece = delta.get("content")
+                                if piece:
+                                    chunks.append(str(piece))
+                    else:
+                        raw = await resp.aread()
+                        data = json.loads(raw.decode("utf-8"))
+                        choices = data.get("choices") or []
+                        content = (((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
+                        if content:
+                            chunks.append(content)
+                        u = data.get("usage") or {}
+                        in_tok = int(u.get("prompt_tokens") or 0)
+                        out_tok = int(u.get("completion_tokens") or 0)
+            text = "".join(chunks).strip()
+            return text or None, TokenUsage(input_tokens=in_tok, output_tokens=out_tok, model=self._model)
+        except Exception as exc:
+            logger.warning(
+                "OpenAI chat failed for model=%s (%s: %s); falling back.",
+                self._model,
+                type(exc).__name__,
+                exc,
+            )
+            return None, TokenUsage(model=self._model)
+
+    async def generate_structured(
+        self,
+        prompt: str,
+        response_model: type[T],
+        system_instruction: str = "",
+        temperature: float = 0.1,
+    ) -> tuple[T | None, TokenUsage]:
+        schema_str = json.dumps(response_model.model_json_schema(), ensure_ascii=False)
+        sys_text = (
+            f"{system_instruction}\n\n"
+            f"Respond ONLY with a valid JSON object matching this schema:\n{schema_str}"
+        ).strip()
+        messages = [
+            {"role": "system", "content": sys_text},
+            {"role": "user", "content": prompt},
+        ]
+        text, usage = await self._chat(messages=messages, temperature=temperature, json_mode=True)
+        if not text:
+            return None, usage
+        try:
+            return response_model.model_validate_json(_extract_json_block(text)), usage
+        except Exception as exc:
+            logger.warning("OpenAI structured JSON validation failed: %s", exc)
+            return None, usage
+
+    async def generate_vision_structured(
+        self,
+        prompt: str,
+        images: list[bytes],
+        response_model: type[T],
+        system_instruction: str = "",
+        temperature: float = 0.1,
+    ) -> tuple[T | None, TokenUsage]:
+        schema_str = json.dumps(response_model.model_json_schema(), ensure_ascii=False)
+        sys_text = (
+            f"{system_instruction}\n\n"
+            f"Respond ONLY with a valid JSON object matching this schema:\n{schema_str}"
+        ).strip()
+        user_content: list[dict[str, Any]] = [
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{base64.b64encode(img).decode('ascii')}"},
+            }
+            for img in images
+        ]
+        user_content.append({"type": "text", "text": prompt})
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": sys_text},
+            {"role": "user", "content": user_content},
+        ]
+        text, usage = await self._chat(messages=messages, temperature=temperature, json_mode=True)
+        if not text:
+            return None, usage
+        try:
+            return response_model.model_validate_json(_extract_json_block(text)), usage
+        except Exception as exc:
+            logger.warning("OpenAI vision structured JSON validation failed: %s", exc)
+            return None, usage
+
+    async def generate_text(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> tuple[str | None, TokenUsage]:
+        messages: list[dict[str, Any]] = []
+        if system_instruction:
+            messages.append({"role": "system", "content": system_instruction})
+        messages.append({"role": "user", "content": prompt})
+        return await self._chat(messages=messages, temperature=temperature, json_mode=False)
+
+    async def embed_text(self, text: str) -> list[float] | None:
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                resp = await client.post(
+                    f"{self._base_url}/embeddings",
+                    headers=self._headers(),
+                    json={
+                        "model": self._embedding_model,
+                        "input": text,
+                        "dimensions": self._embedding_dimensions,
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            items = data.get("data") or []
+            if items and isinstance(items[0].get("embedding"), list):
+                return [float(x) for x in items[0]["embedding"]]
+            return None
+        except Exception as exc:
+            logger.warning("OpenAI embedding failed: %s", exc)
+            return None
+
+
 class HybridLLMRouter(LLMProvider):
     """
     Hybrid Local + Cloud LLM Router:
     - Tries local Ollama first for fast, zero-cost calls (visual browser steps, intent, harness loops).
-    - Seamlessly falls back to Gemini Cloud when Ollama is unavailable/returns None (unless Gemini is disabled).
-    - Uses Gemini for embeddings when Supabase pgvector expects 768d Gemini vectors, else local Ollama embeddings.
+    - Seamlessly falls back to Cloud LLM (OpenAI or Gemini) when Ollama is unavailable/returns None.
+    - Uses Cloud LLM for embeddings when Supabase pgvector expects 768d vectors, else local Ollama embeddings.
     """
 
     name = "hybrid"
 
-    def __init__(self, local: OllamaProvider, cloud: GeminiProvider | None = None):
+    def __init__(self, local: OllamaProvider, cloud: LLMProvider | None = None):
         self.local = local
         self.cloud = cloud
 
@@ -508,6 +700,19 @@ class HybridLLMRouter(LLMProvider):
         return await self.local.embed_text(text)
 
 
+def _try_build_openai(settings: Settings) -> OpenAIProvider | None:
+    if not settings.uses_openai:
+        return None
+    return OpenAIProvider(
+        api_key=settings.openai_api_key,
+        model=settings.openai_model,
+        base_url=settings.openai_base_url,
+        embedding_model=settings.openai_embedding_model,
+        embedding_dimensions=settings.openai_embedding_dimensions,
+        timeout_seconds=settings.openai_timeout_seconds,
+    )
+
+
 def _try_build_gemini(settings: Settings) -> GeminiProvider | None:
     if not settings.uses_gemini:
         return None
@@ -523,6 +728,10 @@ def _try_build_gemini(settings: Settings) -> GeminiProvider | None:
         return None
 
 
+def _try_build_cloud_llm(settings: Settings) -> LLMProvider | None:
+    return _try_build_openai(settings) or _try_build_gemini(settings)
+
+
 def _build_ollama(settings: Settings) -> OllamaProvider:
     return OllamaProvider(
         base_url=settings.ollama_base_url,
@@ -535,21 +744,21 @@ def _build_ollama(settings: Settings) -> OllamaProvider:
 
 def build_llm_provider(settings: Settings) -> LLMProvider:
     """
-    3-mode factory respecting DISABLE_GEMINI_API:
-    - full_local: OllamaProvider only (Gemini API hard-disabled)
-    - hybrid: HybridLLMRouter(local=Ollama, cloud=Gemini if enabled)
-    - full_cloud: GeminiProvider if enabled, else LocalHeuristicProvider
+    3-mode factory respecting DISABLE_GEMINI_API and OPENAI_API_KEY:
+    - full_local: OllamaProvider only (cloud LLMs disabled)
+    - hybrid: HybridLLMRouter(local=Ollama, cloud=OpenAI/Gemini if enabled)
+    - full_cloud: OpenAIProvider or GeminiProvider if enabled, else LocalHeuristicProvider
     """
     mode = settings.normalized_llm_mode
     if mode == "full_local":
         return _build_ollama(settings)
 
-    gemini = _try_build_gemini(settings)
+    cloud = _try_build_cloud_llm(settings)
     if mode == "hybrid":
-        return HybridLLMRouter(local=_build_ollama(settings), cloud=gemini)
+        return HybridLLMRouter(local=_build_ollama(settings), cloud=cloud)
 
     # full_cloud (default — preserves exact existing behavior & test determinism)
-    return gemini if gemini is not None else LocalHeuristicProvider()
+    return cloud if cloud is not None else LocalHeuristicProvider()
 
 
 # Export json helper for tests/debugging
@@ -559,6 +768,7 @@ __all__ = [
     "LLMProvider",
     "LocalHeuristicProvider",
     "OllamaProvider",
+    "OpenAIProvider",
     "TokenUsage",
     "build_llm_provider",
     "json",

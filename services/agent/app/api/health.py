@@ -20,6 +20,7 @@ async def health(request: Request) -> dict[str, Any]:
         "mode": container.settings.app_env,
         "llm_mode": container.settings.normalized_llm_mode,
         "gemini_enabled": container.settings.uses_gemini,
+        "openai_enabled": container.settings.uses_openai,
         "non_affiliate_mode": not container.settings.enable_affiliate_connectors,
         "harness2_enabled": container.settings.enable_harness2,
         "visual_browser_enabled": container.settings.enable_visual_browser_agent,

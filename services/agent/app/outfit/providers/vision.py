@@ -166,14 +166,116 @@ class GeminiVision:
         return items
 
 
+class OpenAIVision:
+    name = "openai"
+
+    def __init__(self, s: OutfitSettings):
+        self.api_key = s.openai_api_key
+        self.base_url = s.openai_base_url.rstrip("/")
+        self.model = s.effective_openai_vision_model
+
+    async def decompose(self, image: Image.Image, gender: Gender | None) -> list[GarmentItem]:
+        import base64
+        import json
+        import httpx
+
+        b64 = base64.b64encode(to_jpeg_bytes(image)).decode("ascii")
+        schema_str = json.dumps(_LLMOut.model_json_schema(), ensure_ascii=False)
+        payload: dict[str, object] = {
+            "model": self.model,
+            "temperature": 0.1,
+            "stream": True,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": f"{PROMPT}\n\nRespond ONLY with a valid JSON object matching this schema:\n{schema_str}",
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                        {"type": "text", "text": "Extract all worn clothing items as JSON."},
+                    ],
+                },
+            ],
+        }
+        if "api.openai.com" in self.base_url:
+            payload["response_format"] = {"type": "json_object"}
+        chunks: list[str] = []
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            async with client.stream(
+                "POST",
+                f"{self.base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                json=payload,
+            ) as resp:
+                resp.raise_for_status()
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if "text/event-stream" in ctype or "stream" in ctype:
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        part = line[5:].strip()
+                        if not part or part == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(part)
+                        except Exception:
+                            continue
+                        choices = obj.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta") or choices[0].get("message") or {}
+                            piece = delta.get("content")
+                            if piece:
+                                chunks.append(str(piece))
+                else:
+                    raw = await resp.aread()
+                    data = json.loads(raw.decode("utf-8"))
+                    txt = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                    if txt:
+                        chunks.append(txt)
+        text = "".join(chunks).strip()
+        if "```" in text:
+            import re
+            m = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
+            if m:
+                text = m.group(1).strip()
+        out = _LLMOut.model_validate_json(text)
+        items: list[GarmentItem] = []
+        for i, it in enumerate(out.items):
+            bbox = it.bbox if it.bbox and len(it.bbox) == 4 and all(0 <= v <= 1 for v in it.bbox) else None
+            items.append(
+                GarmentItem(
+                    id=f"{it.category}_{i}",
+                    category=it.category,
+                    color=it.color,
+                    material=it.material,
+                    fit=it.fit,
+                    style=it.style,
+                    pattern=it.pattern,
+                    gender=gender or out.gender,
+                    bbox=bbox,
+                    confidence=max(0.0, min(1.0, it.confidence)),
+                )
+            )
+        return items
+
+
 def build_vision(s: OutfitSettings):
+    if s.vision_provider == "openai":
+        if not s.openai_vision_ready:
+            raise RuntimeError("VISION_PROVIDER=openai cần OPENAI_API_KEY và OPENAI_VISION_MODEL/OPENAI_MODEL")
+        return OpenAIVision(s)
     if s.vision_provider == "gemini":
         if not s.gemini_vision_ready:
             raise RuntimeError("VISION_PROVIDER=gemini cần GEMINI_API_KEY và GEMINI_VISION_MODEL/GEMINI_MODEL")
         return GeminiVision(s)
-    if s.vision_provider == "auto" and s.gemini_vision_ready:
-        try:
-            return GeminiVision(s)
-        except Exception as exc:
-            logging.getLogger("outfit").warning("GeminiVision unavailable (%s); falling back to HeuristicVision.", exc)
+    if s.vision_provider == "auto":
+        if s.openai_vision_ready:
+            return OpenAIVision(s)
+        if s.gemini_vision_ready:
+            try:
+                return GeminiVision(s)
+            except Exception as exc:
+                logging.getLogger("outfit").warning("GeminiVision unavailable (%s); falling back to HeuristicVision.", exc)
     return HeuristicVision()
