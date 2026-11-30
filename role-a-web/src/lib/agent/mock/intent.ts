@@ -36,9 +36,31 @@ const COLOR_RULES: [string, RegExp][] = [
 const CHIP_RULES: [Chip, RegExp][] = [
   ["cheapest", /\b(re nhat|gia re|re thoi|tiet kiem|cheap|cheapest)\b/],
   ["premium", /\b(xin|hang hieu|cao cap|premium|luxury)\b/],
-  ["top_rated", /\b(danh gia cao|review tot|uy tin|top rated|well reviewed)\b/],
+  ["top_rated", /\b(danh gia cao|review tot|uy tin|top rated|well[- ]reviewed|well[- ]rated|highly rated|good reviews?)\b/],
   ["best_selling", /\b(ban chay|nhieu nguoi mua|hot|best ?sell(er|ing)?)\b/],
 ];
+
+const KEYWORD_STOP = new Set([
+  "nam", "men", "male", "nu", "women", "female", "unisex", "under", "below", "over", "above", "duoi", "tren",
+  "well", "reviewed", "review", "reviews", "good", "highly", "rated", "rating", "top", "best", "selling",
+  "danh", "gia", "cao", "tot", "uy", "tin", "ban", "chay", "cheap", "cheapest", "cheaply",
+]);
+
+function extractKeywords(text: string): string[] {
+  return text
+    .replace(/['’]s\b/gi, "")
+    .split(/[\s,./!?-]+/)
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter((word) => {
+      const normalized = fold(word);
+      return (
+        normalized.length > 2 &&
+        !KEYWORD_STOP.has(normalized) &&
+        !/^\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)?$/.test(normalized)
+      );
+    })
+    .slice(0, 8);
+}
 
 const SOURCE_RULES: [Source, RegExp][] = [
   ["shopee", /\bshopee\b/],
@@ -97,7 +119,7 @@ export function parseIntent(
     price_max: price.max ?? base.price_max ?? null,
     chips: [...new Set([...(refined ? (base.chips ?? []) : []), ...chips])],
     excluded_sources: base.excluded_sources ?? [],
-    keywords: refined ? base.keywords : t.split(" ").filter((w) => w.length > 2).slice(0, 8),
+    keywords: refined ? base.keywords : extractKeywords(message),
   };
   if (sources.length) (intent as Record<string, unknown>).only_sources = sources;
   if (refined && /\b(re hon|cheaper)\b/.test(t)) {

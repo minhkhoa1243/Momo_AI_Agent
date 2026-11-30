@@ -23,9 +23,10 @@ class IndexedCatalogConnector(BaseConnector):
         if intent.brand:
             terms.append(intent.brand)
 
-        # Compute query embedding only when a real embedding model (Gemini) + Supabase + terms are active
+        # Hybrid retrieval: SQLite falls back to lexical scoring when no embedding is available,
+        # while Supabase uses the same vector through the pgvector RPC.
         query_embedding: list[float] | None = None
-        if self._repo.name == "supabase" and terms:
+        if terms:
             query_embedding = await self._llm.embed_text(" ".join(terms))
 
         return await self._repo.search_products(

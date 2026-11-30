@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import sqlite3
 import unicodedata
 from abc import ABC, abstractmethod
@@ -106,6 +107,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                     brand TEXT,
                     category TEXT NOT NULL,
                     attributes TEXT NOT NULL DEFAULT '{}',
+                    text_embedding TEXT,
                     price INTEGER NOT NULL,
                     original_price INTEGER,
                     currency TEXT NOT NULL DEFAULT 'VND',
@@ -145,6 +147,20 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                 );
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(products)").fetchall()}
+            if "text_embedding" not in columns:
+                # Backward-compatible migration for local catalogs created before hybrid RAG.
+                conn.execute("ALTER TABLE products ADD COLUMN text_embedding TEXT")
+
+    @staticmethod
+    def _parse_text_embedding(raw: str | None) -> list[float] | None:
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return None
+        return [float(value) for value in parsed] if isinstance(parsed, list) else None
 
     @staticmethod
     def _row_to_product(row: sqlite3.Row) -> Product:
@@ -156,6 +172,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
             brand=row["brand"],
             category=row["category"],
             attributes=json.loads(row["attributes"] or "{}"),
+            text_embedding=LocalSQLiteCatalogRepo._parse_text_embedding(row["text_embedding"]),
             price=row["price"],
             original_price=row["original_price"],
             currency=row["currency"],
@@ -183,15 +200,16 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                         """
                         INSERT INTO products (
                             id, source, external_id, title, search_blob, brand, category,
-                            attributes, price, original_price, currency, rating, rating_count,
+                            attributes, text_embedding, price, original_price, currency, rating, rating_count,
                             sold_count, shop_name, shop_badge, url, affiliate_url, images, fetched_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(source, external_id) DO UPDATE SET
                             title = excluded.title,
                             search_blob = excluded.search_blob,
                             brand = excluded.brand,
                             category = excluded.category,
                             attributes = excluded.attributes,
+                            text_embedding = COALESCE(excluded.text_embedding, products.text_embedding),
                             price = excluded.price,
                             original_price = excluded.original_price,
                             rating = excluded.rating,
@@ -213,6 +231,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                             p.brand,
                             p.category,
                             json.dumps(p.attributes, ensure_ascii=False),
+                            json.dumps(p.text_embedding) if p.text_embedding is not None else None,
                             p.price,
                             p.original_price,
                             p.currency,
@@ -284,9 +303,18 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                                 if tok in blob:
                                     token_hits += 1
                     hit_score = hits * 2.0 + (token_hits / max(1, total_tokens))
-                    if hit_score <= 0 and not category:
-                        continue
-                scored.append((hit_score, self._row_to_product(row)))
+                semantic_score = 0.0
+                if query_embedding:
+                    product_embedding = self._parse_text_embedding(row["text_embedding"])
+                    if product_embedding and len(product_embedding) == len(query_embedding):
+                        dot = sum(a * b for a, b in zip(query_embedding, product_embedding, strict=True))
+                        q_norm = math.sqrt(sum(a * a for a in query_embedding))
+                        p_norm = math.sqrt(sum(b * b for b in product_embedding))
+                        if q_norm and p_norm:
+                            semantic_score = max(0.0, dot / (q_norm * p_norm))
+                if hit_score <= 0 and semantic_score < 0.2 and not category:
+                    continue
+                scored.append((hit_score + semantic_score * 3.0, self._row_to_product(row)))
 
             scored.sort(key=lambda x: (x[0], x[1].sold_count), reverse=True)
             return [p for _, p in scored[:limit]]
@@ -462,6 +490,7 @@ class SupabaseCatalogRepo(CatalogRepository):
             brand=row.get("brand"),
             category=row["category"],
             attributes=row.get("attributes") or {},
+            text_embedding=SupabaseCatalogRepo._parse_vector(row.get("text_embedding")),
             price=int(row["price"]),
             original_price=int(row["original_price"]) if row.get("original_price") is not None else None,
             currency=row.get("currency", "VND"),

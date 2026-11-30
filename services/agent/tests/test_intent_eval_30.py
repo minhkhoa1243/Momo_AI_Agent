@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 from app.pipeline.intent_parser import IntentParser
-from app.providers.llm import LocalHeuristicProvider
+from app.providers.llm import LLMProvider, LocalHeuristicProvider, TokenUsage
+from app.schemas.intent import ParsedIntent
 
 EVAL_FILE = Path(__file__).resolve().parents[3] / "eval" / "eval_queries.json"
 
@@ -121,3 +122,53 @@ def test_possessive_english_gender_and_conversational_stopwords():
     assert after_chip.gender == "male"
     assert after_chip.price_max == 500_000
     assert after_chip.keywords_vi == []
+
+
+def test_english_well_reviewed_query_sets_top_rated_without_keyword_noise():
+    parser = IntentParser(llm=LocalHeuristicProvider())
+    intent = parser.parse_deterministic("Men’s bomber jacket under 500k, well reviewed", locale="en")
+
+    assert intent.category == "outerwear"
+    assert intent.gender == "male"
+    assert intent.price_max == 500_000
+    assert intent.material is None
+    assert [chip.value for chip in intent.chips] == ["top_rated"]
+    assert intent.keywords_vi == ["bomber jacket", "bomber", "jacket"]
+    assert intent.keywords_en == ["bomber jacket"]
+
+    for phrase in ("well-reviewed", "well rated", "highly rated", "good reviews"):
+        parsed = parser.parse_deterministic(f"men's bomber under 500k, {phrase}", locale="en")
+        assert any(chip.value == "top_rated" for chip in parsed.chips), phrase
+
+
+def test_rule_detected_top_rated_chip_is_merged_with_llm_intent():
+    class _IntentWithoutChipLLM(LLMProvider):
+        name = "test"
+
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            return (
+                ParsedIntent(
+                    raw_query="Men's bomber jacket under 500k, well reviewed",
+                    locale="en",
+                    category="outerwear",
+                    gender="male",
+                    price_max=500_000,
+                ),
+                TokenUsage(model=self.name),
+            )
+
+        async def generate_text(self, prompt, system_instruction="", temperature=0.3):
+            return None, TokenUsage(model=self.name)
+
+        async def embed_text(self, text):
+            return None
+
+    import asyncio
+
+    intent, _ = asyncio.run(
+        IntentParser(_IntentWithoutChipLLM()).parse(
+            "Men's bomber jacket under 500k, well reviewed",
+            locale="en",
+        )
+    )
+    assert [chip.value for chip in intent.chips] == ["top_rated"]

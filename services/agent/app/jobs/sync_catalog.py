@@ -121,8 +121,12 @@ async def run_sync(
         collected.extend(apify_items)
         logger.info("Loaded %d items from Apify Shopee dataset.", len(apify_items))
 
-    # Compute 768-dim text embeddings (gemini-embedding-001 MRL) when running with Supabase + Gemini
-    if repo.name == "supabase" and llm.name == "gemini":
+    # Store vectors for hybrid retrieval. Cloud pgvector uses its configured 768d models;
+    # local SQLite accepts vectors from any configured embedding provider.
+    should_embed = (repo.name == "supabase" and llm.name in {"gemini", "openai"}) or (
+        repo.name == "sqlite" and llm.name in {"gemini", "openai", "ollama", "hybrid"}
+    )
+    if should_embed:
         for p in collected:
             if p.text_embedding is None:
                 p.text_embedding = await llm.embed_text(f"{p.title} {p.brand or ''} {p.category}")
