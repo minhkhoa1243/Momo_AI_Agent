@@ -547,8 +547,7 @@ class OpenAIProvider(LLMProvider):
     ) -> tuple[T | None, TokenUsage]:
         schema_str = json.dumps(response_model.model_json_schema(), ensure_ascii=False)
         sys_text = (
-            f"{system_instruction}\n\n"
-            f"Respond ONLY with a valid JSON object matching this schema:\n{schema_str}"
+            f"{system_instruction}\n\nRespond ONLY with a valid JSON object matching this schema:\n{schema_str}"
         ).strip()
         messages = [
             {"role": "system", "content": sys_text},
@@ -573,8 +572,7 @@ class OpenAIProvider(LLMProvider):
     ) -> tuple[T | None, TokenUsage]:
         schema_str = json.dumps(response_model.model_json_schema(), ensure_ascii=False)
         sys_text = (
-            f"{system_instruction}\n\n"
-            f"Respond ONLY with a valid JSON object matching this schema:\n{schema_str}"
+            f"{system_instruction}\n\nRespond ONLY with a valid JSON object matching this schema:\n{schema_str}"
         ).strip()
         user_content: list[dict[str, Any]] = [
             {

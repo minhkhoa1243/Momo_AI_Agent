@@ -177,6 +177,7 @@ class OpenAIVision:
     async def decompose(self, image: Image.Image, gender: Gender | None) -> list[GarmentItem]:
         import base64
         import json
+
         import httpx
 
         b64 = base64.b64encode(to_jpeg_bytes(image)).decode("ascii")
@@ -237,6 +238,7 @@ class OpenAIVision:
         text = "".join(chunks).strip()
         if "```" in text:
             import re
+
             m = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
             if m:
                 text = m.group(1).strip()
@@ -277,5 +279,7 @@ def build_vision(s: OutfitSettings):
             try:
                 return GeminiVision(s)
             except Exception as exc:
-                logging.getLogger("outfit").warning("GeminiVision unavailable (%s); falling back to HeuristicVision.", exc)
+                logging.getLogger("outfit").warning(
+                    "GeminiVision unavailable (%s); falling back to HeuristicVision.", exc
+                )
     return HeuristicVision()

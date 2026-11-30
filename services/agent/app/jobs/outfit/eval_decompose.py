@@ -60,7 +60,9 @@ def score_items(expected: list[dict[str, str]], actual: list[GarmentItem]) -> tu
     recall = matched / len(expected) if expected else 1.0
     precision = matched / len(actual) if actual else 0.0
     color_accuracy = (expected_colors & actual_colors).total() / matched if matched else 0.0
-    errors = [f"thiếu {count} {category}/{color}" for (category, color), count in (expected_colors - actual_colors).items()]
+    errors = [
+        f"thiếu {count} {category}/{color}" for (category, color), count in (expected_colors - actual_colors).items()
+    ]
     errors += [f"thừa {count} {category}" for category, count in (actual_categories - expected_categories).items()]
     return recall, precision, color_accuracy, errors
 
@@ -99,7 +101,11 @@ async def main() -> None:
 
 
 async def evaluate_images(
-    decompose: DecomposeService, eval_dir: Path, expected: dict, *, acceptance: bool,
+    decompose: DecomposeService,
+    eval_dir: Path,
+    expected: dict,
+    *,
+    acceptance: bool,
 ) -> tuple[list[dict], int]:
     rows, passed = [], 0
     for fname, exp in expected.items():
