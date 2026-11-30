@@ -60,19 +60,29 @@ export class HttpAgentClient implements AgentClient {
       profile: toAgentProfile(req.profile),
       limit: 8,
     };
+    // Render free: agent đang khởi động/ngủ dậy → proxy của Render trả 502/503/504 ngay, request CHƯA tới uvicorn
+    // → gửi lại POST là an toàn. Thử lại có giãn cách tới khi hết AGENT_TIMEOUT_MS.
+    const overall = AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]);
     let res: Response;
-    try {
-      res = await fetch(`${this.baseUrl}/v1/chat/stream`, {
-        method: "POST",
-        headers: headers(this.apiKey, req.requestId, req.userId, req.locale, "text/event-stream"),
-        body: JSON.stringify(body),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
-        redirect: "error",
-        cache: "no-store",
-      });
-    } catch (e) {
-      yield errorEvent(e, "AGENT_UNREACHABLE");
-      return;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch(`${this.baseUrl}/v1/chat/stream`, {
+          method: "POST",
+          headers: headers(this.apiKey, req.requestId, req.userId, req.locale, "text/event-stream"),
+          body: JSON.stringify(body),
+          signal: overall,
+          redirect: "error",
+          cache: "no-store",
+        });
+      } catch (e) {
+        yield errorEvent(e, "AGENT_UNREACHABLE");
+        return;
+      }
+      if (!WAKING_STATUSES.has(res.status) || overall.aborted) break;
+      await res.body?.cancel().catch(() => undefined);
+      if (attempt === 0) yield { type: "status", step: "waking_agent", message: req.locale === "en" ? "Waking up the assistant, one moment..." : "Đang đánh thức trợ lý, chờ chút nhé..." };
+      console.warn(`bff.agent retry status=${res.status} attempt=${attempt + 1} rid=${req.requestId}`);
+      if (!(await sleep(Math.min(1000 * 2 ** attempt, 8000), overall))) break;
     }
     if (!res.ok || !res.body) {
       yield { type: "error", code: `AGENT_HTTP_${res.status}`, message: `Agent trả HTTP ${res.status}`, retryable: res.status >= 500 };
@@ -172,6 +182,25 @@ export class HttpOutfitClient implements OutfitClient {
   health() {
     return ping(`${this.baseUrl}/health`);
   }
+}
+
+/** Mã Render trả khi service đang khởi động / deploy lại — request chưa tới agent. */
+const WAKING_STATUSES = new Set([502, 503, 504]);
+
+/** Chờ ms; trả false nếu bị huỷ giữa chừng. */
+function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve(false);
+    const t = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      resolve(false);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function errorEvent(e: unknown, code: string): UiEvent {
