@@ -85,6 +85,11 @@ class LLMProvider(ABC):
     async def embed_text(self, text: str) -> list[float] | None:
         """Return a dense vector embedding for semantic search, or None in heuristic mode."""
 
+    @property
+    def embedding_backend(self) -> str | None:
+        """Which real embedding backend `embed_text` uses (gemini/openai/ollama), or None if it never embeds."""
+        return self.name if self.name in {"gemini", "openai", "ollama"} else None
+
 
 class LocalHeuristicProvider(LLMProvider):
     """Zero-key local fallback so local dev & CI tests run deterministically without any model server."""
@@ -698,6 +703,66 @@ class HybridLLMRouter(LLMProvider):
         return await self.local.embed_text(text)
 
 
+class EmbeddingOverrideProvider(LLMProvider):
+    """
+    Routes chat / structured / vision calls to `chat` and `embed_text` to a separate `embedder`.
+    Used when the chat provider cannot embed (e.g. an OpenAI-compatible proxy without /embeddings).
+    `embedder=None` disables embeddings entirely (no network calls; search falls back to keywords).
+    """
+
+    def __init__(self, chat: LLMProvider, embedder: LLMProvider | None):
+        self.chat = chat
+        self.embedder = embedder
+        # Keep the chat provider's name so health/cost/bootstrap checks keyed on it behave unchanged.
+        self.name = chat.name
+
+    async def generate_structured(
+        self,
+        prompt: str,
+        response_model: type[T],
+        system_instruction: str = "",
+        temperature: float = 0.1,
+    ) -> tuple[T | None, TokenUsage]:
+        return await self.chat.generate_structured(
+            prompt, response_model, system_instruction=system_instruction, temperature=temperature
+        )
+
+    async def generate_vision_structured(
+        self,
+        prompt: str,
+        images: list[bytes],
+        response_model: type[T],
+        system_instruction: str = "",
+        temperature: float = 0.1,
+    ) -> tuple[T | None, TokenUsage]:
+        return await self.chat.generate_vision_structured(
+            prompt, images, response_model, system_instruction=system_instruction, temperature=temperature
+        )
+
+    async def generate_text(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> tuple[str | None, TokenUsage]:
+        return await self.chat.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
+
+    async def embed_text(self, text: str) -> list[float] | None:
+        if self.embedder is None:
+            return None
+        return await self.embedder.embed_text(text)
+
+    @property
+    def embedding_backend(self) -> str | None:
+        return self.embedder.embedding_backend if self.embedder is not None else None
+
+    def __getattr__(self, item: str) -> Any:
+        # Provider-specific helpers (e.g. OllamaProvider.list_installed_models) stay reachable.
+        if item in {"chat", "embedder"}:
+            raise AttributeError(item)
+        return getattr(self.chat, item)
+
+
 def _try_build_openai(settings: Settings) -> OpenAIProvider | None:
     if not settings.uses_openai:
         return None
@@ -740,13 +805,7 @@ def _build_ollama(settings: Settings) -> OllamaProvider:
     )
 
 
-def build_llm_provider(settings: Settings) -> LLMProvider:
-    """
-    3-mode factory respecting DISABLE_GEMINI_API and OPENAI_API_KEY:
-    - full_local: OllamaProvider only (cloud LLMs disabled)
-    - hybrid: HybridLLMRouter(local=Ollama, cloud=OpenAI/Gemini if enabled)
-    - full_cloud: OpenAIProvider or GeminiProvider if enabled, else LocalHeuristicProvider
-    """
+def _build_chat_provider(settings: Settings) -> LLMProvider:
     mode = settings.normalized_llm_mode
     if mode == "full_local":
         return _build_ollama(settings)
@@ -759,8 +818,42 @@ def build_llm_provider(settings: Settings) -> LLMProvider:
     return cloud if cloud is not None else LocalHeuristicProvider()
 
 
+def _build_embedder(settings: Settings, choice: str) -> LLMProvider | None:
+    if choice == "none":
+        return None
+    if choice == "ollama":
+        return _build_ollama(settings)
+    # Cloud embedders still honour LLM_MODE=full_local and DISABLE_GEMINI_API.
+    embedder = _try_build_gemini(settings) if choice == "gemini" else _try_build_openai(settings)
+    if embedder is None:
+        logger.warning(
+            "EMBEDDING_PROVIDER=%s is not usable (missing API key, disabled, or full_local mode); "
+            "semantic search falls back to keyword search.",
+            choice,
+        )
+    return embedder
+
+
+def build_llm_provider(settings: Settings) -> LLMProvider:
+    """
+    3-mode factory respecting DISABLE_GEMINI_API and OPENAI_API_KEY:
+    - full_local: OllamaProvider only (cloud LLMs disabled)
+    - hybrid: HybridLLMRouter(local=Ollama, cloud=OpenAI/Gemini if enabled)
+    - full_cloud: OpenAIProvider or GeminiProvider if enabled, else LocalHeuristicProvider
+
+    EMBEDDING_PROVIDER (default `auto`) can route `embed_text` to a different backend than chat,
+    e.g. chat via an OpenAI-compatible proxy while embeddings come from Gemini or Ollama.
+    """
+    chat = _build_chat_provider(settings)
+    choice = settings.normalized_embedding_provider
+    if choice == "auto":
+        return chat
+    return EmbeddingOverrideProvider(chat=chat, embedder=_build_embedder(settings, choice))
+
+
 # Export json helper for tests/debugging
 __all__ = [
+    "EmbeddingOverrideProvider",
     "GeminiProvider",
     "HybridLLMRouter",
     "LLMProvider",

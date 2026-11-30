@@ -121,11 +121,18 @@ async def run_sync(
         collected.extend(apify_items)
         logger.info("Loaded %d items from Apify Shopee dataset.", len(apify_items))
 
-    # Compute 768-dim text embeddings (gemini-embedding-001 MRL) when running with Supabase + Gemini
-    if repo.name == "supabase" and llm.name == "gemini":
+    # Compute 768-dim text embeddings with the configured backend (EMBEDDING_PROVIDER, default = chat provider).
+    # Query-time embeddings use the same `llm.embed_text`, so catalog and query vectors share one space.
+    if repo.name == "supabase" and llm.embedding_backend is not None:
         for p in collected:
             if p.text_embedding is None:
                 p.text_embedding = await llm.embed_text(f"{p.title} {p.brand or ''} {p.category}")
+                if p.text_embedding is None:
+                    logger.warning(
+                        "Embedding backend '%s' returned no vector; skipping embeddings for the rest of this sync.",
+                        llm.embedding_backend,
+                    )
+                    break
 
     upserted = await repo.upsert_products(collected)
     total = await repo.count_products()

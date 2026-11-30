@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     openai_embedding_dimensions: int = 768
     openai_timeout_seconds: float = 30.0
 
+    # Text-embedding backend, independent of the chat/vision provider:
+    # auto (same provider as chat) | gemini | openai | ollama | none.
+    # Catalog vectors and query vectors MUST come from the same backend + dimension (768),
+    # so changing this requires re-embedding the Supabase catalog.
+    embedding_provider: str = "auto"
+
     # Supabase Postgres + pgvector (falls back to SQLite when empty)
     supabase_url: str = ""
     supabase_service_role_key: str = ""
@@ -109,6 +115,11 @@ class Settings(BaseSettings):
     def normalized_llm_mode(self) -> str:
         mode = (self.llm_mode or "full_cloud").strip().lower()
         return mode if mode in {"full_local", "hybrid", "full_cloud"} else "full_cloud"
+
+    @property
+    def normalized_embedding_provider(self) -> str:
+        choice = (self.embedding_provider or "auto").strip().lower()
+        return choice if choice in {"auto", "gemini", "openai", "ollama", "none"} else "auto"
 
     @property
     def uses_gemini(self) -> bool:

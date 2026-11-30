@@ -29,25 +29,25 @@ def _make_client(tmp_path, **overrides) -> TestClient:
         "upstash_redis_rest_url": "",
     }
     base_kwargs.update(overrides)
-    return TestClient(create_app(Settings(**base_kwargs)))
+    return TestClient(create_app(Settings(_env_file=None, **base_kwargs)))
 
 
 def test_three_llm_modes_and_gemini_kill_switch():
     """Verify full_local / hybrid / full_cloud routing and DISABLE_GEMINI_API=true guarantee."""
     # 1. full_local -> ALWAYS OllamaProvider, NEVER Gemini even if key is present
-    s_local = Settings(llm_mode="full_local", gemini_api_key="fake-key", disable_gemini_api=False)
+    s_local = Settings(_env_file=None, llm_mode="full_local", gemini_api_key="fake-key", disable_gemini_api=False)
     assert s_local.uses_gemini is False
     assert isinstance(build_llm_provider(s_local), OllamaProvider)
 
     # 2. hybrid with DISABLE_GEMINI_API=true -> HybridLLMRouter with cloud=None
-    s_hybrid_no_gem = Settings(llm_mode="hybrid", gemini_api_key="fake-key", disable_gemini_api=True)
+    s_hybrid_no_gem = Settings(_env_file=None, llm_mode="hybrid", gemini_api_key="fake-key", disable_gemini_api=True)
     assert s_hybrid_no_gem.uses_gemini is False
     p_hybrid = build_llm_provider(s_hybrid_no_gem)
     assert isinstance(p_hybrid, HybridLLMRouter)
     assert p_hybrid.cloud is None
 
     # 3. full_cloud with DISABLE_GEMINI_API=true -> degrades cleanly to LocalHeuristicProvider
-    s_cloud_off = Settings(llm_mode="full_cloud", gemini_api_key="fake-key", disable_gemini_api=True)
+    s_cloud_off = Settings(_env_file=None, llm_mode="full_cloud", gemini_api_key="fake-key", disable_gemini_api=True)
     assert s_cloud_off.uses_gemini is False
     assert isinstance(build_llm_provider(s_cloud_off), LocalHeuristicProvider)
 
@@ -198,6 +198,7 @@ async def test_setup_local_app_dry_run(tmp_path):
     from app.jobs.setup_local_app import setup_local_app
 
     cfg = Settings(
+        _env_file=None,
         local_sqlite_path=str(tmp_path / "setup.db"),
         harness2_store_dir=str(tmp_path / "h2"),
         ollama_base_url="http://127.0.0.1:1",  # unreachable port for fast deterministic test

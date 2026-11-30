@@ -12,7 +12,7 @@ from app.browser_agent import (
     is_playwright_installed,
 )
 from app.harness import HarnessEvolutionResult, is_harness2_installed
-from app.providers.llm import HybridLLMRouter, OllamaProvider
+from app.providers.llm import EmbeddingOverrideProvider, HybridLLMRouter, OllamaProvider
 
 router = APIRouter(prefix="/v1/local-agent", tags=["local-agent-harness2"])
 
@@ -23,11 +23,12 @@ async def local_agent_status(request: Request) -> dict[str, Any]:
     c = request.app.state.container
     cfg = c.settings
 
+    chat_llm = c.llm.chat if isinstance(c.llm, EmbeddingOverrideProvider) else c.llm
     ollama_client: OllamaProvider | None = None
-    if isinstance(c.llm, OllamaProvider):
-        ollama_client = c.llm
-    elif isinstance(c.llm, HybridLLMRouter):
-        ollama_client = c.llm.local
+    if isinstance(chat_llm, OllamaProvider):
+        ollama_client = chat_llm
+    elif isinstance(chat_llm, HybridLLMRouter):
+        ollama_client = chat_llm.local
 
     ollama_reachable = False
     installed_models: list[str] = []
