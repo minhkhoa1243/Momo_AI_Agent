@@ -221,10 +221,30 @@ class IntentParser:
         previous_intent: dict[str, Any] | None = None,
         profile: UserProfileContext | None = None,
     ) -> ParsedIntent:
-        norm = f" {normalize_vi(message)} "
+        norm_raw = normalize_vi(message)
+        norm_clean = re.sub(r"['’]s\b", "", norm_raw)
+        norm_clean = re.sub(r"[^\w\s-]+", " ", norm_clean)
+        norm_clean = re.sub(r"\s+", " ", norm_clean).strip()
+        norm = f" {norm_clean} "
         detected_locale = (
             "en"
-            if (locale == "en" or any(w in norm for w in (" under ", " men ", " women ", " jacket ", " sneaker ")))
+            if (
+                locale == "en"
+                or any(
+                    w in norm
+                    for w in (
+                        " under ",
+                        " men ",
+                        " women ",
+                        " jacket ",
+                        " sneaker ",
+                        " jeans ",
+                        " dress ",
+                        " shoes ",
+                        " shirt ",
+                    )
+                )
+            )
             else "vi"
         )
 
@@ -333,7 +353,7 @@ class IntentParser:
         elif any(k in norm for k in ("di choi", "streetwear", "casual", "hen ho")):
             occasion = "casual"
 
-        # Keywords extraction (preserve core product nouns)
+        # Keywords extraction (preserve core product nouns, strip gender/color/fit/conversational filler)
         stopwords = {
             "tim",
             "giup",
@@ -370,14 +390,80 @@ class IntentParser:
             "hang",
             "chinh",
             "under",
+            "over",
             "million",
             "trieu",
             "top",
             "rated",
             "best",
             "selling",
+            "well",
+            "reviewed",
+            "for",
+            "with",
+            "and",
+            "the",
+            "men",
+            "women",
+            "male",
+            "female",
+            "unisex",
+            "nam",
+            "nu",
+            "mau",
+            "black",
+            "white",
+            "red",
+            "blue",
+            "navy",
+            "grey",
+            "gray",
+            "beige",
+            "cream",
+            "brown",
+            "olive",
+            "green",
+            "pink",
+            "trang",
+            "xam",
+            "ghi",
+            "be",
+            "kem",
+            "nau",
+            "reu",
+            "hong",
+            "vang",
+            "straight",
+            "slim",
+            "regular",
+            "oversize",
+            "oversized",
+            "relaxed",
+            "nao",
+            "ok",
+            "okay",
+            "gi",
+            "sao",
+            "vay",
+            "nhi",
+            "nha",
+            "nhe",
+            "roi",
+            "duoc",
+            "chon",
+            "dep",
+            "hon",
+            "cai",
+            "co",
+            "which",
+            "one",
+            "good",
+            "hello",
+            "hi",
+            "hey",
+            "thanks",
         }
-        raw_tokens = [t for t in re.split(r"[\s,./!?]+", message.strip()) if t]
+        raw_tokens = [t for t in re.split(r"[\s,./!?]+", re.sub(r"['’]s\b", "", message.strip())) if t]
         keywords_vi: list[str] = list(base.get("keywords_vi", [])) if is_refinement else []
         if not is_refinement:
             cleaned = [
@@ -390,6 +476,12 @@ class IntentParser:
             for tok in cleaned:
                 if len(tok) >= 3 and tok not in keywords_vi:
                     keywords_vi.append(tok)
+            if (
+                detected_locale == "en"
+                and any(w in norm for w in (" jean ", " jeans "))
+                and "quan jean" not in keywords_vi
+            ):
+                keywords_vi.append("quan jean")
 
         keywords_en: list[str] = list(base.get("keywords_en", [])) if is_refinement else []
         en_hints = {

@@ -539,6 +539,9 @@ class SupabaseCatalogRepo(CatalogRepository):
             items = [self._dict_to_product(r) for r in (res.data or [])]
         except Exception as exc:
             logger.warning("Supabase hybrid_search_products RPC failed (%s); falling back to table filter", exc)
+            items = []
+
+        if not items and (not query_text or category is not None):
 
             def _fallback():
                 q = self._client.table("products").select("*")
@@ -550,7 +553,7 @@ class SupabaseCatalogRepo(CatalogRepository):
                     q = q.gte("price", price_min)
                 if price_max is not None:
                     q = q.lte("price", price_max)
-                return q.limit(limit).execute()
+                return q.order("sold_count", desc=True).limit(limit).execute()
 
             res = await asyncio.to_thread(_fallback)
             items = [self._dict_to_product(r) for r in (res.data or [])]

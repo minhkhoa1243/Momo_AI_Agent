@@ -98,3 +98,26 @@ def test_party_dress_and_clarification_reply_keep_search_scope():
 
     assert parser.parse_deterministic("tìm một bộ đồ đi đám cưới").category is None
     assert parser.parse_deterministic("chân váy đen nữ").category == "bottoms"
+
+
+def test_possessive_english_gender_and_conversational_stopwords():
+    parser = IntentParser(llm=LocalHeuristicProvider())
+    jeans = parser.parse_deterministic("Men's straight black jeans", locale="en")
+    assert jeans.gender == "male"
+    assert jeans.category == "bottoms"
+    assert jeans.color == "black"
+    assert "Men's" not in jeans.keywords_vi
+    assert "quan jean" in jeans.keywords_vi
+
+    vague = parser.parse_deterministic("nào ok bạn")
+    assert vague.needs_clarification is True
+    assert vague.keywords_vi == []
+
+    after_chip = parser.parse_deterministic(
+        "Men · under 500k",
+        locale="en",
+        previous_intent=vague.model_dump(mode="json"),
+    )
+    assert after_chip.gender == "male"
+    assert after_chip.price_max == 500_000
+    assert after_chip.keywords_vi == []
