@@ -6,6 +6,7 @@ import logging
 import math
 import sqlite3
 import unicodedata
+import uuid
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from pathlib import Path
@@ -670,6 +671,16 @@ class SupabaseCatalogRepo(CatalogRepository):
         res = await asyncio.to_thread(_get)
         return ProductGroup.model_validate(res.data) if res and res.data else None
 
+    @staticmethod
+    def _coerce_event_user_id(user_id: str | None) -> str | None:
+        """Postgres events.user_id is UUID nullable; guest IDs like 'guest:<uuid>' must not fail with 22P02."""
+        if not user_id:
+            return None
+        try:
+            return str(uuid.UUID(user_id.strip()))
+        except (ValueError, AttributeError, TypeError):
+            return None
+
     async def record_event(
         self,
         event_type: str,
@@ -677,15 +688,20 @@ class SupabaseCatalogRepo(CatalogRepository):
         user_id: str | None = None,
         session_id: str | None = None,
     ) -> None:
+        db_user_id = self._coerce_event_user_id(user_id)
+        row_payload = dict(payload)
+        if user_id and db_user_id is None and "actor_id" not in row_payload:
+            row_payload["actor_id"] = user_id
+
         def _write():
             return (
                 self._client.table("events")
                 .insert(
                     {
-                        "user_id": user_id,
+                        "user_id": db_user_id,
                         "session_id": session_id,
                         "type": event_type,
-                        "payload": payload,
+                        "payload": row_payload,
                     }
                 )
                 .execute()

@@ -49,7 +49,10 @@ class ObservabilityService:
             "result_count": result_count,
             "failed_sources": failed_sources,
         }
-        await self._repo.record_event("search", payload, user_id=user_id)
+        try:
+            await self._repo.record_event("search", payload, user_id=user_id)
+        except Exception as exc:
+            logger.warning("Failed to record search event (%s); continuing stream.", exc)
         if self._langfuse is not None:
             try:
                 self._langfuse.trace(
@@ -70,4 +73,7 @@ class ObservabilityService:
         user_id: str | None = None,
         session_id: str | None = None,
     ) -> None:
-        await self._repo.record_event(event_type, payload, user_id=user_id, session_id=session_id)
+        try:
+            await self._repo.record_event(event_type, payload, user_id=user_id, session_id=session_id)
+        except Exception as exc:
+            logger.warning("Failed to record '%s' event (%s).", event_type, exc)

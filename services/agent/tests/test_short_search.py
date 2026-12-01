@@ -258,3 +258,24 @@ def test_stress_test_regressions_fixed():
     assert parser.parse_deterministic("Zara").brand == "Zara"
     assert parser.parse_deterministic("MLB").brand == "MLB"
     assert ranking.rank(catalog, parser.parse_deterministic("a")) == []
+
+
+def test_supabase_guest_user_id_coerced_and_telemetry_never_breaks_stream():
+    from app.config import Settings
+    from app.providers.database import SupabaseCatalogRepo
+    from app.providers.observability import ObservabilityService
+
+    assert SupabaseCatalogRepo._coerce_event_user_id("guest:2863f42f-dcac-4163-9b1d-bc4b2a42563d") is None
+    assert (
+        SupabaseCatalogRepo._coerce_event_user_id("2863f42f-dcac-4163-9b1d-bc4b2a42563d")
+        == "2863f42f-dcac-4163-9b1d-bc4b2a42563d"
+    )
+    assert SupabaseCatalogRepo._coerce_event_user_id("anonymous") is None
+
+    class _FailingRepo:
+        async def record_event(self, *args, **kwargs):
+            raise RuntimeError("22P02 simulated DB error")
+
+    obs = ObservabilityService(Settings(_env_file=None), _FailingRepo())  # type: ignore[arg-type]
+    # Must not raise
+    asyncio.run(obs.log_search("t1", "áo khoác", 120, 1, 5, [], user_id="guest:123"))
