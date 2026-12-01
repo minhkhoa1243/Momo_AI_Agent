@@ -80,36 +80,35 @@ export function GarmentBackdropSlot({
   const localRecs = getRecommendations(slot, query);
 
   useEffect(() => {
+    if (!onRemoteSearch || !isOpen) return;
     const trimmed = query.trim();
-    if (!onRemoteSearch || trimmed.length < 2) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- xóa kết quả cũ khi ô tìm trống: hành vi chủ ý
-      setRemoteItems([]);
-      setIsSearching(false);
-      return;
-    }
     let cancelled = false;
-    setIsSearching(true);
+    const delay = trimmed.length === 0 ? 60 : 240;
     const timer = window.setTimeout(async () => {
+      if (!cancelled) setIsSearching(true);
       try {
         const found = await onRemoteSearch(trimmed, slot.slotId);
         if (!cancelled) setRemoteItems(found);
       } finally {
         if (!cancelled) setIsSearching(false);
       }
-    }, 320);
+    }, delay);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, slot.slotId, onRemoteSearch]);
+  }, [isOpen, query, slot.slotId, onRemoteSearch]);
 
   const recommendations =
-    query.trim().length >= 2 && remoteItems.length > 0
+    remoteItems.length > 0
       ? [...remoteItems, ...localRecs.filter((l) => !remoteItems.some((r) => r.id === l.id))]
       : localRecs;
   const displayed = previewItem ?? slot.item;
   const imageKey = JSON.stringify([displayed.id, displayed.image, displayed.backImage, displayed.originalImage]);
   const tileTier = slot.tileTier ?? "top";
+  const isUncutExternal =
+    /^https?:\/\//i.test(displayed.image) && !displayed.image.includes("/product-cutouts/");
+  const garmentImgClass = isUncutExternal ? "garment-img garment-img--uncut" : "garment-img";
   const activeImgSrc =
     viewSide === "back" && displayed.backImage ? displayed.backImage : displayed.image;
 
@@ -187,13 +186,13 @@ export function GarmentBackdropSlot({
                   <GarmentImage item={displayed}
                     src={displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (trái)`}
-                    className="garment-img shoe-pair__left"
+                    className={`${garmentImgClass} shoe-pair__left`}
                     style={imgStyle}
                   />
                   <GarmentImage item={displayed}
                     src={displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (phải)`}
-                    className="garment-img shoe-pair__right"
+                    className={`${garmentImgClass} shoe-pair__right`}
                     style={imgStyle}
                   />
                 </div>
@@ -202,7 +201,7 @@ export function GarmentBackdropSlot({
                   key={`${displayed.id}-front`}
                   src={displayed.image}
                   alt={`${displayed.name} - ${displayed.brand}`}
-                  className="garment-img"
+                  className={garmentImgClass}
                   style={imgStyle}
                 />
               )}
@@ -215,13 +214,13 @@ export function GarmentBackdropSlot({
                   <GarmentImage item={displayed}
                     src={displayed.backImage ?? displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (mặt sau trái)`}
-                    className="garment-img shoe-pair__left"
+                    className={`${garmentImgClass} shoe-pair__left`}
                     style={imgStyle}
                   />
                   <GarmentImage item={displayed}
                     src={displayed.backImage ?? displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (mặt sau phải)`}
-                    className="garment-img shoe-pair__right"
+                    className={`${garmentImgClass} shoe-pair__right`}
                     style={imgStyle}
                   />
                 </div>
@@ -230,7 +229,7 @@ export function GarmentBackdropSlot({
                   key={`${displayed.id}-back`}
                   src={displayed.backImage ?? displayed.image}
                   alt={`${displayed.name} - ${displayed.brand} (mặt sau)`}
-                  className="garment-img"
+                  className={garmentImgClass}
                   style={imgStyle}
                 />
               )}

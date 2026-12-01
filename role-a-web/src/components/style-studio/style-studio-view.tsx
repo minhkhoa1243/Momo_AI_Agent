@@ -26,7 +26,7 @@ import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
-  buildDemoSlots, candidateToUi, catalogToUi, comboItemToSlot, formatVnd, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
+  buildDemoSlots, candidateToUi, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isUsableProductImage, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
   subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY,
 } from "@/lib/style-studio/layers";
 import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
@@ -110,6 +110,8 @@ function Studio({ params }: { params: UrlParams }) {
   const seed = useRef(1);
   const realPoolRef = useRef<Partial<Record<ItemSubkind, OutfitItemData[]>>>({});
   const rotatingRef = useRef<Set<string>>(new Set());
+  const cutoutCacheRef = useRef<Map<string, string | null>>(new Map());
+  const cutoutInFlightRef = useRef<Set<string>>(new Set());
 
   const style = OUTFIT_STYLES[styleIndex] ?? OUTFIT_STYLES[0];
   const pickStyle = (id: string) => setStyleIndex(Math.max(0, OUTFIT_STYLES.findIndex((s) => s.id === id)));
@@ -118,28 +120,54 @@ function Studio({ params }: { params: UrlParams }) {
   const fail = (e: unknown) =>
     setNote({ kind: "error", text: e instanceof Error ? e.message : String(e), login: e instanceof ApiCallError && (e.status === 401 || e.status === 429) && !user });
 
+  // Tự động cắt nền (/api/outfit/product-cutout) cho MỌI ảnh sản phẩm thật đang lên sân khấu (từ chat, tìm kiếm, xoay hoặc compose).
   useEffect(() => {
-    if (!pickedProduct || !pickedImage || !/^https?:\/\//i.test(pickedImage)) return;
-    const request = new AbortController();
-    void api<ProductCutoutResponse>("/api/outfit/product-cutout", {
-      method: "POST",
-      json: { image_url: pickedImage },
-      signal: request.signal,
-    }).then(({ image_url: cutout }) => {
-      if (request.signal.aborted) return;
-      if (cutout) {
-        setSlots((current) => current.map((slot) =>
-          slot.item.id === pickedProduct.id && slot.item.image === pickedImage
-            ? { ...slot, item: { ...slot.item, image: cutout } }
-            : slot,
-        ));
+    const targets = slots
+      .map((s) => s.item.image)
+      .filter((url): url is string =>
+        isUsableProductImage(url) &&
+        /^https?:\/\//i.test(url) &&
+        !url.includes("/product-cutouts/"),
+      );
+    if (!targets.length) return;
+    let alive = true;
+    for (const url of new Set(targets)) {
+      if (cutoutCacheRef.current.has(url)) {
+        const cached = cutoutCacheRef.current.get(url);
+        if (cached) {
+          Promise.resolve().then(() => {
+            if (!alive) return;
+            setSlots((cur) => cur.map((s) => (s.item.image === url ? { ...s, item: { ...s.item, image: cached } } : s)));
+          });
+        }
+        continue;
       }
-      setCutoutState(cutout ? null : "unavailable");
-    }).catch(() => {
-      if (!request.signal.aborted) setCutoutState("unavailable");
-    });
-    return () => request.abort();
-  }, [pickedProduct, pickedImage]);
+      if (cutoutInFlightRef.current.has(url)) continue;
+      cutoutInFlightRef.current.add(url);
+      void api<ProductCutoutResponse>("/api/outfit/product-cutout", {
+        method: "POST",
+        json: { image_url: url },
+      })
+        .then(({ image_url: cutout }) => {
+          cutoutCacheRef.current.set(url, cutout ?? null);
+          if (!alive) return;
+          if (cutout) {
+            setSlots((cur) => cur.map((s) => (s.item.image === url ? { ...s, item: { ...s.item, image: cutout } } : s)));
+          }
+          if (url === pickedImage) setCutoutState(cutout ? null : "unavailable");
+        })
+        .catch(() => {
+          cutoutCacheRef.current.set(url, null);
+          if (alive && url === pickedImage) setCutoutState("unavailable");
+        })
+        .finally(() => {
+          cutoutInFlightRef.current.delete(url);
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [slots, pickedImage]);
 
   // Màu nhấn + mực của style hiện tại → thanh tab chung (globals.css: --room-accent/--room-ink chuyển dần).
   // Mực của style là màu TỐI (cho nền sáng) → chế độ tối thì KHÔNG đè, giữ --room-ink sáng của .dark
@@ -253,6 +281,7 @@ function Studio({ params }: { params: UrlParams }) {
       for (const ci of combo.items) {
         const target = queue.get(ci.slot)?.shift();
         if (!target || locked.has(target.slotId) || !ci.product) continue;
+        if (!isUsableProductImage(ci.product.images?.[0])) continue;
         const ui = candidateToUi(ci.product, subkindOf(target.item));
         next = next.map((s) => (s.slotId === target.slotId ? toSlot(ui, subkindOf(target.item)) : s));
       }
@@ -304,9 +333,9 @@ function Studio({ params }: { params: UrlParams }) {
     try {
       const res = await api<SearchResponse>("/api/search", {
         method: "POST",
-        json: { query: SUBKIND_ROTATE_QUERY[sub], intent: { category: SUBKIND_TO_CATEGORY[sub] }, limit: 12 },
+        json: { query: SUBKIND_ROTATE_QUERY[sub], intent: { category: SUBKIND_TO_CATEGORY[sub] }, limit: 16 },
       });
-      const realItems = (res.items ?? []).map((p) => productToUi(p, sub));
+      const realItems = filterUsableProducts(res.items ?? []).map((p) => productToUi(p, sub));
       if (realItems.length > 0) {
         realPoolRef.current[sub] = realItems;
         const nextItem = rotatePoolItem(realItems, target.item.id, direction);
@@ -343,11 +372,24 @@ function Studio({ params }: { params: UrlParams }) {
 
   const remoteSearch = useCallback(async (query: string, slotOrZone: string): Promise<OutfitItemData[]> => {
     const q = query.trim();
-    if (!q) return [];
+    const sub = (slotOrZone in SUBKIND_TO_CATEGORY ? (slotOrZone as ItemSubkind) : undefined);
+    if (!q && sub && realPoolRef.current[sub]?.length) {
+      return realPoolRef.current[sub]!.slice(0, 6);
+    }
+    const effectiveQuery = q || (sub ? SUBKIND_ROTATE_QUERY[sub] : "phụ kiện thời trang");
     try {
       const category = slotToCategory(slotOrZone);
-      const res = await api<SearchResponse>("/api/search", { method: "POST", json: { query: q, intent: category ? { category } : null, limit: 6 } });
-      return (res.items ?? []).map((p) => productToUi(p, slotOrZone === "gap-top" ? undefined : slotOrZone));
+      const res = await api<SearchResponse>("/api/search", {
+        method: "POST",
+        json: { query: effectiveQuery, intent: category ? { category } : null, limit: 10 },
+      });
+      const usable = filterUsableProducts(res.items ?? []).map((p) =>
+        productToUi(p, slotOrZone === "gap-top" ? undefined : slotOrZone),
+      );
+      if (!q && sub && usable.length > 0) {
+        realPoolRef.current[sub] = usable;
+      }
+      return usable.slice(0, 6);
     } catch {
       return []; // SearchLine vẫn hiện gợi ý từ catalog demo
     }

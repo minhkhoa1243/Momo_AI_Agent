@@ -537,6 +537,14 @@
   mask-image: radial-gradient(ellipse 86% 90% at 50% 50%, #000 72%, transparent 100%);
 }
 
+/* Polished presentation for external marketplace photos before cutout finishes or when busy background cannot be isolated */
+.momo-style-studio .garment-img--uncut {
+  border-radius: 16px;
+  max-height: 92%;
+  box-shadow: 0 12px 26px -12px rgba(24, 38, 31, 0.28);
+  filter: none;
+}
+
 @keyframes floatIn {
   from {
     opacity: 0.35;

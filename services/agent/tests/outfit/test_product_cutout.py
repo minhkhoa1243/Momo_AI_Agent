@@ -31,3 +31,23 @@ def test_cutout_preserves_existing_alpha_and_avoids_guessing_on_busy_background(
     assert trimmed.size == (40, 50)
     assert trimmed.getpixel((0, 0))[3] == 0
     assert cut_out_product(Image.new("RGB", (80, 80), "blue"), NoBackgroundRemover()) is None
+
+
+def test_cutout_trims_black_letterbox_and_floodfills_studio_backdrop():
+    # Simulate a marketplace photo with top/bottom black letterbox bars + warm beige studio backdrop
+    image = Image.new("RGB", (300, 360), (236, 232, 224))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 299, 34), fill=(0, 0, 0))
+    draw.rectangle((0, 325, 299, 359), fill=(0, 0, 0))
+    # Garment touching near the bottom inside the beige backdrop
+    draw.rectangle((95, 70, 205, 310), fill=(38, 62, 96))
+
+    cutout = cut_out_product(image, NoBackgroundRemover())
+    assert cutout is not None
+    # Both black letterbox bars and beige studio backdrop were stripped, leaving just the ~111x241 garment
+    assert cutout.width <= 120 and cutout.height <= 250
+    # Center garment stays opaque
+    cx, cy = cutout.width // 2, cutout.height // 2
+    assert cutout.getpixel((cx, cy))[3] >= 240
+    # Tiny low-res RGB thumbnail (< 120px) is rejected
+    assert cut_out_product(Image.new("RGB", (90, 90), "white"), NoBackgroundRemover()) is None

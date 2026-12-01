@@ -98,6 +98,21 @@ export function buildDemoSlots(styleIndex: number): OutfitSlot[] {
 
 // ---------- Sản phẩm thật từ B (/api/search) và C (/api/outfit/compose) ----------
 
+const PLACEHOLDER_IMG_RE = /(?:^|\.|\/\/)(?:placehold\.co|via\.placeholder\.com|dummyimage\.com)\b/i;
+
+/** Kiểm tra ảnh sản phẩm có phải ảnh thật dùng được cho Style Studio (loại ảnh placeholder). */
+export function isUsableProductImage(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed || PLACEHOLDER_IMG_RE.test(trimmed)) return false;
+  return /^https?:\/\//i.test(trimmed) || trimmed.startsWith("/");
+}
+
+/** Lọc ưu tiên sản phẩm có ảnh thật chất lượng dùng được (không lấy thẻ placehold.co). */
+export function filterUsableProducts<T extends { images?: string[] }>(items: T[]): T[] {
+  return items.filter((item) => isUsableProductImage(item.images?.[0]));
+}
+
 type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"> &
   Partial<Pick<ProductCard, "brand" | "category" | "images" | "affiliate_url" | "currency" | "shop_name" | "why_recommended" | "attributes">>;
 
