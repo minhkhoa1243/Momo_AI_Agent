@@ -549,7 +549,10 @@ class SupabaseCatalogRepo(CatalogRepository):
         query_embedding: list[float] | None = None,
         limit: int = 80,
     ) -> list[Product]:
-        query_text = " ".join(query_terms).strip()
+        # Use the single cleanest primary term for Postgres FTS (combining VN + EN duplicates
+        # into one AND-ed tsquery breaks lexical match on Vietnamese-only titles).
+        cleaned_terms = [t.strip() for t in query_terms if t and t.strip()]
+        query_text = cleaned_terms[0] if cleaned_terms else ""
 
         def _query():
             rpc_params = {
@@ -570,7 +573,9 @@ class SupabaseCatalogRepo(CatalogRepository):
             logger.warning("Supabase hybrid_search_products RPC failed (%s); falling back to table filter", exc)
             items = []
 
-        if not items and (not query_text or category is not None):
+        # Supplement when RPC returns too few rows (e.g. accent-less short query, synonym, or
+        # rows without text_embedding) so RankingEngine always sees matching catalog items.
+        if len(items) < min(12, limit):
 
             def _fallback():
                 q = self._client.table("products").select("*")
@@ -582,10 +587,34 @@ class SupabaseCatalogRepo(CatalogRepository):
                     q = q.gte("price", price_min)
                 if price_max is not None:
                     q = q.lte("price", price_max)
-                return q.order("sold_count", desc=True).limit(limit).execute()
+                fetch_cap = limit if category else max(limit, 250)
+                return q.order("sold_count", desc=True).limit(fetch_cap).execute()
 
-            res = await asyncio.to_thread(_fallback)
-            items = [self._dict_to_product(r) for r in (res.data or [])]
+            try:
+                res = await asyncio.to_thread(_fallback)
+                fallback_items = [self._dict_to_product(r) for r in (res.data or [])]
+            except Exception as exc:
+                logger.warning("Supabase table fallback failed (%s)", exc)
+                fallback_items = []
+
+            if fallback_items:
+                if not category and cleaned_terms:
+                    norm_tokens = [tok for term in cleaned_terms for tok in normalize_vi(term).split() if len(tok) >= 2]
+                    if norm_tokens:
+                        fallback_items = [
+                            p
+                            for p in fallback_items
+                            if any(
+                                tok in normalize_vi(f"{p.title} {p.brand or ''} {p.category}") for tok in norm_tokens
+                            )
+                        ]
+                seen = {p.id for p in items}
+                for p in fallback_items:
+                    if p.id not in seen:
+                        items.append(p)
+                        seen.add(p.id)
+                        if len(items) >= limit:
+                            break
 
         if exclude_sources:
             excluded = set(exclude_sources)

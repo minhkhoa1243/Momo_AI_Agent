@@ -66,12 +66,106 @@ SUBTYPE_TOKENS = {
 }
 
 _SUBTYPE_EQUIV: dict[str, tuple[str, ...]] = {
-    "jean": ("jean", "jeans"),
-    "jeans": ("jean", "jeans"),
-    "sneaker": ("sneaker", "sneakers"),
-    "sneakers": ("sneaker", "sneakers"),
+    "jean": ("jean", "jeans", "denim"),
+    "jeans": ("jean", "jeans", "denim"),
+    "sneaker": ("sneaker", "sneakers", "the thao", "running"),
+    "sneakers": ("sneaker", "sneakers", "the thao", "running"),
     "boot": ("boot", "boots"),
     "boots": ("boot", "boots"),
+    "thun": ("thun", "phong", "tee", "tees", "t shirt", "tshirt"),
+    "so mi": ("so mi", "shirt", "shirts"),
+    "mu": ("mu", "non", "cap", "hat"),
+    "balo": ("balo", "backpack"),
+    "kinh": ("kinh", "sunglass", "sunglasses", "eyewear"),
+    "that lung": ("that lung", "day lung", "belt"),
+    "quan tay": ("quan tay", "quan au", "trouser", "trousers"),
+    "chan vay": ("chan vay", "skirt"),
+}
+
+# Category-level words that already match via intent.category and shouldn't penalize title matching.
+_CATEGORY_GENERIC_TOKENS: frozenset[str] = frozenset(
+    {
+        "nam",
+        "nu",
+        "unisex",
+        "men",
+        "women",
+        "mau",
+        "ao",
+        "quan",
+        "giay",
+        "tui",
+        "vay",
+        "dam",
+        "khoac",
+        "jacket",
+        "coat",
+        "shirt",
+        "shirts",
+        "t-shirt",
+        "tshirt",
+        "tee",
+        "tees",
+        "top",
+        "tops",
+        "pants",
+        "trouser",
+        "trousers",
+        "shoe",
+        "shoes",
+        "dress",
+        "dresses",
+        "bag",
+        "bags",
+        "hat",
+        "cap",
+        "mu",
+        "non",
+        "xach",
+        "phu",
+        "kien",
+        "do",
+        "mac",
+        "di",
+        "tiec",
+        "lam",
+        "hoc",
+        "choi",
+        "bien",
+        "cuoi",
+        "cong",
+        "so",
+        "mua",
+        "tim",
+    }
+)
+
+# Common VN <-> EN fashion token synonyms so short queries match bilingual product titles.
+_TOKEN_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "phong": ("phong", "thun", "tee", "t-shirt", "tshirt"),
+    "thun": ("thun", "phong", "tee", "t-shirt", "tshirt"),
+    "len": ("len", "knit", "sweater", "wool", "cardigan"),
+    "sweater": ("sweater", "len", "ni", "sweatshirt"),
+    "sweatshirt": ("sweatshirt", "sweater", "ni", "hoodie"),
+    "ni": ("ni", "fleece", "hoodie", "sweatshirt"),
+    "jean": ("jean", "jeans", "denim"),
+    "jeans": ("jean", "jeans", "denim"),
+    "kaki": ("kaki", "khaki", "chino"),
+    "khaki": ("kaki", "khaki", "chino"),
+    "sneaker": ("sneaker", "sneakers", "the thao", "running"),
+    "sneakers": ("sneaker", "sneakers", "the thao", "running"),
+    "dep": ("dep", "sandal", "sandals", "slide"),
+    "sandal": ("sandal", "sandals", "dep"),
+    "balo": ("balo", "backpack"),
+    "backpack": ("backpack", "balo"),
+    "kinh": ("kinh", "sunglass", "sunglasses", "eyewear"),
+    "vi": ("vi", "wallet", "clutch"),
+    "wallet": ("wallet", "vi"),
+    "short": ("short", "shorts", "dui", "ngan", "jort", "jorts"),
+    "shorts": ("short", "shorts", "dui", "ngan", "jort", "jorts"),
+    "dui": ("dui", "short", "shorts", "ngan"),
+    "tay": ("tay", "au", "trouser", "trousers"),
+    "au": ("au", "tay", "trouser", "trousers"),
 }
 
 
@@ -145,11 +239,10 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     keywords = [normalize_vi(k) for k in [*intent.keywords_vi, *intent.keywords_en] if k and len(k.strip()) >= 2]
     if keywords:
         token_set = {tok for kw in keywords for tok in kw.split() if len(tok) >= 2}
-        # Remove generic modifier words that are handled separately
-        generic = {"nam", "nu", "unisex", "men", "women", "mau", "ao", "quan", "giay", "tui"}
-        specific_tokens = [t for t in token_set if t not in generic]
+        # Remove generic category/modifier words that are already gated by intent.category
+        specific_tokens = [t for t in token_set if t not in _CATEGORY_GENERIC_TOKENS]
         if specific_tokens:
-            matched = sum(1 for t in specific_tokens if t in full_blob)
+            matched = sum(1 for t in specific_tokens if any(syn in full_blob for syn in _TOKEN_SYNONYMS.get(t, (t,))))
             ratio = matched / len(specific_tokens)
             score += 0.45 * ratio
             # Penalize heavily if zero specific item tokens match (e.g. searching "bomber" shouldn't return "cardigan")
