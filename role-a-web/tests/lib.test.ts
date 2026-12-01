@@ -86,6 +86,7 @@ describe("lịch sử (A6)", () => {
 describe("BFF outfit — chỉ cho phép endpoint cố định", () => {
   it("map đúng endpoint của C", () => {
     expect(resolveOutfitEndpoint(["decompose"], "POST")?.path).toBe("/v1/outfit/decompose");
+    expect(resolveOutfitEndpoint(["product-cutout"], "POST")?.path).toBe("/v1/outfit/product-cutout");
     expect(resolveOutfitEndpoint(["render", "a1b2c3d4e5f6a7b8"], "GET")?.path).toBe("/v1/outfit/render/a1b2c3d4e5f6a7b8");
   });
   it("chặn đường dẫn lạ / sai method / render_id bẩn", () => {

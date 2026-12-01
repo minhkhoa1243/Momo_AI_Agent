@@ -7,6 +7,7 @@ export type OutfitItemData = {
   name: string;
   brand: string;
   image: string;
+  originalImage?: string;
   /** Optional back-view transparent PNG cutout for rear outfit inspection. */
   backImage?: string;
   /** Optional icon hint provided by the AI agent or catalog. */

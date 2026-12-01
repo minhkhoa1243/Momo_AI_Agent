@@ -11,6 +11,8 @@ export type BaseTurntableProps = {
   has3DResult?: boolean;
   isGenerating3D?: boolean;
   sharpModelReady?: boolean;
+  showRotation?: boolean;
+  showReferenceUpload?: boolean;
   sharpStatusNote?: string;
   onChange: (angle: number) => void;
   onToggleSide: (side: "front" | "back") => void;
@@ -28,6 +30,8 @@ export function BaseTurntable({
   has3DResult = false,
   isGenerating3D = false,
   sharpModelReady = false,
+  showRotation = true,
+  showReferenceUpload = true,
   sharpStatusNote,
   onChange,
   onToggleSide,
@@ -38,6 +42,7 @@ export function BaseTurntable({
   const dragRef = useRef<{ startX: number; startAngle: number } | null>(null);
   const frontInputRef = useRef<HTMLInputElement | null>(null);
   const backInputRef = useRef<HTMLInputElement | null>(null);
+  const displayAngle = Math.round(angle % 360);
 
   const normalize = (deg: number) => {
     let v = ((deg + 180) % 360 + 360) % 360 - 180;
@@ -61,7 +66,7 @@ export function BaseTurntable({
       className="base-turntable"
       aria-label="Xoay toàn bộ outfit 3D và chọn góc trước sau"
       onPointerDown={(e) => {
-        if ((e.target as HTMLElement).closest("button")) return;
+        if (!showRotation || (e.target as HTMLElement).closest("button")) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         dragRef.current = { startX: e.clientX, startAngle: angle };
       }}
@@ -113,6 +118,7 @@ export function BaseTurntable({
       </svg>
 
       <div className="base-turntable__controls">
+        {showRotation && <>
         <button
           type="button"
           className="orbit-btn"
@@ -128,7 +134,7 @@ export function BaseTurntable({
           title="Kéo thanh đế để xoay cả outfit · Bấm để về 0°"
           onClick={() => onChange(0)}
         >
-          <span>{angle === 0 ? "360° OUTFIT" : `${angle > 0 ? "+" : ""}${angle}°`}</span>
+          <span>{displayAngle === 0 ? "360° OUTFIT" : `${displayAngle > 0 ? "+" : ""}${displayAngle}°`}</span>
         </button>
 
         <button
@@ -158,7 +164,9 @@ export function BaseTurntable({
             Sau
           </button>
         </div>
+        </>}
 
+        {showReferenceUpload && (
         <button
           type="button"
           className={`orbit-append-btn ${
@@ -173,6 +181,7 @@ export function BaseTurntable({
         >
           + Ảnh {viewSide === "front" ? "trước" : "sau"}
         </button>
+        )}
 
         {stageMode === "3d" && onToggleStageMode ? (
           <button
@@ -188,7 +197,7 @@ export function BaseTurntable({
             className="orbit-full3d-btn"
             disabled={isGenerating3D}
             onClick={has3DResult && !isGenerating3D && onToggleStageMode ? () => onOpenFullOutfit3D() : onOpenFullOutfit3D}
-            title="Dựng 3D Gaussian Splat ngay trên sân khấu chính cho cả outfit"
+            title="Tạo ảnh AI của bộ đồ đã chọn và dựng mannequin xoay 360°"
           >
             <span className={`orbit-full3d-dot ${sharpModelReady ? "is-ready" : ""}`} aria-hidden="true" />
             <span>{isGenerating3D ? "Đang dựng 3D…" : "3D Cả Outfit"}</span>

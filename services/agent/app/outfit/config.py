@@ -38,6 +38,11 @@ class OutfitSettings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_vision_model: str = ""
     gemini_image_model: str = ""
+    disable_gemini_api: bool = False
+    llm_mode: str = "full_cloud"
+
+    # Image-to-3D cho Studio
+    meshy_api_key: str = ""
 
     # OpenAI / ChatGPT (dùng chung OPENAI_API_KEY & OPENAI_MODEL từ cấu hình B)
     openai_api_key: str = ""

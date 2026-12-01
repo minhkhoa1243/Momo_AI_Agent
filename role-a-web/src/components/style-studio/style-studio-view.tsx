@@ -20,7 +20,7 @@ import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { OutfitStage, type OutfitItemData, type OutfitSlot, type ProductInfoPortContext } from "@/components/style-studio/outfit-ui";
 import { useViewer } from "@/hooks/use-viewer";
 import { ApiCallError, api } from "@/lib/api-client";
-import type { ComposeResponse, GarmentItem as CGarment, Occasion } from "@/lib/contracts/outfit";
+import type { ComposeResponse, GarmentItem as CGarment, Occasion, ProductCutoutResponse } from "@/lib/contracts/outfit";
 import type { ProductCard, SearchResponse } from "@/lib/contracts/product";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
@@ -72,14 +72,13 @@ function initialStyleIndex(params: UrlParams): number {
   return Math.max(0, OUTFIT_STYLES.findIndex((s) => s.id === id));
 }
 
-function seededSlots(params: UrlParams): OutfitSlot[] {
-  const base = buildDemoSlots(initialStyleIndex(params));
-  if (!params.has("seed")) return base;
+function readSeedProduct(params: UrlParams): ProductCard | null {
+  if (!params.has("seed")) return null;
   try {
     const p = JSON.parse(sessionStorage.getItem(STUDIO_SEED_KEY) ?? "null") as ProductCard | null;
-    return p?.title ? upsertSlot(base, toSlot(productToUi(p))) : base;
+    return p?.title ? p : null;
   } catch {
-    return base;
+    return null;
   }
 }
 
@@ -91,7 +90,15 @@ function Studio({ params }: { params: UrlParams }) {
   const user = info?.viewer.kind === "user" ? info.viewer : null;
 
   const [styleIndex, setStyleIndex] = useState(() => initialStyleIndex(params));
-  const [slots, setSlots] = useState<OutfitSlot[]>(() => seededSlots(params));
+  const [pickedProduct] = useState(() => readSeedProduct(params));
+  const [slots, setSlots] = useState<OutfitSlot[]>(() => {
+    const base = buildDemoSlots(initialStyleIndex(params));
+    return pickedProduct ? upsertSlot(base, toSlot(productToUi(pickedProduct))) : base;
+  });
+  const pickedImage = pickedProduct?.images?.[0];
+  const [cutoutState, setCutoutState] = useState<"working" | "unavailable" | null>(() =>
+    /^https?:\/\//i.test(pickedImage ?? "") ? "working" : null,
+  );
   const [title, setTitle] = useState<string | null>(null); // tiêu đề riêng của outfit đã lưu (mặc định: tên style)
   const [pulse, setPulse] = useState(false);
   const [budget, setBudget] = useState<number | null>(null);
@@ -110,6 +117,29 @@ function Studio({ params }: { params: UrlParams }) {
 
   const fail = (e: unknown) =>
     setNote({ kind: "error", text: e instanceof Error ? e.message : String(e), login: e instanceof ApiCallError && (e.status === 401 || e.status === 429) && !user });
+
+  useEffect(() => {
+    if (!pickedProduct || !pickedImage || !/^https?:\/\//i.test(pickedImage)) return;
+    const request = new AbortController();
+    void api<ProductCutoutResponse>("/api/outfit/product-cutout", {
+      method: "POST",
+      json: { image_url: pickedImage },
+      signal: request.signal,
+    }).then(({ image_url: cutout }) => {
+      if (request.signal.aborted) return;
+      if (cutout) {
+        setSlots((current) => current.map((slot) =>
+          slot.item.id === pickedProduct.id && slot.item.image === pickedImage
+            ? { ...slot, item: { ...slot.item, image: cutout } }
+            : slot,
+        ));
+      }
+      setCutoutState(cutout ? null : "unavailable");
+    }).catch(() => {
+      if (!request.signal.aborted) setCutoutState("unavailable");
+    });
+    return () => request.abort();
+  }, [pickedProduct, pickedImage]);
 
   // Màu nhấn + mực của style hiện tại → thanh tab chung (globals.css: --room-accent/--room-ink chuyển dần).
   // Mực của style là màu TỐI (cho nền sáng) → chế độ tối thì KHÔNG đè, giữ --room-ink sáng của .dark
@@ -396,6 +426,11 @@ function Studio({ params }: { params: UrlParams }) {
             void compose({ occasion: nextOccasion, fallbackDemoIndex: next });
           }}
         />
+        {cutoutState && slots.some((slot) => slot.item.id === pickedProduct?.id && slot.item.image === pickedImage) && (
+          <p className="studio-cutout-status" role="status">
+            {t(cutoutState === "working" ? "preparingCutout" : "cutoutUnavailable")}
+          </p>
+        )}
       </div>
     </main>
   );

@@ -3,6 +3,7 @@
 | Method | Path                         | Pipeline            |
 |--------|------------------------------|---------------------|
 | POST   | /v1/outfit/decompose         | decompose.py        |
+| POST   | /v1/outfit/product-cutout    | product_cutout.py   |
 | POST   | /v1/outfit/compose           | compose.py          |
 | POST   | /v1/outfit/render     (202)  | render_service.py   |
 | GET    | /v1/outfit/render/{id}       | render_service.py   |
@@ -17,9 +18,11 @@ Header X-Request-Id (nếu có) được dùng làm request id trong log/trace.
 
 from __future__ import annotations
 
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, UploadFile
+from pydantic import BaseModel, HttpUrl
 
 from .deps import OutfitContainer, get_container
 from .mannequin import mannequin_id, match
@@ -37,9 +40,26 @@ from .schemas import (
     RenderRequest,
     Size,
 )
+from .studio_generation import STUDIO_ID, StudioJob, StudioRequest
 
 router = APIRouter(prefix="/v1", tags=["outfit"])
 ALLOWED_UPLOAD = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+class ProductCutoutRequest(BaseModel):
+    image_url: HttpUrl
+
+
+class ProductCutoutResponse(BaseModel):
+    image_url: str | None
+
+
+@router.post("/outfit/product-cutout", response_model=ProductCutoutResponse)
+async def product_cutout(req: ProductCutoutRequest, c: OutfitContainer = Depends(get_container)):
+    try:
+        return ProductCutoutResponse(image_url=await c.product_cutout.run(str(req.image_url)))
+    except ImageLoadError as e:
+        raise HTTPException(422, "Không đọc được ảnh sản phẩm.") from e
 
 
 @router.post("/outfit/decompose", response_model=DecomposeResponse, response_model_exclude_none=True)
@@ -65,6 +85,22 @@ async def render(req: RenderRequest, c: OutfitContainer = Depends(get_container)
         return await c.render.start(req)
     except NotFound as e:
         raise HTTPException(404, str(e)) from e
+
+
+@router.post("/outfit/studio-ai", response_model=StudioJob, status_code=202)
+async def studio_ai(req: StudioRequest, c: OutfitContainer = Depends(get_container)):
+    try:
+        return await c.studio_generation.start(req)
+    except ValueError as exc:
+        raise HTTPException(422, "Ảnh tham chiếu phải là JPEG hợp lệ, tối đa 768 px mỗi chiều.") from exc
+
+
+@router.get("/outfit/studio-ai/{job_id}", response_model=StudioJob)
+async def studio_ai_status(job_id: str, c: OutfitContainer = Depends(get_container)):
+    job = await c.studio_generation.get(job_id) if re.fullmatch(STUDIO_ID, job_id) else None
+    if not job:
+        raise HTTPException(404, "Lượt tạo outfit đã hết hạn hoặc không tồn tại.")
+    return job
 
 
 @router.get("/outfit/render/{render_id}", response_model=RenderJob)

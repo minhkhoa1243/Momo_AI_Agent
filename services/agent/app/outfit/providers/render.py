@@ -109,9 +109,14 @@ class NanoBananaRender:
             flat.paste(g.convert("RGBA"), mask=g.convert("RGBA").getchannel("A"))
             parts.append(types.Part.from_bytes(data=to_jpeg_bytes(flat), mime_type="image/jpeg"))
         prompt = NANO_PROMPT.format(slots=", ".join(s for s, _ in garments))
+        return await self.generate_image([prompt, *parts])
+
+    async def generate_image(self, contents: list) -> bytes:
+        from google.genai import types
+
         resp = await self._c().aio.models.generate_content(
             model=self.s.gemini_image_model,
-            contents=[prompt, *parts],
+            contents=contents,
             config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
         )
         for cand in resp.candidates or []:

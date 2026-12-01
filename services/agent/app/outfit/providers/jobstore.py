@@ -30,6 +30,15 @@ class MemoryJobStore:
     async def set(self, key: str, value: str, ttl_s: int = 3600) -> None:
         self._d[key] = (value, time.time() + ttl_s)
 
+    async def claim(self, key: str, ttl_s: int) -> bool:
+        if await self.get(key) is not None:
+            return False
+        await self.set(key, "1", ttl_s)
+        return True
+
+    async def release(self, key: str) -> None:
+        self._d.pop(key, None)
+
 
 class UpstashJobStore:
     name = "upstash"
@@ -46,6 +55,12 @@ class UpstashJobStore:
 
     async def set(self, key: str, value: str, ttl_s: int = 3600) -> None:
         await self.r.set(f"outfit:{key}", value, ex=ttl_s)
+
+    async def claim(self, key: str, ttl_s: int) -> bool:
+        return bool(await self.r.set(f"outfit:{key}", "1", ex=ttl_s, nx=True))
+
+    async def release(self, key: str) -> None:
+        await self.r.delete(f"outfit:{key}")
 
 
 def build_job_store(s: OutfitSettings):

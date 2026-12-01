@@ -74,6 +74,10 @@ class JobStore(Protocol):
 
     async def set(self, key: str, value: str, ttl_s: int = 3600) -> None: ...
 
+    async def claim(self, key: str, ttl_s: int) -> bool: ...
+
+    async def release(self, key: str) -> None: ...
+
 
 @runtime_checkable
 class ImageEmbedder(Protocol):

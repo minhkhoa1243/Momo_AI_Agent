@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.connectors.base import BaseConnector
@@ -42,8 +43,13 @@ class ParallelSearchEngine:
         self._cache_ttl = cache_ttl_seconds
 
     @staticmethod
-    def _cache_key(intent: ParsedIntent) -> str:
+    def _cache_key(intent: ParsedIntent, limit_per_source: int, supplement_sparse: bool) -> str:
         key_payload = {
+            "query": intent.raw_query,
+            "refinement": intent.is_refinement,
+            "material": intent.material,
+            "limit": limit_per_source,
+            "supplement_sparse": supplement_sparse,
             "category": intent.category,
             "keywords_vi": intent.keywords_vi,
             "keywords_en": intent.keywords_en,
@@ -79,9 +85,14 @@ class ParallelSearchEngine:
         return all(not p.images or all("placehold.co" in str(img) for img in p.images) for p in products)
 
     async def search(
-        self, intent: ParsedIntent, limit_per_source: int = 60, use_cache: bool = True
+        self,
+        intent: ParsedIntent,
+        limit_per_source: int = 60,
+        use_cache: bool = True,
+        *,
+        should_supplement: Callable[[list[Product]], bool] | None = None,
     ) -> ParallelSearchResult:
-        cache_key = self._cache_key(intent)
+        cache_key = self._cache_key(intent, limit_per_source, should_supplement is not None)
         if use_cache:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -103,17 +114,16 @@ class ParallelSearchEngine:
                 failed_sources.append(name)
                 continue
             for p in items:
-                if p.id not in deduped:
+                if p.id not in deduped or name == "tiki_live":
                     deduped[p.id] = p
 
-        # Auto-fallback to live connectors when Supabase/catalog fails, returns 0 items,
-        # or only returns placeholder demo items.
-        catalog_unavailable = "indexed_catalog" in failed_sources or self._is_placeholder_only(list(deduped.values()))
-        if catalog_unavailable and self._fallback_connectors:
-            extra = [c for c in self._fallback_connectors if c.is_enabled and c.name not in active_names]
-            if extra:
+        extra = [c for c in self._fallback_connectors if c.is_enabled and c.name not in active_names]
+        if extra:
+            primary_products = list(deduped.values())
+            catalog_unavailable = "indexed_catalog" in failed_sources or self._is_placeholder_only(primary_products)
+            if catalog_unavailable or (should_supplement is not None and should_supplement(primary_products)):
                 logger.info(
-                    "Indexed catalog unavailable/empty; triggering live fallback connectors: %s",
+                    "Too few usable catalog matches; searching live connectors: %s",
                     [c.name for c in extra],
                 )
                 fb_outcomes = await asyncio.gather(*(self._run_connector(c, intent, limit_per_source) for c in extra))
@@ -122,8 +132,8 @@ class ParallelSearchEngine:
                         failed_sources.append(name)
                         continue
                     for p in items:
-                        if p.id not in deduped:
-                            deduped[p.id] = p
+                        # The live listing supersedes the indexed copy, including its price.
+                        deduped[p.id] = p
 
         products = list(deduped.values())
         if use_cache and products:

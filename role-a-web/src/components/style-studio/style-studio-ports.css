@@ -370,3 +370,16 @@
     opacity: 0;
   }
 }
+.momo-style-studio .studio-cutout-status {
+  position: fixed;
+  z-index: 12;
+  inset-inline-start: 1rem;
+  inset-block-end: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  max-width: min(20rem, calc(100vw - 2rem));
+  padding: 0.5rem 0.75rem;
+  color: var(--ink, var(--room-ink));
+  background: var(--surface, var(--background));
+  border-radius: 0.75rem;
+  font-size: 0.75rem;
+  pointer-events: none;
+}

@@ -1175,6 +1175,97 @@
   perspective: 1600px;
 }
 
+.momo-style-studio .studio-mannequin {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: min(100%, 34rem);
+  margin-inline: auto;
+}
+
+.momo-style-studio .studio-mannequin__viewport {
+  position: absolute;
+  inset: 0 0 1.4rem;
+  cursor: grab;
+  touch-action: none;
+}
+
+.momo-style-studio .studio-mannequin__viewport:active { cursor: grabbing; }
+
+.momo-style-studio .studio-mannequin__viewport:focus-visible {
+  outline: 1px solid var(--coral);
+  outline-offset: -4px;
+  border-radius: 1rem;
+}
+
+.momo-style-studio .studio-mannequin__viewport canvas { display: block; }
+
+.momo-style-studio .studio-mannequin__status {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0.2rem;
+  margin: 0;
+  color: var(--muted, var(--room-ink));
+  font-family: "DM Mono", monospace;
+  font-size: 0.68rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.momo-style-studio .studio-ai-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0.45rem;
+}
+
+.momo-style-studio .studio-ai-preview .studio-mannequin {
+  bottom: 3.4rem;
+}
+
+.momo-style-studio .studio-ai-preview__photo {
+  width: auto;
+  max-width: min(100%, 40rem);
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  border-radius: 0.9rem;
+}
+
+.momo-style-studio .studio-ai-preview__panel {
+  grid-row: 2;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 0.65rem;
+  padding: 0.35rem 0.75rem;
+  max-width: min(100%, 36rem);
+}
+
+.momo-style-studio .studio-ai-preview__status {
+  margin: 0;
+  color: var(--ink, var(--room-ink));
+  font-size: 0.84rem;
+  text-align: center;
+}
+
+.momo-style-studio .studio-ai-preview__label,
+.momo-style-studio .garment-img-unavailable {
+  color: var(--muted, var(--room-ink));
+  font-size: 0.73rem;
+  text-align: center;
+}
+
+.momo-style-studio .studio-ai-preview__panel:has(.studio-ai-preview__status):not(:has(.studio-ai-preview__label)) {
+  grid-row: 1;
+  align-self: center;
+}
+
 .momo-style-studio .stage-3d-rig {
   width: 100%;
   height: 100%;

@@ -2,6 +2,7 @@
  * /api/outfit/* — BFF cho Studio outfit (A9) → module outfit của C (C9).
  *
  *   POST /api/outfit/decompose          → POST /v1/outfit/decompose
+ *   POST /api/outfit/product-cutout     → POST /v1/outfit/product-cutout
  *   POST /api/outfit/compose            → POST /v1/outfit/compose
  *   POST /api/outfit/render             → POST /v1/outfit/render (202)   ← tính quota outfit
  *   GET  /api/outfit/render/{id}        → GET  /v1/outfit/render/{id}    (web hỏi lại mỗi 2 giây)
@@ -12,7 +13,8 @@
  */
 import { getOutfit } from "@/lib/agent";
 import { clientIp, getViewer } from "@/lib/auth/viewer";
-import { MANNEQUIN_QUERY_KEYS, resolveOutfitEndpoint } from "@/lib/contracts/outfit";
+import { getConfig } from "@/lib/config";
+import { MANNEQUIN_QUERY_KEYS, resolveOutfitEndpoint, STUDIO_JOB_ID, type StudioJob } from "@/lib/contracts/outfit";
 import { apiError } from "@/lib/http";
 import { checkQuota } from "@/lib/quota";
 import { Tracer, requestIdFrom } from "@/lib/trace";
@@ -22,8 +24,41 @@ export const maxDuration = 60;
 // Ảnh gửi dạng data URL chỉ dùng ở local; trên Vercel body tối đa ~4.5 MB → dùng /api/upload (Supabase).
 const MAX_BODY = 8 * 1024 * 1024;
 
+async function studioAsset(jobId: string, asset: "photo" | "model", request: Request) {
+  const endpoint = resolveOutfitEndpoint(["studio-ai", jobId], "GET")!;
+  const requestId = requestIdFrom(request.headers);
+  try {
+    const status = await getOutfit().call({ endpoint, requestId }, request.signal);
+    const job = status.body as StudioJob;
+    const rawUrl = asset === "photo" ? job.photo_url : job.model_url;
+    if (status.status !== 200 || !rawUrl) return apiError(404, "NOT_FOUND", "Chưa có ảnh hoặc mô hình outfit");
+    const config = getConfig();
+    const url = new URL(rawUrl);
+    const expectedName = asset === "photo" ? /\/photo\.jpg$/ : /\/[a-z0-9.-]+\.glb$/;
+    const path = url.pathname;
+    const allowedStorage =
+      (url.origin === new URL(config.outfitUrl).origin && path.startsWith("/static/studio-ai/")) ||
+      (config.supabase && url.origin === new URL(config.supabase.url).origin &&
+        /^\/storage\/v1\/object\/public\/[^/]+\/studio-ai\//.test(path));
+    if (!allowedStorage || !/\/studio-ai\/[a-f0-9]{64}\/[a-z0-9.-]+$/.test(path) || !expectedName.test(path))
+      return apiError(502, "OUTFIT_ASSET_INVALID", "Địa chỉ ảnh hoặc mô hình không hợp lệ");
+    const upstream = await fetch(url, { signal: request.signal, redirect: "error", cache: "no-store" });
+    if (!upstream.ok || !upstream.body) return apiError(502, "OUTFIT_ASSET_FAILED", "Không tải được ảnh hoặc mô hình");
+    return new Response(upstream.body, { headers: {
+      "Content-Type": asset === "photo" ? "image/jpeg" : "model/gltf-binary",
+      "Cache-Control": "private, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+    } });
+  } catch {
+    return apiError(502, "OUTFIT_ASSET_FAILED", "Không tải được ảnh hoặc mô hình");
+  }
+}
+
 async function handle(request: Request, ctx: RouteContext<"/api/outfit/[...slug]">) {
   const { slug } = await ctx.params;
+  if (request.method === "GET" && slug.length === 3 && slug[0] === "studio-ai" &&
+      STUDIO_JOB_ID.test(slug[1]) && (slug[2] === "photo" || slug[2] === "model"))
+    return studioAsset(slug[1], slug[2], request);
   const endpoint = resolveOutfitEndpoint(slug, request.method);
   if (!endpoint) return apiError(404, "NOT_FOUND", "Endpoint outfit không tồn tại");
   const requestId = requestIdFrom(request.headers);
@@ -40,14 +75,15 @@ async function handle(request: Request, ctx: RouteContext<"/api/outfit/[...slug]
     }
   }
 
-  if (endpoint.name === "render") {
+  if (endpoint.name === "render" || endpoint.name === "studio_ai" || endpoint.name === "product_cutout") {
     const v = await tr.step("auth", () => getViewer());
-    const q = await tr.step("quota", () => checkQuota(v.viewer, clientIp(request.headers), "outfit"));
+    const isRender = endpoint.name !== "product_cutout";
+    const q = await tr.step("quota", () => checkQuota(v.viewer, clientIp(request.headers), isRender ? "outfit" : "browse"));
     if (!q.ok) {
       return apiError(
         429,
         v.viewer.kind === "guest" ? "GUEST_QUOTA" : "RATE_LIMIT",
-        v.viewer.kind === "guest" ? "Khách được 1 lượt phối đồ mỗi ngày. Đăng nhập để dùng tiếp." : "Thử lại sau ít phút.",
+        v.viewer.kind === "guest" && isRender ? "Khách được 1 lượt phối đồ mỗi ngày. Đăng nhập để dùng tiếp." : "Thử lại sau ít phút.",
         { requestId },
       );
     }

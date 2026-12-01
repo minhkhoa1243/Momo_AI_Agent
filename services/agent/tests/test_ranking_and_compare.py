@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
+import httpx
 import pytest
 
 from app.connectors.base import BaseConnector
@@ -90,6 +92,54 @@ def test_marketplace_results_require_a_matching_fashion_category():
     ]
     products = SerperShoppingConnector(api_key="").normalize_shopping_results(results, category_hint="dresses")
     assert [(p.title, p.category) for p in products] == [("Red party dress", "dresses")]
+
+
+@pytest.mark.asyncio
+async def test_serper_targets_requested_markets_and_checks_product_domains(monkeypatch):
+    queries: list[str] = []
+    listings = [
+        ("Shopee", "https://shopee.vn/quan-short-i.123.456", "₫190.000"),
+        ("Lazada", "https://www.lazada.vn/products/quan-short-i123.html", "220,000 VND"),
+        ("TikTok Shop", "https://shop.tiktok.com/view/product/123", "150.000 đ"),
+        ("Shopee", "https://shopee.vn.example.com/item", "30.000 ₫"),
+        ("TikTok Shop", "https://www.tiktok.com/@shop/video/123", "30.000 ₫"),
+        ("Lazada", "https://www.lazada.vn/products/other.html", "$120.000"),
+    ]
+
+    def response(request):
+        assert request.url.path == "/shopping"
+        data = json.loads(request.content)
+        assert data["gl"] == "vn"
+        queries.append(data["q"])
+        return httpx.Response(
+            200,
+            json={
+                "shopping": [
+                    {"title": "Quần short nam", "source": source, "link": url, "price": price}
+                    for source, url, price in listings
+                ]
+            },
+        )
+
+    create_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: create_client(transport=httpx.MockTransport(response), **kwargs)
+    )
+    connector = SerperShoppingConnector(api_key="test-only")
+    intent = ParsedIntent(
+        raw_query="Quần đùi dưới 500k trên Shopee, TikTok Shop và Lazada",
+        category="bottoms",
+        keywords_vi=["quần short", "quần đùi"],
+        include_sources=[ProductSource.SHOPEE, ProductSource.TIKTOK_SHOP, ProductSource.LAZADA],
+        price_max=500_000,
+    )
+    products = await connector.search(intent)
+    assert set(queries) == {"quần short Shopee", "quần short TikTok Shop", "quần short Lazada"}
+    assert {(product.source.value, product.price) for product in products} == {
+        ("shopee", 190_000),
+        ("lazada", 220_000),
+        ("tiktok_shop", 150_000),
+    }
 
 
 def test_bayesian_rating_prevents_low_sample_5star_manipulation():

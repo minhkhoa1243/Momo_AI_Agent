@@ -13,7 +13,7 @@ function toAbsoluteUrl(src: string): string {
   return `${window.location.origin}${src.startsWith("/") ? src : `/${src}`}`;
 }
 
-async function loadImageCorsSafe(src: string, localSharpUrl: string): Promise<HTMLImageElement> {
+export async function loadImageCorsSafe(src: string, localSharpUrl: string, signal?: AbortSignal): Promise<HTMLImageElement> {
   const abs = toAbsoluteUrl(src);
   const candidates: string[] = [];
 
@@ -36,12 +36,25 @@ async function loadImageCorsSafe(src: string, localSharpUrl: string): Promise<HT
   }
 
   for (const url of candidates) {
+    signal?.throwIfAborted();
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
         el.crossOrigin = "anonymous";
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error(`Failed to load ${url}`));
+        const abort = () => {
+          el.onload = el.onerror = null;
+          el.removeAttribute("src");
+          reject(signal?.reason);
+        };
+        el.onload = () => {
+          signal?.removeEventListener("abort", abort);
+          resolve(el);
+        };
+        el.onerror = () => {
+          signal?.removeEventListener("abort", abort);
+          reject(new Error(`Failed to load ${url}`));
+        };
+        signal?.addEventListener("abort", abort, { once: true });
         el.src = url;
       });
       return img;
@@ -50,6 +63,7 @@ async function loadImageCorsSafe(src: string, localSharpUrl: string): Promise<HT
     }
   }
 
+  signal?.throwIfAborted();
   throw new Error(`Không thể tải ảnh món đồ: ${src}`);
 }
 

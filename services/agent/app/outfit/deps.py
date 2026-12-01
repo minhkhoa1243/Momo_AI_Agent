@@ -18,6 +18,7 @@ from .config import OutfitSettings, get_settings
 from .decompose import DecomposeService
 from .flatlay import FlatlayService
 from .mannequin import build_catalog
+from .product_cutout import ProductCutoutService
 from .providers.embedding import build_bg_remover, build_embedder
 from .providers.jobstore import build_job_store
 from .providers.loader import HttpImageLoader
@@ -26,6 +27,7 @@ from .providers.storage import build_storage
 from .providers.vision import build_vision
 from .render_service import RenderService
 from .schemas import Mannequin
+from .studio_generation import StudioGeneration
 
 log = logging.getLogger("outfit")
 
@@ -41,8 +43,10 @@ class OutfitContainer:
     search: object
     catalog: dict[str, Mannequin]
     decompose: DecomposeService
+    product_cutout: ProductCutoutService
     compose: ComposeService
     render: RenderService
+    studio_generation: StudioGeneration
     flatlay: FlatlayService
     embedder_name: str
 
@@ -110,6 +114,7 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
         search=search,
         catalog=catalog,
         decompose=DecomposeService(build_vision(s), loader, storage, bg, s),
+        product_cutout=ProductCutoutService(loader, storage, bg),
         compose=ComposeService(search, flatlay, store, s),
         render=RenderService(
             build_render_chain(s),
@@ -122,6 +127,7 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             s,
             emit_event=emit_event,
         ),
+        studio_generation=StudioGeneration(s, storage, loader, store),
         flatlay=flatlay,
         embedder_name=s.image_embedder,  # embedder chỉ khởi tạo trong job (CLIP nặng)
     )

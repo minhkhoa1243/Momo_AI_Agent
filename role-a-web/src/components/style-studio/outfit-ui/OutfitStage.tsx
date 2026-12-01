@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useRef, useState, type CSSProperties } from "react";
+import AiOutfitPreview from "./AiOutfitPreview";
 import { BaseTurntable } from "./BaseTurntable";
 import { EdgeShuffleControls } from "./EdgeShuffleControls";
 import { GarmentBackdropSlot } from "./GarmentBackdropSlot";
@@ -55,6 +56,9 @@ export function OutfitStage({
   const [viewSide, setViewSide] = useState<"front" | "back">("front");
   const [appendedViews, setAppendedViews] = useState<{ front?: string; back?: string }>({});
   const [stageMode, setStageMode] = useState<"2d" | "3d">("2d");
+  const [active3D, setActive3D] = useState<"item" | "studio-ai">("item");
+  const [aiOutfit, setAiOutfit] = useState<{ key: string; slots: OutfitSlot[] } | null>(null);
+  const [aiModelVisible, setAiModelVisible] = useState(false);
   const [inspectedProduct, setInspectedProduct] = useState<{ item: OutfitItemData; slot?: OutfitSlot } | null>(null);
 
   // Native WebGL2 3D volumetric stage state
@@ -111,8 +115,8 @@ export function OutfitStage({
     setIsTurningPodium(false);
     setViewSide(side);
     setOutfitYaw(side === "back" ? 180 : 0);
-    setStageMode("2d");
-  }, []);
+    if (active3D !== "studio-ai") setStageMode("2d");
+  }, [active3D]);
 
   const handleAppendViewImage = useCallback((side: "front" | "back", dataUrl: string) => {
     setAppendedViews((prev) => ({ ...prev, [side]: dataUrl }));
@@ -142,6 +146,7 @@ export function OutfitStage({
           backPlyUrl: backImg,
           label: item.name
         });
+        setActive3D("item");
         setStageMode("3d");
       } finally {
         setIsComposingOutfit(false);
@@ -150,30 +155,16 @@ export function OutfitStage({
     [sharpLocalUrl]
   );
 
-  const handleOpenFullOutfit3D = useCallback(async () => {
+  const handleOpenFullOutfit3D = useCallback(() => {
     if (isComposingOutfit || slots.length === 0) return;
-    setIsComposingOutfit(true);
-
-    try {
-      const [frontImg, backImg] = await Promise.all([
-        appendedViews.front
-          ? Promise.resolve(appendedViews.front)
-          : composeFullOutfitDataUrl(slots, sharpLocalUrl ?? "http://localhost:5173", "front"),
-        appendedViews.back
-          ? Promise.resolve(appendedViews.back)
-          : composeFullOutfitDataUrl(slots, sharpLocalUrl ?? "http://localhost:5173", "back")
-      ]);
-
-      setNativeSplat({
-        frontPlyUrl: frontImg,
-        backPlyUrl: backImg,
-        label: title || "Cả Outfit"
-      });
-      setStageMode("3d");
-    } finally {
-      setIsComposingOutfit(false);
-    }
-  }, [isComposingOutfit, slots, appendedViews, sharpLocalUrl, title]);
+    setIsTurningPodium(false);
+    setOutfitYaw(0);
+    setViewSide("front");
+    const key = JSON.stringify(slots.map(({ slotId, item }) => [slotId, item.id, item.originalImage || item.image, item.imageFilter]));
+    setAiOutfit((previous) => previous?.key === key ? previous : { key, slots });
+    setActive3D("studio-ai");
+    setStageMode("3d");
+  }, [isComposingOutfit, slots]);
 
   const centerSlots = slots.filter((s) => s.placement !== "side-left");
   const sideLeftSlots = slots
@@ -184,7 +175,8 @@ export function OutfitStage({
   const firstLayer = rows[0]?.layer ?? 30;
   const activeCustomPhoto = appendedViews[viewSide];
   const hasNativePly = Boolean(nativeSplat.frontPlyUrl);
-  const hasAny3DResult = hasNativePly || sharpStatus.hasResult;
+  const aiVisible = stageMode === "3d" && active3D === "studio-ai";
+  const hasAny3DResult = aiVisible ? aiModelVisible : hasNativePly || sharpStatus.hasResult;
 
   const isGenerating3D =
     isComposingOutfit ||
@@ -235,11 +227,22 @@ export function OutfitStage({
         />
 
         <div className="stage-frame">
+          {aiOutfit && (
+            <div hidden={!aiVisible}>
+              <AiOutfitPreview
+                key={aiOutfit.key}
+                slots={aiOutfit.slots}
+                yaw={outfitYaw}
+                onYawChange={handleYawChange}
+                onModelView={setAiModelVisible}
+              />
+            </div>
+          )}
           {/* Photorealistic WebGL2 3D Volumetric Outfit Stage (100% exact garment textures, 60fps 360° Front+Back) */}
           <NativeSplatStage
             frontImageUrl={nativeSplat.frontPlyUrl}
             backImageUrl={nativeSplat.backPlyUrl}
-            visible={stageMode === "3d" && hasNativePly}
+            visible={stageMode === "3d" && active3D === "item" && hasNativePly}
             label={nativeSplat.label}
             yawDeg={outfitYaw}
             onYawChange={handleYawChange}
@@ -249,7 +252,7 @@ export function OutfitStage({
           {/* Persistent inline ml-sharp-web fallback (only shown if no native .ply is active) */}
           <SharpFullViewModal
             item={fullViewItem}
-            visible={stageMode === "3d" && !hasNativePly && sharpStatus.hasResult}
+            visible={stageMode === "3d" && active3D === "item" && !hasNativePly && sharpStatus.hasResult}
             localSharpUrl={sharpLocalUrl}
             onStatusChange={handleSharpStatus}
             onClose={() => {
@@ -413,13 +416,18 @@ export function OutfitStage({
           stageMode={stageMode}
           has3DResult={hasAny3DResult}
           isGenerating3D={isGenerating3D}
-          sharpModelReady={hasNativePly || sharpStatus.modelLoaded}
+          sharpModelReady={aiVisible ? aiModelVisible : hasNativePly || sharpStatus.modelLoaded}
+          showRotation={!aiVisible || aiModelVisible}
+          showReferenceUpload={!aiVisible}
           sharpStatusNote={sharpStatusNote}
           onChange={handleYawChange}
           onToggleSide={handleToggleSide}
           onAppendViewImage={handleAppendViewImage}
           onOpenFullOutfit3D={handleOpenFullOutfit3D}
-          onToggleStageMode={setStageMode}
+          onToggleStageMode={(mode) => {
+            if (mode === "2d" && active3D === "studio-ai") handleSpringReturn();
+            else setStageMode(mode);
+          }}
         />
 
         {/* Extension Port Mount: Product Info & Pricing Detail Panel (unbuilt by default) */}
@@ -453,7 +461,7 @@ export function OutfitStage({
               removeSlot: onRemoveSlot,
               scrambleOutfit: onScrambleOutfit,
               setViewSide: handleToggleSide,
-              triggerFullOutfit3D: handleOpenFullOutfit3D
+              triggerFullOutfit3D: async () => handleOpenFullOutfit3D()
             })}
           </div>
         ) : null}

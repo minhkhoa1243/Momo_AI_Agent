@@ -86,6 +86,13 @@ describe("xếp hạng (mock, theo Overview §3.3)", () => {
     expect(relaxed).toEqual(["bỏ điều kiện màu"]);
   });
 
+  it("giữ nguyên trần giá khi không có món phù hợp", () => {
+    const { ranked, relaxed, intentUsed } = rank({ category: "outerwear", price_max: 1_000 }, []);
+    expect(ranked).toEqual([]);
+    expect(relaxed).toEqual([]);
+    expect(intentUsed.price_max).toBe(1_000);
+  });
+
   it("gom so sánh giá chỉ cho hàng có thương hiệu ở ≥ 2 sàn; 1 thẻ mỗi mẫu", () => {
     const { cards, compare } = dedupeWithCompare(rank({ category: "outerwear", gender: "male" }, []).ranked);
     expect(new Set(cards.map((c) => c.title)).size).toBe(cards.length);

@@ -109,6 +109,7 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
     name: p.title,
     brand: p.brand || p.shop_name || p.source.toUpperCase(),
     image: p.images?.[0] || "/blender-icons/acc-sunglasses-3d.png",
+    originalImage: p.images?.[0],
     renderAsPair: subkind === "shoes",
     iconHint: subkind === "hat" || subkind === "eyewear" || subkind === "necklace" || subkind === "bag" ? subkind : "garment",
     productMeta: {
@@ -134,6 +135,7 @@ interface StudioAttrs {
   subkind: ItemSubkind;
   brand: string;
   backImage?: string;
+  originalImage?: string;
   imageFilter?: string;
   renderAsPair?: boolean;
   catalogId?: string;
@@ -146,6 +148,7 @@ export function slotToComboItem(slot: OutfitSlot): ComboItem {
   const subkind = subkindOf(it);
   const attrs: StudioAttrs = {
     subkind, brand: it.brand, backImage: savableUrl(it.backImage), imageFilter: it.imageFilter, renderAsPair: it.renderAsPair,
+    originalImage: it.originalImage !== it.image ? savableUrl(it.originalImage) : undefined,
     catalogId: it.productMeta?.extra?.source === "demo" ? it.id : undefined,
   };
   const image = savableUrl(it.image);
@@ -173,6 +176,7 @@ export function comboItemToSlot(ci: ComboItem): OutfitSlot | null {
   const subkind = a.subkind && (SUBKINDS as string[]).includes(a.subkind) ? a.subkind : inferSubkind(p.title, p.category);
   const ui = productToUi({ ...p, url: p.url ?? "", brand: a.brand ?? p.brand ?? undefined }, subkind);
   ui.backImage = a.backImage;
+  ui.originalImage = savableUrl(a.originalImage) ?? ui.originalImage;
   ui.imageFilter = a.imageFilter;
   ui.renderAsPair = a.renderAsPair ?? subkind === "shoes";
   if (a.catalogId) {

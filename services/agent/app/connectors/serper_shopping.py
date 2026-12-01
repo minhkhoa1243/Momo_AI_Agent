@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
+import math
 import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -15,30 +18,37 @@ from app.schemas.product import Product, ProductSource
 
 logger = logging.getLogger(__name__)
 
+_MARKETPLACES = {
+    ProductSource.SHOPEE: ("shopee.vn", "Shopee"),
+    ProductSource.LAZADA: ("lazada.vn", "Lazada"),
+    ProductSource.TIKTOK_SHOP: ("tiktok.com", "TikTok Shop"),
+    ProductSource.TIKI: ("tiki.vn", "Tiki"),
+}
+
 
 def _parse_vnd_price(raw: Any) -> int:
-    if raw is None:
-        return 0
     if isinstance(raw, (int, float)):
-        return int(round(raw))
-    text = str(raw).strip()
-    m = re.search(r"(\d{1,3}(?:[.,]\d{3})+|\d{4,9})", text)
-    if not m:
+        return int(round(raw)) if math.isfinite(raw) else 0
+    if not isinstance(raw, str):
         return 0
-    digits = re.sub(r"[^\d]", "", m.group(1))
-    return int(digits) if digits else 0
+    currency = r"(?:₫|đ|đồng|vnd)"
+    match = re.fullmatch(rf"(?:{currency}\s*)?(\d{{1,3}}(?:[.,\s]\d{{3}})+|\d+)(?:\s*{currency})?", raw.strip(), re.I)
+    return int(re.sub(r"\D", "", match.group(1))) if match else 0
 
 
-def _infer_source_from_item(source_label: str, link: str) -> ProductSource:
-    s = f"{source_label} {link}".lower()
-    if "shopee" in s:
-        return ProductSource.SHOPEE
-    if "lazada" in s:
-        return ProductSource.LAZADA
-    if "tiki" in s:
-        return ProductSource.TIKI
-    if "tiktok" in s:
-        return ProductSource.TIKTOK_SHOP
+def _infer_source_from_link(link: str) -> ProductSource | None:
+    try:
+        url = urlsplit(link)
+        host = (url.hostname or "").rstrip(".")
+    except ValueError:
+        return None
+    if url.scheme not in {"https", "http"} or not host or url.username is not None:
+        return None
+    for source, (domain, _) in _MARKETPLACES.items():
+        if host == domain or host.endswith(f".{domain}"):
+            if source == ProductSource.TIKTOK_SHOP and not url.path.startswith(("/shop/pdp/", "/view/product/")):
+                return None
+            return source
     return ProductSource.LOCAL_BRAND
 
 
@@ -66,19 +76,25 @@ class SerperShoppingConnector(BaseConnector):
         category_hint: str | None = None,
         gender_hint: str | None = None,
         limit: int = 20,
+        *,
+        target_source: ProductSource | None = None,
     ) -> list[Product]:
         now = datetime.now(UTC)
         out: list[Product] = []
-        for raw in items[:limit]:
+        for raw in items:
+            if len(out) >= limit:
+                break
             title = (raw.get("title") or "").strip()
             link = (raw.get("link") or "").strip()
             price = _parse_vnd_price(raw.get("price"))
             category = classify_fashion_title(title)
-            if not link or price <= 0 or not category or (category_hint and category != category_hint):
+            src = _infer_source_from_link(link)
+            if src is None or (target_source is not None and src != target_source):
+                continue
+            if price <= 0 or not category or (category_hint and category != category_hint):
                 continue
 
             shop = (raw.get("source") or "Online Store").strip()
-            src = _infer_source_from_item(shop, link)
             ext_id = str(raw.get("productId") or hashlib.sha1(f"{src.value}:{link}".encode()).hexdigest()[:12])
             img = raw.get("imageUrl") or raw.get("thumbnail")
             rating_val = raw.get("rating")
@@ -119,6 +135,8 @@ class SerperShoppingConnector(BaseConnector):
         category_hint: str | None = None,
         gender_hint: str | None = None,
         limit: int = 20,
+        *,
+        target_source: ProductSource | None = None,
     ) -> list[Product]:
         if not self.is_enabled:
             return []
@@ -136,20 +154,37 @@ class SerperShoppingConnector(BaseConnector):
             category_hint=category_hint,
             gender_hint=gender_hint,
             limit=limit,
+            target_source=target_source,
         )
 
     async def search(self, intent: ParsedIntent, limit: int = 20) -> list[Product]:
         if not self.is_enabled:
             return []
-        query = " ".join(intent.keywords_vi[:3]) or intent.raw_query
-        products = await self.fetch_by_keyword(
-            query=query,
-            category_hint=intent.category,
-            gender_hint=intent.gender,
-            limit=limit,
-        )
-        if intent.include_sources:
-            products = [p for p in products if p.source in intent.include_sources]
-        if intent.exclude_sources:
-            products = [p for p in products if p.source not in intent.exclude_sources]
-        return products
+        query = next((term.strip() for term in intent.keywords_vi if term.strip()), intent.raw_query)
+        selected = [source for source in dict.fromkeys(intent.include_sources) if source not in intent.exclude_sources]
+        if intent.include_sources and not selected:
+            return []
+
+        async def lookup(source: ProductSource | None) -> list[Product]:
+            search_query = f"{query} {_MARKETPLACES[source][1]}" if source in _MARKETPLACES else query
+            async with asyncio.timeout(self._timeout * 0.9):
+                return await self.fetch_by_keyword(
+                    query=search_query,
+                    category_hint=intent.category,
+                    gender_hint=intent.gender,
+                    limit=limit,
+                    target_source=source,
+                )
+
+        if not selected:
+            products = await lookup(None)
+            return [p for p in products if p.source not in intent.exclude_sources]
+
+        outcomes = await asyncio.gather(*(lookup(source) for source in selected), return_exceptions=True)
+        errors = [result for result in outcomes if isinstance(result, Exception)]
+        if len(errors) == len(outcomes):
+            raise errors[0]
+        for source, result in zip(selected, outcomes, strict=True):
+            if isinstance(result, Exception):
+                logger.warning("Serper Shopping failed for %s (%s)", source.value, type(result).__name__)
+        return [p for result in outcomes if isinstance(result, list) for p in result]

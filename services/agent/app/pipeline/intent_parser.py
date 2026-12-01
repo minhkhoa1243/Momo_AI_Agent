@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.connectors.normalizers import has_shorts_phrase
 from app.providers.database import normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
 from app.schemas.chat import UserProfileContext
@@ -35,6 +36,10 @@ CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
             "quan tay",
             "quan cargo",
             "quan short",
+            "quan dui",
+            "quan ngan",
+            "shorts",
+            "jorts",
             "quan kaki",
             "quan",
             "jeans",
@@ -64,7 +69,7 @@ COLOR_MAP: list[tuple[str, tuple[str, ...]]] = [
 
 MATERIAL_MAP: list[tuple[str, tuple[str, ...]]] = [
     ("cotton", ("cotton",)),
-    ("linen", ("linen", "vai dui", "dui")),
+    ("linen", ("linen", "vai dui")),
     ("denim", ("denim", "quan bo")),
     ("leather", ("da ", "da nam", "da nu", "leather")),
     ("fleece", ("ni bong", "ni")),
@@ -95,18 +100,43 @@ SOURCE_KEYWORDS: dict[ProductSource, tuple[str, ...]] = {
     ProductSource.TIKTOK_SHOP: ("tiktok shop", "tiktok"),
     ProductSource.LOCAL_BRAND: ("local brand",),
 }
+_SOURCE_BY_NAME = {name: source for source, names in SOURCE_KEYWORDS.items() for name in names}
+_SOURCE_NAME = "|".join(re.escape(name) for name in sorted(_SOURCE_BY_NAME, key=len, reverse=True))
+_EXCLUDE_SOURCE_PREFIX = r"khong (?:lay|tim)(?: (?:tren|o))?|tru|without|exclude|no"
+_INCLUDE_SOURCE_PREFIX = r"chi(?: tim)?(?: (?:tren|o))?|tren|o|on|from|only"
+_SOURCE_SEPARATOR = r",(?:\s*(?:va|hoac|and|or)\b)?|/|\b(?:va|hoac|and|or)\b"
+_SOURCE_CLAUSE = re.compile(
+    rf"\b(?P<prefix>{_EXCLUDE_SOURCE_PREFIX}|{_INCLUDE_SOURCE_PREFIX})\s+"
+    rf"(?P<names>(?:{_SOURCE_NAME})"
+    rf"(?:\s*(?:{_SOURCE_SEPARATOR})\s*(?:(?:tren|o|on|from)\s+)?(?:{_SOURCE_NAME}))*)\b"
+)
+_SOURCE_TOKEN = re.compile(rf"\b(?:{_SOURCE_NAME})\b")
 
 REFINEMENT_HINTS = ("re hon", "cheaper", "mau ", "thoi", "doi sang", "duoi ", "chi ", "khong lay", "them ")
-MONEY_PATTERN = r"(\d+(?:[.,]\d+)?)\s*(million|trieu|tr|k|m)\b"
+MONEY_PATTERN = (
+    r"(\d{1,3}(?:[., ]\d{3})+(?=\s*(?:dong|vnd|d)\b)|\d+(?:[.,]\d+)?)"
+    r"\s*(million|trieu|nghin|ngan|dong|vnd|tr|k|m|d)\b"
+)
 GENDER_REPLY = r"\b(nam|nu|men|women|male|female|unisex)\b"
 
 
+def _extract_sources(text: str) -> tuple[list[ProductSource], list[ProductSource]]:
+    included: list[ProductSource] = []
+    excluded: list[ProductSource] = []
+    for clause in _SOURCE_CLAUSE.finditer(text):
+        target = excluded if re.fullmatch(_EXCLUDE_SOURCE_PREFIX, clause["prefix"]) else included
+        target.extend(_SOURCE_BY_NAME[name] for name in _SOURCE_TOKEN.findall(clause["names"]))
+    return list(dict.fromkeys(included)), list(dict.fromkeys(excluded))
+
+
 def _parse_money_token(num_str: str, unit: str) -> int:
-    val = float(num_str.replace(",", "."))
     u = unit.lower().strip()
+    if u in ("dong", "vnd", "d") and re.fullmatch(r"\d{1,3}(?:[., ]\d{3})+", num_str):
+        return int(re.sub(r"\D", "", num_str))
+    val = float(num_str.replace(" ", "").replace(",", "."))
     if u in ("tr", "trieu", "m", "million"):
         return int(round(val * 1_000_000))
-    if u == "k":
+    if u in ("k", "nghin", "ngan"):
         return int(round(val * 1_000))
     return int(round(val))
 
@@ -124,18 +154,15 @@ def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
 
     # Max price: "duoi 500k", "under 500k", "< 500k", "toi da 1 trieu"
     max_match = re.search(
-        rf"(?:\b(?:duoi|under|toi da|max|tam|khoang)\b|<=?)\s*{MONEY_PATTERN}",
+        rf"(?:\b(?:duoi|under|below|up to|toi da|ngan sach|max|tam|khoang)\b|<=?|≤)\s*{MONEY_PATTERN}",
         norm_text,
     )
-    if max_match:
-        return None, _parse_money_token(max_match.group(1), max_match.group(2))
-
     # Min price: "tren 500k", "over 500k"
-    min_match = re.search(rf"(?:\b(?:tren|over|tu)\b|>=?)\s*{MONEY_PATTERN}", norm_text)
-    if min_match:
-        return _parse_money_token(min_match.group(1), min_match.group(2)), None
-
-    return None, None
+    min_match = re.search(rf"(?:\b(?:tren|over|tu)\b|>=?|≥)\s*{MONEY_PATTERN}", norm_text)
+    return (
+        _parse_money_token(min_match.group(1), min_match.group(2)) if min_match else None,
+        _parse_money_token(max_match.group(1), max_match.group(2)) if max_match else None,
+    )
 
 
 class IntentParser:
@@ -180,12 +207,15 @@ class IntentParser:
         answering_clarification = bool(
             previous_intent and previous_intent.get("needs_clarification") and rule_intent.is_refinement
         )
+        requested_sources, excluded_sources = _extract_sources(normalize_vi(message))
+        has_source_instruction = bool(requested_sources or excluded_sources)
         intent = llm_intent or rule_intent
-        if answering_clarification:
+        if answering_clarification or (has_source_instruction and rule_intent.is_refinement):
             intent = rule_intent
         elif llm_intent is not None:
+            intent.raw_query = message
             intent.category = rule_intent.category or intent.category
-            if rule_intent.category == "dresses" and rule_intent.price_max is not None:
+            if rule_intent.category and rule_intent.price_max is not None:
                 intent.needs_clarification = False
                 intent.clarify = None
             # Ensure deterministic hard filters (prices, explicit source exclusions) aren't lost
@@ -197,22 +227,27 @@ class IntentParser:
                 merged_chips = list(dict.fromkeys([*intent.chips, *rule_intent.chips]))
                 intent = intent.model_copy(update={"chips": merged_chips})
                 intent = ParsedIntent.model_validate(intent.model_dump())
-            if not intent.exclude_sources and rule_intent.exclude_sources:
+            if has_source_instruction or (not intent.exclude_sources and rule_intent.exclude_sources):
                 intent.exclude_sources = rule_intent.exclude_sources
-            if not intent.include_sources and rule_intent.include_sources:
+            if has_source_instruction or (not intent.include_sources and rule_intent.include_sources):
                 intent.include_sources = rule_intent.include_sources
-            if not intent.keywords_vi:
+            if has_shorts_phrase(message):
+                intent.keywords_vi = list(dict.fromkeys([*rule_intent.keywords_vi, *intent.keywords_vi]))
+                intent.material = rule_intent.material
+            elif not intent.keywords_vi:
                 intent.keywords_vi = rule_intent.keywords_vi
 
-        # 3. Apply explicit UI overrides (chips, price slider, source checkboxes)
+        # 3. Apply UI filters without widening a price bound written in the current message.
         if ui_chips:
             intent.chips = list(intent.chips) + list(ui_chips)
             intent = intent.model_copy(update={"chips": intent.chips})
             intent = ParsedIntent.model_validate(intent.model_dump())
-        if ui_price_min is not None:
-            intent.price_min = ui_price_min
-        if ui_price_max is not None:
-            intent.price_max = ui_price_max
+        if ui_price_min is not None or ui_price_max is not None:
+            explicit_min, explicit_max = _extract_prices(normalize_vi(message))
+            if ui_price_min is not None:
+                intent.price_min = max(ui_price_min, explicit_min) if explicit_min is not None else ui_price_min
+            if ui_price_max is not None:
+                intent.price_max = min(ui_price_max, explicit_max) if explicit_max is not None else ui_price_max
         if ui_sources:
             intent.include_sources = list(ui_sources)
 
@@ -263,6 +298,7 @@ class IntentParser:
             None,
         )
         price_min, price_max = _extract_prices(norm)
+        requested_sources, omitted_sources = _extract_sources(norm_raw)
         clarification_reply = (
             previous_intent
             and previous_intent.get("needs_clarification")
@@ -273,8 +309,10 @@ class IntentParser:
         if (
             previous_intent
             and category is None
-            and len(message.split()) <= 6
-            and (clarification_reply or any(h in norm for h in REFINEMENT_HINTS))
+            and (
+                ((requested_sources or omitted_sources) and len(message.split()) <= 12)
+                or (len(message.split()) <= 6 and (clarification_reply or any(h in norm for h in REFINEMENT_HINTS)))
+            )
         ):
             base = dict(previous_intent)
             is_refinement = True
@@ -301,8 +339,9 @@ class IntentParser:
 
         # Material
         material = base.get("material")
+        material_text = normalize_vi(re.sub(r"\bđũi\b", "linen", message, flags=re.IGNORECASE))
         for mat, patterns in MATERIAL_MAP:
-            if any(re.search(rf"\b{re.escape(p.strip())}\b", norm) for p in patterns):
+            if any(re.search(rf"\b{re.escape(p.strip())}\b", material_text) for p in patterns):
                 material = mat
                 break
 
@@ -346,16 +385,9 @@ class IntentParser:
             chips.append(ChipType.BEST_SELLING)
 
         # Source include / exclude
-        include_sources: list[ProductSource] = [ProductSource(s) for s in base.get("include_sources", [])]
-        exclude_sources: list[ProductSource] = [ProductSource(s) for s in base.get("exclude_sources", [])]
-        for src, kws in SOURCE_KEYWORDS.items():
-            for kw in kws:
-                if f"khong lay {kw}" in norm or f"tru {kw}" in norm or f"no {kw}" in norm:
-                    if src not in exclude_sources:
-                        exclude_sources.append(src)
-                elif f"chi {kw}" in norm or f"only {kw}" in norm:
-                    if src not in include_sources:
-                        include_sources.append(src)
+        include_sources = requested_sources or [ProductSource(s) for s in base.get("include_sources", [])]
+        exclude_sources = [ProductSource(s) for s in base.get("exclude_sources", []) if s not in requested_sources]
+        exclude_sources = list(dict.fromkeys([*exclude_sources, *omitted_sources]))
 
         # Occasion
         occasion = base.get("occasion")
@@ -386,6 +418,8 @@ class IntentParser:
             "di",
             "duoi",
             "tren",
+            "va",
+            "hoac",
             "den",
             "toi",
             "thoi",
@@ -410,9 +444,18 @@ class IntentParser:
             "chinh",
             "under",
             "over",
+            "shopee",
+            "lazada",
+            "tiktok",
+            "tiki",
+            "shop",
             "below",
             "million",
             "trieu",
+            "nghin",
+            "ngan",
+            "dong",
+            "vnd",
             "top",
             "rated",
             "best",
@@ -494,8 +537,12 @@ class IntentParser:
                 if normalize_vi(t).strip("'’-") not in stopwords
                 and not re.fullmatch(r"\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)?", normalize_vi(t))
             ]
+            if has_shorts_phrase(message):
+                keywords_vi.extend(("quần short", "quần đùi", "quần ngắn"))
             if cleaned:
-                keywords_vi.append(" ".join(cleaned[:5]))
+                phrase = " ".join(cleaned[:5])
+                if phrase not in keywords_vi:
+                    keywords_vi.append(phrase)
             for tok in cleaned:
                 if len(tok) >= 3 and tok not in keywords_vi:
                     keywords_vi.append(tok)
@@ -529,7 +576,7 @@ class IntentParser:
         # Clarification gate (Overview §3.1): only ask 1 question when missing BOTH gender and budget on broad query
         needs_clarification = False
         clarify: ClarifyQuestion | None = None
-        has_specific_item = any(
+        has_specific_item = has_shorts_phrase(message) or any(
             k in norm
             for k in (
                 "bomber",

@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 from app.pipeline.intent_parser import IntentParser
-from app.pipeline.parallel_search import ParallelSearchEngine
+from app.pipeline.parallel_search import ParallelSearchEngine, ParallelSearchResult
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.product_rag import ProductRAG
 from app.pipeline.ranking import RankingEngine
@@ -29,7 +29,7 @@ class AgentOrchestrator:
     2. Branch if critical info missing -> 1 clarifying question
     3. Parallel search across connectors (5s timeout, Redis cache)
     4. Relevance gate + chip-weighted ranking
-    5. Automatic constraint relaxation if 0 results
+    5. Optional color relaxation while preserving the requested budget
     6. Cross-marketplace price comparison grouping
     7. Natural language intro summary (never invents prices/links)
     8. Emit telemetry & unit-economics event
@@ -58,26 +58,25 @@ class AgentOrchestrator:
         sort_by: str = "relevance",
         group_by_product: bool = True,
     ) -> tuple[list[ProductCard], list[str], list[str]]:
-        """Runs search + ranking + automatic constraint relaxation (Overview §3.5)."""
+        """Search and rank valid offers, keeping price bounds fixed on every pass."""
+
+        async def find(search_intent: ParsedIntent) -> tuple[ParallelSearchResult, list[ProductCard]]:
+            result = await self._search.search(
+                search_intent,
+                should_supplement=lambda products: len(self._ranking.rank(products, search_intent)) < 3,
+            )
+            return result, self._ranking.rank(result.products, search_intent, sort_by=sort_by)
+
         relaxed: list[str] = []
-        res = await self._search.search(intent)
-        cards = self._ranking.rank(res.products, intent, sort_by=sort_by)
+        res, cards = await find(intent)
+        failed_sources = res.failed_sources
 
         # Relaxation Step 1: Drop color filter if 0 results
         if not cards and intent.color:
             relaxed.append(f"Bỏ lọc màu '{intent.color}'")
             relaxed_intent = intent.model_copy(update={"color": None})
-            res = await self._search.search(relaxed_intent)
-            cards = self._ranking.rank(res.products, relaxed_intent, sort_by=sort_by)
-            intent = relaxed_intent
-
-        # Relaxation Step 2: Raise price ceiling by +20% if still 0 results
-        if not cards and intent.price_max:
-            new_max = int(round(intent.price_max * 1.2))
-            relaxed.append(f"Nới trần giá +20% lên {new_max:,}đ".replace(",", "."))
-            relaxed_intent = intent.model_copy(update={"price_max": new_max})
-            res = await self._search.search(relaxed_intent)
-            cards = self._ranking.rank(res.products, relaxed_intent, sort_by=sort_by)
+            res, cards = await find(relaxed_intent)
+            failed_sources = list(dict.fromkeys([*failed_sources, *res.failed_sources]))
 
         # When real live products (non-placeholder images) are available alongside SQLite demo cards,
         # prefer real products so placeholder demo cards don't crowd out real photos/links.
@@ -91,7 +90,7 @@ class AgentOrchestrator:
             for grp in groups:
                 await self._repo.upsert_product_group(grp)
 
-        return cards, relaxed, res.failed_sources
+        return cards, relaxed, failed_sources
 
     async def _build_summary_text(
         self,

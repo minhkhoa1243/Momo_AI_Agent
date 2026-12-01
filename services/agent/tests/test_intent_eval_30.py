@@ -5,7 +5,8 @@ from pathlib import Path
 
 from app.pipeline.intent_parser import IntentParser
 from app.providers.llm import LLMProvider, LocalHeuristicProvider, TokenUsage
-from app.schemas.intent import ParsedIntent
+from app.schemas.intent import ClarifyQuestion, ParsedIntent
+from app.schemas.product import ProductSource
 
 EVAL_FILE = Path(__file__).resolve().parents[3] / "eval" / "eval_queries.json"
 
@@ -172,3 +173,47 @@ def test_rule_detected_top_rated_chip_is_merged_with_llm_intent():
         )
     )
     assert [chip.value for chip in intent.chips] == ["top_rated"]
+
+
+async def test_explicit_shorts_query_keeps_budget_and_skips_unnecessary_clarification():
+    class ClarifyingLLM(LocalHeuristicProvider):
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            return (
+                ParsedIntent(
+                    raw_query="quần dài",
+                    category="bottoms",
+                    price_max=600_000,
+                    material="linen",
+                    needs_clarification=True,
+                    clarify=ClarifyQuestion(question="Nam hay nữ?", reason="missing_gender", quick_replies=[]),
+                ),
+                TokenUsage(),
+            )
+
+    query = "Tìm quần đùi dưới 500k"
+    intent, _ = await IntentParser(ClarifyingLLM()).parse(query)
+    assert intent.raw_query == query
+    assert intent.price_max == 500_000
+    assert intent.material is None
+    assert not intent.needs_clarification
+    assert intent.clarify is None
+
+
+def test_marketplace_list_and_follow_up_keep_product_and_budget():
+    parser = IntentParser(LocalHeuristicProvider())
+    first = parser.parse_deterministic("Quần đùi dưới 500k trên Shopee, TikTok Shop và Lazada")
+    assert first.category == "bottoms"
+    assert first.price_max == 500_000
+    assert first.include_sources == [ProductSource.SHOPEE, ProductSource.TIKTOK_SHOP, ProductSource.LAZADA]
+    assert "Shopee" not in first.keywords_vi
+
+    next_intent = parser.parse_deterministic(
+        "Thử ở Lazada, không tìm ở TikTok Shop",
+        previous_intent=first.model_dump(mode="json"),
+    )
+    assert next_intent.is_refinement
+    assert next_intent.category == first.category
+    assert next_intent.price_max == first.price_max
+    assert next_intent.keywords_vi == first.keywords_vi
+    assert next_intent.include_sources == [ProductSource.LAZADA]
+    assert next_intent.exclude_sources == [ProductSource.TIKTOK_SHOP]

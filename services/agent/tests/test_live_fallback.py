@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
+
+from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.connectors.base import BaseConnector
 from app.connectors.tiki import build_tiki_live_query
 from app.container import build_container
+from app.main import create_app
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.providers.cache import InMemoryTTLCache
 from app.schemas.intent import ParsedIntent
@@ -81,6 +85,67 @@ def test_parallel_search_auto_falls_back_when_catalog_empty():
 
     assert live.calls == 1
     assert [p.id for p in res.products] == ["tiki:live-jean-1"]
+
+
+def test_search_and_chat_keep_budget_when_supplementing_sparse_catalog(tmp_path: Path):
+    class SparseCatalog(BaseConnector):
+        name = "indexed_catalog"
+
+        async def search(self, intent, limit=30):
+            return [shorts("indexed", "Quần đùi nam", 510_000)]
+
+    class LiveShorts(BaseConnector):
+        name = "tiki_live"
+
+        async def search(self, intent, limit=30):
+            assert intent.price_max == 500_000
+            return [
+                shorts("nearby", "Quần short nam", 510_000),
+                shorts("match", "Quần ngắn nam thể thao", 349_000),
+                shorts("pants", "Quần dài nam", 289_000),
+                shorts("unknown-price", "Quần short nam chưa rõ giá", 0),
+            ]
+
+    def shorts(sku, title, price):
+        return Product(
+            id=f"tiki:{sku}",
+            source=ProductSource.TIKI,
+            external_id=sku,
+            title=title,
+            category="bottoms",
+            price=price,
+            shop_name="Tiki Store",
+            url=f"https://tiki.vn/{sku}",
+            images=[f"https://tiki.vn/{sku}.jpg"],
+        )
+
+    settings = Settings(
+        _env_file=None,
+        app_env="local",
+        llm_mode="full_cloud",
+        disable_gemini_api=True,
+        openai_api_key="",
+        supabase_url="",
+        local_sqlite_path=str(tmp_path / "budget.db"),
+    )
+    with TestClient(create_app(settings)) as client:
+        orchestrator = client.app.state.container.orchestrator
+        orchestrator._search = ParallelSearchEngine(
+            [SparseCatalog()], InMemoryTTLCache(), fallback_connectors=[LiveShorts()]
+        )
+        query = "Tìm quần đùi dưới 500.000 đồng"
+        search = client.post("/v1/search", json={"query": query, "price_max": 600_000}).json()
+        assert search["intent"]["price_max"] == 500_000
+        assert search["intent"]["material"] is None
+        assert [(p["id"], p["price"]) for p in search["items"]] == [("tiki:match", 349_000)]
+        assert search["relaxed_constraints"] == []
+
+        orchestrator._search = ParallelSearchEngine([SparseCatalog()], InMemoryTTLCache())
+        chat = client.post("/v1/chat/stream", json={"message": query})
+        event = next(block for block in chat.text.split("\n\n") if block.startswith("event: products\n"))
+        products = json.loads(event.split("data: ", 1)[1])
+        assert products["items"] == []
+        assert products["relaxed_constraints"] == []
 
 
 def test_build_tiki_live_query_translates_english_intent():

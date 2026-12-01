@@ -51,14 +51,14 @@ class ProductRAG:
     ) -> tuple[str, TokenUsage]:
         if not cards:
             if intent.locale == "en":
-                return (
-                    "No matching products were found right now. Try broadening your price range or keywords.",
-                    TokenUsage(),
-                )
-            return (
-                "Hiện chưa tìm thấy món khớp hoàn toàn. Bạn thử nới khoảng giá hoặc bỏ bớt tiêu chí lọc nhé.",
-                TokenUsage(),
-            )
+                text = "No matching products were found within your filters."
+                if failed_sources:
+                    text += f" Some sources were unavailable: {', '.join(failed_sources)}."
+            else:
+                text = "Chưa tìm thấy sản phẩm phù hợp trong các tiêu chí bạn chọn."
+                if failed_sources:
+                    text += f" Một số nguồn chưa phản hồi: {', '.join(failed_sources)}."
+            return text, TokenUsage()
 
         context = build_retrieved_context(cards)
         prompt = (

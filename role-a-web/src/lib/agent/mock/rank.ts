@@ -7,7 +7,7 @@
  *       S_sao = (C·m + sao·n)/(C+n)/5 với C = 20, m = 4.5 (Bayesian)
  *       S_bán = log(1+bán)/log(1+max bán)
  *       Trọng số: không chip (0.34, 0.33, 0.33); mỗi chip đẩy yếu tố của nó lên 0.6.
- *   B3. 0 kết quả → bỏ màu → nâng trần giá +20%; ghi lại vào relaxed[].
+ *   B3. Nếu không có kết quả, thử bỏ màu và giữ giới hạn giá.
  *
  * Đây là bản sao đơn giản để UI có hành vi giống thật. Nguồn sự thật là ranking.py của B.
  */
@@ -54,10 +54,9 @@ export function weights(chips: Chip[]): [number, number, number] {
 }
 
 function passesFilters(p: MockProduct, intent: Intent, f: Filters): boolean {
-  const max = f.price_max ?? intent.price_max ?? undefined;
-  const min = f.price_min ?? intent.price_min ?? undefined;
-  if (max != null && p.price > max) return false;
-  if (min != null && p.price < min) return false;
+  const max = Math.min(f.price_max ?? Infinity, intent.price_max ?? Infinity);
+  const min = Math.max(f.price_min ?? 0, intent.price_min ?? 0);
+  if (p.price > max || p.price < min) return false;
   const only = (intent as { only_sources?: string[] }).only_sources;
   if (only?.length && !only.includes(p.source)) return false;
   if (f.sources?.length && !f.sources.includes(p.source as never)) return false;
@@ -86,12 +85,6 @@ export function rank(intent: Intent, chips: Chip[], filters: Filters = {}, sort:
     relaxed.push(locale === "en" ? "dropped the color" : "bỏ điều kiện màu");
     rel = select(used);
   }
-  if (!rel.length && used.price_max) {
-    used = { ...used, price_max: Math.round((used.price_max * 1.2) / 1000) * 1000 };
-    relaxed.push(locale === "en" ? `raised max price to ${formatVnd(used.price_max!)}` : `nâng trần giá lên ${formatVnd(used.price_max!)}`);
-    rel = select(used);
-  }
-
   const prices = rel.map((x) => x.p.price);
   const lo = Math.min(...prices);
   const hi = Math.max(...prices);

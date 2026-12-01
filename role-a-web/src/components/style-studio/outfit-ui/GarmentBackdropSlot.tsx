@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ProductInfoPort } from "./ports";
 import { SearchLine } from "./SearchLine";
 import type { OutfitItemData, OutfitSlot } from "./types";
@@ -19,6 +20,24 @@ export type GarmentBackdropSlotProps = {
   onInspectProduct?: (item: OutfitItemData, slot: OutfitSlot) => void;
   onRemove?: () => void;
 };
+
+function GarmentImage({ item, src, alt, className, style }: {
+  item: OutfitItemData;
+  src: string;
+  alt: string;
+  className: string;
+  style?: CSSProperties;
+}) {
+  const t = useTranslations("styleStudio");
+  const [index, setIndex] = useState(0);
+  const direct = [...new Set([src, item.image, item.originalImage].filter((url): url is string => Boolean(url)))];
+  const proxied = direct.filter((url) => /^https?:\/\//i.test(url))
+    .map((url) => `/api/img-proxy?url=${encodeURIComponent(url)}`);
+  const current = [...direct, ...proxied][index];
+  return current
+    ? <img src={current} alt={alt} className={className} style={style} onError={() => setIndex(index + 1)} />
+    : <span className="garment-img-unavailable">{t("garmentImageUnavailable", { name: item.name })}</span>;
+}
 
 export function GarmentBackdropSlot({
   slot,
@@ -89,6 +108,7 @@ export function GarmentBackdropSlot({
       ? [...remoteItems, ...localRecs.filter((l) => !remoteItems.some((r) => r.id === l.id))]
       : localRecs;
   const displayed = previewItem ?? slot.item;
+  const imageKey = JSON.stringify([displayed.id, displayed.image, displayed.backImage, displayed.originalImage]);
   const tileTier = slot.tileTier ?? "top";
   const activeImgSrc =
     viewSide === "back" && displayed.backImage ? displayed.backImage : displayed.image;
@@ -161,16 +181,16 @@ export function GarmentBackdropSlot({
             style={{ transform: `rotateY(${itemYaw}deg)` }}
           >
             {/* Front face (0°): hides cleanly at ±90° via backface-visibility: hidden */}
-            <div className="garment-face garment-face--front">
+            <div className="garment-face garment-face--front" key={`front-${imageKey}`}>
               {displayed.renderAsPair ? (
                 <div className="shoe-pair" key={`${displayed.id}-front`}>
-                  <img
+                  <GarmentImage item={displayed}
                     src={displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (trái)`}
                     className="garment-img shoe-pair__left"
                     style={imgStyle}
                   />
-                  <img
+                  <GarmentImage item={displayed}
                     src={displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (phải)`}
                     className="garment-img shoe-pair__right"
@@ -178,7 +198,7 @@ export function GarmentBackdropSlot({
                   />
                 </div>
               ) : (
-                <img
+                <GarmentImage item={displayed}
                   key={`${displayed.id}-front`}
                   src={displayed.image}
                   alt={`${displayed.name} - ${displayed.brand}`}
@@ -189,16 +209,16 @@ export function GarmentBackdropSlot({
             </div>
 
             {/* Real un-flipped Back face (180°): shows the actual back of the garment when turned */}
-            <div className="garment-face garment-face--back">
+            <div className="garment-face garment-face--back" key={`back-${imageKey}`}>
               {displayed.renderAsPair ? (
                 <div className="shoe-pair" key={`${displayed.id}-back`}>
-                  <img
+                  <GarmentImage item={displayed}
                     src={displayed.backImage ?? displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (mặt sau trái)`}
                     className="garment-img shoe-pair__left"
                     style={imgStyle}
                   />
-                  <img
+                  <GarmentImage item={displayed}
                     src={displayed.backImage ?? displayed.image}
                     alt={`${displayed.name} - ${displayed.brand} (mặt sau phải)`}
                     className="garment-img shoe-pair__right"
@@ -206,7 +226,7 @@ export function GarmentBackdropSlot({
                   />
                 </div>
               ) : (
-                <img
+                <GarmentImage item={displayed}
                   key={`${displayed.id}-back`}
                   src={displayed.backImage ?? displayed.image}
                   alt={`${displayed.name} - ${displayed.brand} (mặt sau)`}

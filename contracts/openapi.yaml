@@ -166,6 +166,79 @@ paths:
         "422":
           description: Không đọc được ảnh
 
+  /v1/outfit/product-cutout:
+    post:
+      summary: Tạo ảnh sản phẩm nền trong suốt cho Style Studio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image_url]
+              properties:
+                image_url: { type: string, format: uri }
+      responses:
+        "200":
+          description: URL PNG hoặc null nếu chưa tách được nền
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [image_url]
+                properties:
+                  image_url: { type: string, nullable: true }
+        "422":
+          description: Không đọc được ảnh công khai
+
+  /v1/outfit/studio-ai:
+    post:
+      summary: Tạo ảnh mannequin từ outfit đang chọn, sau đó dựng mô hình GLB
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [references]
+              properties:
+                references:
+                  type: array
+                  minItems: 1
+                  maxItems: 7
+                  items:
+                    type: object
+                    required: [slot, title, image_data]
+                    properties:
+                      slot: { type: string, enum: [top, bottom, shoes, hat, eyewear, necklace, bag] }
+                      title: { type: string, maxLength: 200 }
+                      image_data: { type: string, maxLength: 470000, description: JPEG data URL }
+      responses:
+        "202":
+          description: Đã nhận yêu cầu hoặc trả kết quả đã tạo cho cùng bộ ảnh
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudioJob" }
+        "422":
+          description: Ảnh tham chiếu không hợp lệ
+
+  /v1/outfit/studio-ai/{job_id}:
+    get:
+      summary: Xem tiến độ, ảnh studio và URL mô hình GLB nếu đã tạo xong
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{32}$" }
+      responses:
+        "200":
+          description: Trạng thái tạo outfit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudioJob" }
+        "404":
+          description: Lượt tạo outfit không tồn tại hoặc đã hết hạn
+
   /v1/outfit/compose:
     post:
       summary: Phối & shuffle 3–4 combo hợp màu, hợp dịp, trong ngân sách + flat-lay (C6, C7, B11)
@@ -301,6 +374,19 @@ components:
       description: Shared AGENT_API_KEY (required when configured on cloud; open in local dev)
 
   schemas:
+    StudioJob:
+      type: object
+      required: [id, stage]
+      properties:
+        id: { type: string }
+        stage: { type: string, enum: [image, model, done, failed] }
+        photo_url: { type: string, nullable: true }
+        model_url: { type: string, nullable: true }
+        progress: { type: integer, minimum: 0, maximum: 100, nullable: true }
+        error:
+          type: string
+          enum: [image_configuration, image_quota, image_failed, model_configuration, model_quota, model_failed]
+          nullable: true
     OutfitComposeResponse:
       type: object
       required: [combos, relaxed_constraints, latency_ms]

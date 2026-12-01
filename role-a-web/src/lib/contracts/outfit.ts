@@ -44,6 +44,10 @@ export interface DecomposeResponse {
   latency_ms: number;
 }
 
+export interface ProductCutoutResponse {
+  image_url: string | null;
+}
+
 export interface ComboItem {
   slot: Category;
   locked: boolean;
@@ -99,9 +103,28 @@ export interface RenderJob {
   ai_label: string;
 }
 
+export type StudioReferenceSlot = "top" | "bottom" | "shoes" | "hat" | "eyewear" | "necklace" | "bag";
+export interface StudioReference {
+  slot: StudioReferenceSlot;
+  title: string;
+  image_data: string;
+}
+export interface StudioJob {
+  id: string;
+  stage: "image" | "model" | "done" | "failed";
+  photo_url: string | null;
+  model_url: string | null;
+  progress: number | null;
+  error: "image_configuration" | "image_quota" | "image_failed" | "model_configuration" | "model_quota" | "model_failed" | null;
+}
+export const STUDIO_JOB_ID = /^[a-f0-9]{32}$/;
+
 /** Endpoint outfit mà BFF được phép gọi (danh sách cố định — chặn dùng BFF để gọi bừa). */
 export type OutfitEndpoint =
   | { name: "decompose"; method: "POST"; path: "/v1/outfit/decompose" }
+  | { name: "product_cutout"; method: "POST"; path: "/v1/outfit/product-cutout" }
+  | { name: "studio_ai"; method: "POST"; path: "/v1/outfit/studio-ai" }
+  | { name: "studio_ai_status"; method: "GET"; path: string }
   | { name: "compose"; method: "POST"; path: "/v1/outfit/compose" }
   | { name: "render"; method: "POST"; path: "/v1/outfit/render" }
   | { name: "render_status"; method: "GET"; path: string }
@@ -113,6 +136,10 @@ const RENDER_ID = /^[a-f0-9]{8,40}$/i;
 export function resolveOutfitEndpoint(slug: string[], method: string): OutfitEndpoint | null {
   const key = slug.join("/");
   if (method === "POST" && key === "decompose") return { name: "decompose", method, path: "/v1/outfit/decompose" };
+  if (method === "POST" && key === "product-cutout") return { name: "product_cutout", method, path: "/v1/outfit/product-cutout" };
+  if (method === "POST" && key === "studio-ai") return { name: "studio_ai", method, path: "/v1/outfit/studio-ai" };
+  if (method === "GET" && slug.length === 2 && slug[0] === "studio-ai" && STUDIO_JOB_ID.test(slug[1]))
+    return { name: "studio_ai_status", method, path: `/v1/outfit/studio-ai/${slug[1]}` };
   if (method === "POST" && key === "compose") return { name: "compose", method, path: "/v1/outfit/compose" };
   if (method === "POST" && key === "render") return { name: "render", method, path: "/v1/outfit/render" };
   if (method === "GET" && key === "mannequins/match") return { name: "mannequin_match", method, path: "/v1/mannequins/match" };

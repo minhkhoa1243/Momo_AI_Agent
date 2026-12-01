@@ -124,6 +124,12 @@ def _pad_ascii(text: str) -> str:
     return f" {cleaned} " if cleaned else " "
 
 
+def has_shorts_phrase(text: str) -> bool:
+    """Recognize shorts without confusing quần đùi with quần đũi (linen trousers)."""
+    padded = _pad_ascii(re.sub(r"\bđũi\b", "linen", text, flags=re.IGNORECASE))
+    return any(f" {term} " in padded for term in ("quan dui", "quan ngan", "quan short", "shorts", "jort", "jorts"))
+
+
 def _pad_lower(text: str) -> str:
     """Keep Vietnamese diacritics intact while normalizing punctuation to spaces for boundary matching."""
     cleaned = re.sub(r"[^\w]+", " ", text.lower(), flags=re.UNICODE).replace("_", " ").strip()
@@ -450,10 +456,10 @@ def infer_gender(text: str, default: str = "unisex") -> str:
 
 def infer_material(text: str) -> str | None:
     """Infer common fashion fabric/material from text."""
-    t = _pad_ascii(text)
+    t = _pad_ascii(re.sub(r"\bđũi\b", "linen", text, flags=re.IGNORECASE))
     for mat, kws in (
         ("cotton", (" cotton ",)),
-        ("linen", (" linen ", " vai dui ", " dui ")),
+        ("linen", (" linen ", " vai dui ")),
         ("denim", (" denim ", " vai bo ", " jean ", " jeans ")),
         ("leather", (" da bo ", " da that ", " da pu ", " leather ")),
         ("fleece", (" ni bong ", " ni chan cua ", " fleece ")),

@@ -61,6 +61,9 @@ class HttpImageLoader:
                 raise ImageLoadError("data URL hỏng") from e
         if not url.startswith(("http://", "https://")):
             raise ImageLoadError(f"URL không hỗ trợ: {url[:60]}")
+        return await self._load_public_bytes(url)
+
+    async def _load_public_bytes(self, url: str) -> bytes:
         try:
             current = await validate_public_http_url(url)
             client = self._http()
@@ -84,7 +87,14 @@ class HttpImageLoader:
         return r.content
 
     async def load(self, url: str) -> Image.Image:
-        data = await self.load_bytes(url)
+        return self._decode(await self.load_bytes(url))
+
+    async def load_public(self, url: str) -> Image.Image:
+        """Fetch a marketplace image without using the local-file shortcuts."""
+        return self._decode(await self._load_public_bytes(url))
+
+    @staticmethod
+    def _decode(data: bytes) -> Image.Image:
         try:
             img = Image.open(io.BytesIO(data))
             img = ImageOps.exif_transpose(img)  # ảnh chụp điện thoại hay bị xoay

@@ -108,6 +108,12 @@ export class MockOutfitClient implements OutfitClient {
 
   async call({ endpoint, body, query }: OutfitCall): Promise<OutfitResult> {
     switch (endpoint.name) {
+      case "product_cutout":
+        return { status: 200, body: { image_url: null } };
+      case "studio_ai":
+        return { status: 503, body: { error: { code: "STUDIO_AI_UNAVAILABLE" } } };
+      case "studio_ai_status":
+        return { status: 404, body: {} };
       case "decompose":
         return { status: 200, body: { source_image_url: (body as { image_url?: string })?.image_url ?? "", ...decompose(), provider: "mock", latency_ms: 30 } };
       case "compose":
