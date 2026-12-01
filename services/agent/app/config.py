@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     # Non-Affiliate Live & Ingestion Connectors (Default Strategy)
     enable_live_tiki: bool = False
     enable_live_woocommerce: bool = False
+    enable_gemini_db_connector: bool = True
+    enable_gemini_web_search: bool = True
+    gemini_web_search_timeout_seconds: float = 8.0
     serper_api_key: str = ""
     apify_api_token: str = ""
 
