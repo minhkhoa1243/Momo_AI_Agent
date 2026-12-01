@@ -314,7 +314,10 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                             semantic_score = max(0.0, dot / (q_norm * p_norm))
                 if hit_score <= 0 and semantic_score < 0.2 and not category:
                     continue
-                scored.append((hit_score + semantic_score * 3.0, self._row_to_product(row)))
+                product = self._row_to_product(row)
+                if semantic_score > 0:
+                    product.semantic_score = round(min(1.0, semantic_score), 4)
+                scored.append((hit_score + semantic_score * 3.0, product))
 
             scored.sort(key=lambda x: (x[0], x[1].sold_count), reverse=True)
             return [p for _, p in scored[:limit]]
@@ -517,7 +520,7 @@ class SupabaseCatalogRepo(CatalogRepository):
         # Group by exact key set so PostgREST never raises PGRST102 (All object keys must match)
         buckets: dict[tuple[str, ...], list[dict[str, Any]]] = {}
         for p in deduped.values():
-            data = p.model_dump(mode="json", exclude={"text_embedding", "image_embedding"})
+            data = p.model_dump(mode="json", exclude={"text_embedding", "image_embedding", "semantic_score"})
             if p.text_embedding is not None:
                 data["text_embedding"] = p.text_embedding
             if p.image_embedding is not None:
@@ -568,7 +571,14 @@ class SupabaseCatalogRepo(CatalogRepository):
 
         try:
             res = await asyncio.to_thread(_query)
-            items = [self._dict_to_product(r) for r in (res.data or [])]
+            items = []
+            for r in res.data or []:
+                prod = self._dict_to_product(r)
+                # Preserve pgvector/RRF signal so RankingEngine doesn't discard semantic matches.
+                raw_hybrid = r.get("hybrid_score")
+                if query_embedding is not None and isinstance(raw_hybrid, (int, float)) and raw_hybrid >= 0.005:
+                    prod.semantic_score = round(min(1.0, float(raw_hybrid) * 30.0), 4)
+                items.append(prod)
         except Exception as exc:
             logger.warning("Supabase hybrid_search_products RPC failed (%s); falling back to table filter", exc)
             items = []

@@ -245,13 +245,19 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
             matched = sum(1 for t in specific_tokens if any(syn in full_blob for syn in _TOKEN_SYNONYMS.get(t, (t,))))
             ratio = matched / len(specific_tokens)
             score += 0.45 * ratio
-            # Penalize heavily if zero specific item tokens match (e.g. searching "bomber" shouldn't return "cardigan")
-            if matched == 0:
+            # Penalize heavily if zero specific item tokens match — UNLESS vector search found a strong semantic match
+            if matched == 0 and not (product.semantic_score is not None and product.semantic_score >= 0.45):
                 score *= 0.4
         else:
             score += 0.30
     else:
         score += 0.30
+
+    # Fuse vector semantic similarity into relevance so pgvector/embedding matches survive & rank properly
+    if product.semantic_score is not None and product.semantic_score > 0:
+        sem_base = 0.25 if (intent.category and product.category.lower() == intent.category.lower()) else 0.15
+        semantic_rel = sem_base + 0.65 * product.semantic_score
+        score = max(score, semantic_rel)
 
     # Attribute bonuses
     if intent.gender:

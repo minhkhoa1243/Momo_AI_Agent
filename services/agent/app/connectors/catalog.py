@@ -28,12 +28,25 @@ class IndexedCatalogConnector(BaseConnector):
         if intent.brand:
             terms.append(intent.brand)
 
-        # Hybrid retrieval: SQLite falls back to lexical scoring when no embedding is available,
-        # while Supabase uses the same vector through the pgvector RPC.
+        # Hybrid retrieval: embed the full natural-language query + key intent attributes so
+        # semantic vector search captures meaning even when phrasing doesn't match product titles.
+        embed_parts: list[str] = []
+        if intent.raw_query.strip():
+            embed_parts.append(intent.raw_query.strip())
+        elif terms:
+            embed_parts.append(" ".join(terms))
+        if intent.category and intent.category not in intent.raw_query.lower():
+            embed_parts.append(intent.category)
+        if intent.occasion:
+            embed_parts.append(intent.occasion)
+        if intent.material:
+            embed_parts.append(intent.material)
+        embed_input = " ".join(embed_parts).strip()
+
         query_embedding: list[float] | None = None
-        if terms:
+        if embed_input:
             try:
-                query_embedding = await asyncio.wait_for(self._llm.embed_text(" ".join(terms)), timeout=2.5)
+                query_embedding = await asyncio.wait_for(self._llm.embed_text(embed_input), timeout=2.5)
             except Exception as exc:
                 logger.debug("Catalog query embedding skipped (%s); using lexical search.", exc)
 
