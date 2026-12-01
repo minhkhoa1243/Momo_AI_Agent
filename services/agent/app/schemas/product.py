@@ -47,6 +47,12 @@ class Product(BaseModel):
     images: list[str] = Field(default_factory=list)
     text_embedding: list[float] | None = None
     image_embedding: list[float] | None = None
+    semantic_score: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Transient vector/hybrid retrieval similarity score in [0, 1] (not persisted to DB)",
+    )
     fetched_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property

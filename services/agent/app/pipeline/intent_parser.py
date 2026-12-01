@@ -26,7 +26,24 @@ Rules:
 """
 
 CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
-    ("outerwear", ("bomber", "ao khoac", "jacket", "hoodie", "blazer", "cardigan", "coat", "mang to")),
+    (
+        "outerwear",
+        (
+            "bomber",
+            "ao khoac",
+            "khoac",
+            "jacket",
+            "hoodie",
+            "blazer",
+            "cardigan",
+            "coat",
+            "mang to",
+            "gile",
+            "vest",
+            "windbreaker",
+            "varsity",
+        ),
+    ),
     (
         "bottoms",
         (
@@ -34,6 +51,7 @@ CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
             "skirt",
             "quan jean",
             "quan tay",
+            "quan au",
             "quan cargo",
             "quan short",
             "quan dui",
@@ -41,17 +59,67 @@ CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
             "shorts",
             "jorts",
             "quan kaki",
+            "quan dai",
+            "quan ong",
             "quan",
             "jeans",
+            "jean",
             "trouser",
             "pants",
+            "culottes",
         ),
     ),
-    ("dresses", ("vay", "dam", "dress", "dresses")),
-    ("shoes", ("giay", "sneaker", "loafer", "boots", "boot", "sandal", "dep", "shoe")),
-    ("bags", ("tui", "tote", "balo", "backpack", "crossbody", "bag")),
-    ("accessories", ("kinh mat", "kinh", "mu luoi trai", "mu", "non", "that lung", "belt", "sunglass", "cap", "hat")),
-    ("tops", ("ao thun", "ao so mi", "so mi", "ao polo", "polo", "ao phong", "t-shirt", "shirt", "tee", "top")),
+    ("dresses", ("vay", "dam", "dress", "dresses", "maxi", "midi")),
+    ("shoes", ("giay", "sneaker", "loafer", "boots", "boot", "sandal", "dep", "shoe", "oxford", "derby")),
+    (
+        "bags",
+        ("tui xach", "tui deo", "tui", "tote", "balo", "backpack", "crossbody", "bag", "vi da", "wallet", "clutch"),
+    ),
+    (
+        "accessories",
+        (
+            "kinh mat",
+            "kinh",
+            "mu luoi trai",
+            "mu",
+            "non",
+            "that lung",
+            "day lung",
+            "belt",
+            "sunglass",
+            "cap",
+            "hat",
+            "tat",
+            "vo",
+            "socks",
+        ),
+    ),
+    (
+        "tops",
+        (
+            "ao thun",
+            "ao so mi",
+            "so mi",
+            "ao polo",
+            "polo",
+            "ao phong",
+            "ao len",
+            "ao ni",
+            "sweater",
+            "sweatshirt",
+            "croptop",
+            "crop top",
+            "tanktop",
+            "tank top",
+            "blouse",
+            "t-shirt",
+            "tshirt",
+            "shirt",
+            "tee",
+            "top",
+            "ao",
+        ),
+    ),
 ]
 
 COLOR_MAP: list[tuple[str, tuple[str, ...]]] = [
@@ -215,7 +283,8 @@ class IntentParser:
         elif llm_intent is not None:
             intent.raw_query = message
             intent.category = rule_intent.category or intent.category
-            if rule_intent.category and rule_intent.price_max is not None:
+            # Never let the LLM block a clear direct product search (including short queries like 'áo khoác', 'giày', 'bomber')
+            if rule_intent.category and not rule_intent.needs_clarification:
                 intent.needs_clarification = False
                 intent.clarify = None
             # Ensure deterministic hard filters (prices, explicit source exclusions) aren't lost
@@ -573,39 +642,17 @@ class IntentParser:
             if k in norm and en_val not in keywords_en:
                 keywords_en.append(en_val)
 
-        # Clarification gate (Overview §3.1): only ask 1 question when missing BOTH gender and budget on broad query
+        # Clarification gate (Overview §3.1): only ask 1 question when the query is genuinely broad/vague
+        # (no product category & no brand, OR a broad occasion like 'đồ đi đám cưới' / 'áo khoác đi Đà Lạt').
+        # Direct short product queries like 'áo khoác', 'giày', 'váy', 'túi', 'quần', 'sweater' search immediately.
         needs_clarification = False
         clarify: ClarifyQuestion | None = None
-        has_specific_item = has_shorts_phrase(message) or any(
-            k in norm
-            for k in (
-                "bomber",
-                "thun",
-                "jean",
-                "midi",
-                "sneaker",
-                "so mi",
-                "quan tay",
-                "hoodie",
-                "tote",
-                "polo",
-                "chan vay",
-                "blazer",
-                "cargo",
-                "loafer",
-                "cardigan",
-                "kinh",
-                "denim",
-                "short",
-                "tui deo",
-                "boots",
-                "that lung",
-                "linen",
-                "balo",
-                "mu luoi trai",
-            )
-        )
-        if not is_refinement and not gender and price_max is None and not has_specific_item and not brand:
+        if (
+            not is_refinement
+            and not gender
+            and price_max is None
+            and ((category is None and not brand) or occasion in ("party", "cold_weather"))
+        ):
             needs_clarification = True
             if detected_locale == "en":
                 clarify = ClarifyQuestion(
@@ -619,13 +666,6 @@ class IntentParser:
                     reason="missing_gender_and_budget",
                     quick_replies=["Nam · dưới 500k", "Nữ · dưới 500k", "Nam · 500k–1 triệu", "Nữ · 500k–1 triệu"],
                 )
-        elif not is_refinement and not gender and price_max is None and occasion in ("party", "cold_weather"):
-            needs_clarification = True
-            clarify = ClarifyQuestion(
-                question="Bạn tìm đồ cho nam hay nữ và ngân sách khoảng bao nhiêu ạ?",
-                reason="missing_gender_and_budget",
-                quick_replies=["Nam · dưới 500k", "Nữ · dưới 500k", "Nam · 500k–1 triệu", "Nữ · 500k–1 triệu"],
-            )
 
         assumptions: list[str] = []
         if not needs_clarification and not gender:
