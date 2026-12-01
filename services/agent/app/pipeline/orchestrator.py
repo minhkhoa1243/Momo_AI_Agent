@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -15,7 +17,9 @@ from app.providers.llm import LLMProvider, TokenUsage
 from app.providers.observability import ObservabilityService
 from app.schemas.chat import ChatStreamRequest
 from app.schemas.intent import ChipType, ParsedIntent
-from app.schemas.product import ProductCard, SearchRequest, SearchResponse
+from app.schemas.product import Product, ProductCard, SearchRequest, SearchResponse
+
+logger = logging.getLogger(__name__)
 
 
 def format_sse(event: str, data: dict[str, Any]) -> str:
@@ -51,6 +55,7 @@ class AgentOrchestrator:
         self._llm = llm
         self._rag = ProductRAG(llm)
         self._obs = observability
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     async def _execute_search_with_relaxation(
         self,
@@ -84,6 +89,19 @@ class AgentOrchestrator:
         if real_cards and len(real_cards) < len(cards):
             cards = real_cards
 
+        # Self-enriching catalog: persist freshly fetched live products (with embeddings) to Supabase in background.
+        if self._repo.name == "supabase" and not res.cache_hit and res.products:
+            fresh_live = [
+                p
+                for p in res.products
+                if p.text_embedding is None
+                and p.semantic_score is None
+                and p.images
+                and not all("placehold.co" in str(u) for u in p.images)
+            ][:10]
+            if fresh_live:
+                self._schedule_background_upsert(fresh_live)
+
         if group_by_product and cards:
             img_embeddings = {p.id: p.image_embedding for p in res.products if p.image_embedding}
             cards, groups = group_and_compare_prices(cards, image_embeddings=img_embeddings or None)
@@ -91,6 +109,26 @@ class AgentOrchestrator:
                 await self._repo.upsert_product_group(grp)
 
         return cards, relaxed, failed_sources
+
+    def _schedule_background_upsert(self, products: list[Product]) -> None:
+        """Fire-and-forget background task that embeds & upserts live-discovered products into Supabase."""
+
+        async def _persist() -> None:
+            try:
+                if self._llm.embedding_backend is not None:
+                    for p in products:
+                        if p.text_embedding is None:
+                            vec = await self._llm.embed_text(f"{p.title} {p.brand or ''} {p.category}")
+                            if vec is None:
+                                break
+                            p.text_embedding = vec
+                await self._repo.upsert_products(products)
+            except Exception as exc:
+                logger.debug("Background live-product upsert skipped: %s", exc)
+
+        task = asyncio.create_task(_persist())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     async def _build_summary_text(
         self,

@@ -1,0 +1,40 @@
+name: Sync Supabase Catalog & Embeddings
+
+on:
+  schedule:
+    # Run every 6 hours to keep catalog fresh and recursively backfill missing text_embedding vectors
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync-and-backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: services/agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install agent dependencies
+        run: pip install -e ".[cloud]"
+
+      - name: Sync public Vietnamese fashion catalogs to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EMBEDDING_PROVIDER: gemini
+        run: python -m app.jobs.sync_catalog --sync-all-public
+
+      - name: Recursively backfill missing text_embedding vectors
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EMBEDDING_PROVIDER: gemini
+        run: python -m app.jobs.backfill_embeddings --batch-size 40 --delay-item 0.65 --max-batches 15

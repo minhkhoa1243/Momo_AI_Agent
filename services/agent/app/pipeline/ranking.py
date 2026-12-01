@@ -154,6 +154,11 @@ _TOKEN_SYNONYMS: dict[str, tuple[str, ...]] = {
     "khaki": ("kaki", "khaki", "chino"),
     "sneaker": ("sneaker", "sneakers", "the thao", "running"),
     "sneakers": ("sneaker", "sneakers", "the thao", "running"),
+    "the": ("the thao", "sneaker", "sneakers", "running", "sport"),
+    "thao": ("the thao", "sneaker", "sneakers", "running", "sport"),
+    "somi": ("so mi", "shirt"),
+    "bo": ("jean", "jeans", "denim", "bo"),
+    "rong": ("rong", "oversize", "oversized", "wide", "relaxed"),
     "dep": ("dep", "sandal", "sandals", "slide"),
     "sandal": ("sandal", "sandals", "dep"),
     "balo": ("balo", "backpack"),
@@ -205,6 +210,15 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     full_blob = f"{title_norm} {brand_norm} {attr_blob}"
     padded_blob = _pad_tokens(full_blob)
 
+    # Reject 1-char / empty noise queries when no category, brand, or semantic match exists
+    if (
+        not intent.category
+        and not intent.brand
+        and product.semantic_score is None
+        and len(re.sub(r"\W+", "", intent.raw_query)) < 2
+    ):
+        return 0.0
+
     # Hard category gate
     if intent.category and product.category.lower() != intent.category.lower():
         return 0.0
@@ -217,6 +231,15 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     # Hard brand gate when explicitly requested
     if intent.brand and normalize_vi(intent.brand) not in full_blob:
         return 0.0
+
+    # Hard excluded-color gate (e.g. 'không phải màu đen')
+    if intent.exclude_colors:
+        prod_color = str(product.attributes.get("color") or "").lower()
+        color_blob = padded_blob.replace(" thoi trang ", " ")
+        for ex_col in intent.exclude_colors:
+            ex_syns = COLOR_SYNONYMS.get(ex_col, (ex_col,))
+            if prod_color in ex_syns or any(f" {s} " in color_blob for s in ex_syns):
+                return 0.0
 
     # Hard subtype gate (whole-word boundaries so "mu" never matches "muon"/"mua")
     query = intent.raw_query

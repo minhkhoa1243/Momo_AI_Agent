@@ -210,3 +210,51 @@ def test_semantic_vector_match_survives_ranking_with_zero_lexical_overlap(tmp_pa
     assert len(cards) == 1
     assert cards[0].id == "local_brand:linen-1"
     assert cards[0].relevance_score >= 0.75
+
+
+def test_stress_test_regressions_fixed():
+    parser = IntentParser(llm=LocalHeuristicProvider())
+    ranking = RankingEngine()
+    catalog = _sample_catalog()
+
+    # 1. Vietnamese homograph collisions: 'đồ' != 'đỏ', 'đến' != 'đen'
+    beach = parser.parse_deterministic("đồ mặc đi biển mát mẻ")
+    assert beach.color is None
+    price_range = parser.parse_deterministic("áo khoác nam giá từ 100k đến 500k")
+    assert price_range.color is None
+    assert price_range.price_min == 100_000 and price_range.price_max == 500_000
+
+    # 2. Brand word boundary: 'sweater' must NOT match 'Swe'
+    sw = parser.parse_deterministic("sweater")
+    assert sw.brand is None and sw.category == "tops"
+
+    # 3. Color negation: 'không phải màu đen' excludes black instead of filtering FOR black
+    neg = parser.parse_deterministic("váy không phải màu đen")
+    assert neg.color is None and "black" in neg.exclude_colors
+    assert ranking.rank(catalog, neg) == []  # only dress in sample catalog is black
+
+    # 4. Vietnamese shorthand price '1tr5' & bare price '500k'
+    sh = parser.parse_deterministic("áo khoác dưới 1tr5")
+    assert sh.price_max == 1_500_000
+    assert "1tr5" not in sh.keywords_vi
+    bare = parser.parse_deterministic("áo thun 500k")
+    assert bare.price_max == 500_000
+
+    # 5. Typos & compound words: 'bombr', 'snekers', 'ao somi', 'giay the thao'
+    assert parser.parse_deterministic("bombr nam").category == "outerwear"
+    assert parser.parse_deterministic("snekers trang").category == "shoes"
+    assert parser.parse_deterministic("ao somi trang").category == "tops"
+    sport_shoes = parser.parse_deterministic("giay the thao")
+    assert sport_shoes.category == "shoes"
+    assert len(ranking.rank(catalog, sport_shoes)) >= 1
+
+    # 6. Multi-item query returns items from both categories instead of 0
+    multi = parser.parse_deterministic("áo thun và giày sneaker dưới 800k")
+    assert multi.category is None
+    multi_cards = ranking.rank(catalog, multi)
+    assert {c.category for c in multi_cards} >= {"tops", "shoes"}
+
+    # 7. Expanded brands & 1-char noise guard
+    assert parser.parse_deterministic("Zara").brand == "Zara"
+    assert parser.parse_deterministic("MLB").brand == "MLB"
+    assert ranking.rank(catalog, parser.parse_deterministic("a")) == []

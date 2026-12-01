@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import difflib
 import re
 from typing import Any
 
-from app.connectors.normalizers import has_shorts_phrase
+from app.connectors.normalizers import has_shorts_phrase, infer_color, normalize_color
 from app.providers.database import normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
 from app.schemas.chat import UserProfileContext
@@ -159,6 +160,47 @@ BRANDS = (
     "Ananas",
     "Biti's",
     "Pedro",
+    "Zara",
+    "MLB",
+    "Converse",
+    "New Balance",
+    "H&M",
+    "Owen",
+    "Yody",
+    "4MEN",
+    "Elpis",
+    "IVY moda",
+    "Vans",
+    "Puma",
+    "Charles & Keith",
+    "Lacoste",
+    "Levi's",
+    "Marc",
+)
+
+_TYPO_VOCAB = (
+    "bomber",
+    "hoodie",
+    "blazer",
+    "cardigan",
+    "sweater",
+    "sweatshirt",
+    "croptop",
+    "jacket",
+    "sneaker",
+    "sneakers",
+    "loafer",
+    "sandal",
+    "boots",
+    "jeans",
+    "trouser",
+    "backpack",
+    "sunglasses",
+)
+
+_NEGATED_COLOR_RE = re.compile(
+    r"\b(?:khong phai|khong lay|khong thich|tru|bo|not|no|except|without)\s+(?:mau\s+)?"
+    r"(xanh reu|xanh navy|xanh than|xanh duong|xanh la|xanh|reu|navy|beige|cream|kem|be|den|trang|xam|ghi|nau|do|hong|vang|cam|tim|black|white|grey|gray|brown|blue|red|pink|olive|green|yellow|orange|purple)\b"
 )
 
 SOURCE_KEYWORDS: dict[ProductSource, tuple[str, ...]] = {
@@ -181,11 +223,32 @@ _SOURCE_CLAUSE = re.compile(
 _SOURCE_TOKEN = re.compile(rf"\b(?:{_SOURCE_NAME})\b")
 
 REFINEMENT_HINTS = ("re hon", "cheaper", "mau ", "thoi", "doi sang", "duoi ", "chi ", "khong lay", "them ")
+_SHORTHAND_MONEY = re.compile(r"\b(\d+)\s*(tr|trieu|m)\s*(\d{1,2})\b")
 MONEY_PATTERN = (
     r"(\d{1,3}(?:[., ]\d{3})+(?=\s*(?:dong|vnd|d)\b)|\d+(?:[.,]\d+)?)"
     r"\s*(million|trieu|nghin|ngan|dong|vnd|tr|k|m|d)\b"
 )
 GENDER_REPLY = r"\b(nam|nu|men|women|male|female|unisex)\b"
+
+
+def _normalize_money_shorthand(norm_text: str) -> str:
+    """Convert Vietnamese shorthand like '1tr5' -> '1.5tr', '2tr25' -> '2.25tr', '1m5' -> '1.5m'."""
+    return _SHORTHAND_MONEY.sub(lambda m: f"{m.group(1)}.{m.group(3)}{m.group(2)}", norm_text)
+
+
+def _normalize_slang_and_typos(norm_clean: str) -> str:
+    """Fix common space-dropped Vietnamese words and 1-2 char typos on fashion subtypes."""
+    text = re.sub(r"\bsomi\b", "so mi", norm_clean)
+    text = re.sub(r"\baothun\b", "ao thun", text)
+    text = re.sub(r"\bquanjean\b", "quan jean", text)
+    fixed: list[str] = []
+    for tok in text.split():
+        if len(tok) >= 4 and tok.isalpha() and tok not in _TYPO_VOCAB:
+            matches = difflib.get_close_matches(tok, _TYPO_VOCAB, n=1, cutoff=0.78)
+            fixed.append(matches[0] if matches else tok)
+        else:
+            fixed.append(tok)
+    return " ".join(fixed)
 
 
 def _extract_sources(text: str) -> tuple[list[ProductSource], list[ProductSource]]:
@@ -210,10 +273,11 @@ def _parse_money_token(num_str: str, unit: str) -> int:
 
 
 def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
+    text = _normalize_money_shorthand(norm_text)
     # Range: "300k den 600k" / "300k - 600k" / "from 300k to 600k"
     range_match = re.search(
         rf"{MONEY_PATTERN}\s*(?:den|toi|to|[-–—~])\s*{MONEY_PATTERN}",
-        norm_text,
+        text,
     )
     if range_match:
         pmin = _parse_money_token(range_match.group(1), range_match.group(2))
@@ -223,14 +287,21 @@ def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
     # Max price: "duoi 500k", "under 500k", "< 500k", "toi da 1 trieu"
     max_match = re.search(
         rf"(?:\b(?:duoi|under|below|up to|toi da|ngan sach|max|tam|khoang)\b|<=?|≤)\s*{MONEY_PATTERN}",
-        norm_text,
+        text,
     )
     # Min price: "tren 500k", "over 500k"
-    min_match = re.search(rf"(?:\b(?:tren|over|tu)\b|>=?|≥)\s*{MONEY_PATTERN}", norm_text)
-    return (
-        _parse_money_token(min_match.group(1), min_match.group(2)) if min_match else None,
-        _parse_money_token(max_match.group(1), max_match.group(2)) if max_match else None,
-    )
+    min_match = re.search(rf"(?:\b(?:tren|over|tu)\b|>=?|≥)\s*{MONEY_PATTERN}", text)
+    pmin = _parse_money_token(min_match.group(1), min_match.group(2)) if min_match else None
+    pmax = _parse_money_token(max_match.group(1), max_match.group(2)) if max_match else None
+
+    # Bare budget token without prefix (e.g. "áo thun 500k") -> treat as price_max ceiling
+    if pmin is None and pmax is None:
+        bare = re.search(rf"\b{MONEY_PATTERN}", text)
+        if bare:
+            val = _parse_money_token(bare.group(1), bare.group(2))
+            if val >= 20_000:
+                pmax = val
+    return pmin, pmax
 
 
 class IntentParser:
@@ -329,10 +400,11 @@ class IntentParser:
         previous_intent: dict[str, Any] | None = None,
         profile: UserProfileContext | None = None,
     ) -> ParsedIntent:
-        norm_raw = normalize_vi(message)
+        norm_raw = _normalize_money_shorthand(normalize_vi(message))
         norm_clean = re.sub(r"['’]s\b", "", norm_raw)
         norm_clean = re.sub(r"[^\w\s-]+", " ", norm_clean)
         norm_clean = re.sub(r"\s+", " ", norm_clean).strip()
+        norm_clean = _normalize_slang_and_typos(norm_clean)
         norm = f" {norm_clean} "
         detected_locale = (
             "en"
@@ -358,15 +430,16 @@ class IntentParser:
 
         # "Đám cưới" is an occasion. It must not be classified as "đầm".
         product_text = norm.replace(" dam cuoi ", " ")
-        category = next(
-            (
-                cat
-                for cat, patterns in CATEGORY_PATTERNS
-                if any(re.search(rf"\b{re.escape(p)}s?\b", product_text) for p in patterns)
-            ),
-            None,
-        )
-        price_min, price_max = _extract_prices(norm)
+        matched_categories = [
+            cat
+            for cat, patterns in CATEGORY_PATTERNS
+            if any(re.search(rf"\b{re.escape(p)}s?\b", product_text) for p in patterns)
+        ]
+        # Multi-item combo queries (e.g. 'áo thun và quần jean') span 2+ categories -> don't force 1
+        is_multi_item = len(matched_categories) >= 2 and bool(re.search(r"\b(?:va|and|voi|kem)\b|\+", product_text))
+        category = None if is_multi_item else (matched_categories[0] if matched_categories else None)
+
+        price_min, price_max = _extract_prices(norm_raw)
         requested_sources, omitted_sources = _extract_sources(norm_raw)
         clarification_reply = (
             previous_intent
@@ -377,7 +450,7 @@ class IntentParser:
         is_refinement = False
         if (
             previous_intent
-            and category is None
+            and not matched_categories
             and (
                 ((requested_sources or omitted_sources) and len(message.split()) <= 12)
                 or (len(message.split()) <= 6 and (clarification_reply or any(h in norm for h in REFINEMENT_HINTS)))
@@ -386,7 +459,7 @@ class IntentParser:
             base = dict(previous_intent)
             is_refinement = True
 
-        category = category or base.get("category")
+        category = category or (None if is_multi_item else base.get("category"))
 
         # Gender
         gender = base.get("gender")
@@ -394,17 +467,32 @@ class IntentParser:
             gender = "unisex"
         elif any(w in norm for w in (" nam ", " men ", " male ", " ban nam ")):
             gender = "male"
-        elif any(w in norm for w in (" nu ", " women ", " female ", " ban nu ")):
+        elif any(w in norm for w in (" nu ", " women ", " female ", " ban nu ", " ban gai ")):
             gender = "female"
         elif not gender and profile and profile.gender:
             gender = profile.gender
 
-        # Color
+        # Color + negated colors (accent-aware so 'đồ' != 'đỏ' and 'đến' != 'đen')
+        exclude_colors: list[str] = list(base.get("exclude_colors", [])) if is_refinement else []
+        for neg_match in _NEGATED_COLOR_RE.finditer(norm):
+            neg_col = normalize_color(neg_match.group(1))
+            if neg_col and neg_col not in exclude_colors:
+                exclude_colors.append(neg_col)
+        color_search_text = _NEGATED_COLOR_RE.sub(" ", norm)
         color = base.get("color")
-        for canonical_color, patterns in COLOR_MAP:
-            if any(re.search(rf"\b{re.escape(p.strip())}\b", norm) for p in patterns):
-                color = canonical_color
-                break
+        if not exclude_colors:
+            detected_color = infer_color(message)
+            if detected_color:
+                color = "grey" if detected_color == "gray" else detected_color
+            else:
+                # Accentless fallback: only safe unambiguous tokens (never bare 'do'/'den' which collide with 'đồ'/'đến')
+                for canonical_color, patterns in COLOR_MAP:
+                    safe_patterns = [p for p in patterns if p not in ("do", "den")]
+                    if any(re.search(rf"\b{re.escape(p.strip())}\b", color_search_text) for p in safe_patterns):
+                        color = canonical_color
+                        break
+        if color and color in exclude_colors:
+            color = None
 
         # Material
         material = base.get("material")
@@ -414,10 +502,11 @@ class IntentParser:
                 material = mat
                 break
 
-        # Brand
+        # Brand (strict word boundary so 'sweater' never matches 'Swe')
         brand = base.get("brand")
         for b in BRANDS:
-            if normalize_vi(b) in norm:
+            b_norm = re.escape(normalize_vi(b))
+            if re.search(rf"\b{b_norm}\b", norm):
                 brand = b
                 break
 
@@ -604,7 +693,7 @@ class IntentParser:
                 t
                 for t in raw_tokens
                 if normalize_vi(t).strip("'’-") not in stopwords
-                and not re.fullmatch(r"\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)?", normalize_vi(t))
+                and not re.fullmatch(r"\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)(?:\d{1,2})?|\d+", normalize_vi(t))
             ]
             if has_shorts_phrase(message):
                 keywords_vi.extend(("quần short", "quần đùi", "quần ngắn"))
@@ -629,6 +718,7 @@ class IntentParser:
             "blazer": "blazer",
             "cardigan": "cardigan",
             "sneaker": "sneaker",
+            "the thao": "sneaker",
             "loafer": "loafer",
             "boots": "boots",
             "tote": "tote bag",
@@ -651,7 +741,7 @@ class IntentParser:
             not is_refinement
             and not gender
             and price_max is None
-            and ((category is None and not brand) or occasion in ("party", "cold_weather"))
+            and ((category is None and not is_multi_item and not brand) or occasion in ("party", "cold_weather"))
         ):
             needs_clarification = True
             if detected_locale == "en":
@@ -680,6 +770,7 @@ class IntentParser:
             brand=brand,
             gender=gender,
             color=color,
+            exclude_colors=exclude_colors,
             material=material,
             occasion=occasion,
             price_min=price_min,
