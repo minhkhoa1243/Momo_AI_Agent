@@ -68,11 +68,12 @@ class ParallelSearchEngine:
     async def _run_connector(
         self, connector: BaseConnector, intent: ParsedIntent, limit: int
     ) -> tuple[str, list[Product] | None]:
+        timeout = max(self._timeout, float(getattr(connector, "timeout_seconds", self._timeout)))
         try:
-            items = await asyncio.wait_for(connector.search(intent, limit=limit), timeout=self._timeout)
+            items = await asyncio.wait_for(connector.search(intent, limit=limit), timeout=timeout)
             return connector.name, items
         except TimeoutError:
-            logger.warning("Connector '%s' timed out after %.1fs", connector.name, self._timeout)
+            logger.warning("Connector '%s' timed out after %.1fs", connector.name, timeout)
             return connector.name, None
         except Exception as exc:
             logger.warning("Connector '%s' failed: %s", connector.name, exc)
@@ -114,13 +115,17 @@ class ParallelSearchEngine:
                 failed_sources.append(name)
                 continue
             for p in items:
-                if p.id not in deduped or name == "tiki_live":
+                if p.id not in deduped or name in {"tiki_live", "gemini_web_search"}:
                     deduped[p.id] = p
 
         extra = [c for c in self._fallback_connectors if c.is_enabled and c.name not in active_names]
         if extra:
             primary_products = list(deduped.values())
-            catalog_unavailable = "indexed_catalog" in failed_sources or self._is_placeholder_only(primary_products)
+            catalog_unavailable = (
+                "indexed_catalog" in failed_sources
+                or "gemini_db" in failed_sources
+                or self._is_placeholder_only(primary_products)
+            )
             if catalog_unavailable or (should_supplement is not None and should_supplement(primary_products)):
                 logger.info(
                     "Too few usable catalog matches; searching live connectors: %s",

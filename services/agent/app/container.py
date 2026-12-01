@@ -9,6 +9,8 @@ from app.connectors import (
     AccesstradeTikTokConnector,
     AgenticWebExtractor,
     BaseConnector,
+    GeminiDatabaseConnector,
+    GeminiWebSearchConnector,
     IndexedCatalogConnector,
     LazadaAffiliateConnector,
     SerperShoppingConnector,
@@ -67,9 +69,27 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     # so users still get real products, real images, and real links instead of placeholder SQLite demo cards.
     auto_live_tiki = cfg.enable_live_tiki or (is_cloud_runtime and repo.name != "supabase")
 
-    # Non-Affiliate-First Real-Time Connectors
+    gemini_db = GeminiDatabaseConnector(
+        repo=repo,
+        llm=llm,
+        enabled=cfg.enable_gemini_db_connector and cfg.uses_gemini,
+        timeout_seconds=max(cfg.source_timeout_seconds, 6.0),
+    )
+    gemini_web = GeminiWebSearchConnector(
+        api_key=cfg.gemini_api_key,
+        model=cfg.gemini_model,
+        enabled=cfg.enable_gemini_web_search and cfg.uses_gemini,
+        timeout_seconds=cfg.gemini_web_search_timeout_seconds,
+    )
+
+    # Non-Affiliate-First Real-Time Connectors:
+    # When Gemini is active, GeminiDatabaseConnector leads DB retrieval (with query planning & semantic filtering);
+    # otherwise fall back cleanly to IndexedCatalogConnector.
+    primary_db_connector: BaseConnector = (
+        gemini_db if gemini_db.is_enabled else IndexedCatalogConnector(repo=repo, llm=llm)
+    )
     connectors: list[BaseConnector] = [
-        IndexedCatalogConnector(repo=repo, llm=llm),
+        primary_db_connector,
         TikiPublicConnector(enabled=auto_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
         WooCommerceStoreConnector(
             enabled_live=cfg.enable_live_woocommerce,
@@ -84,6 +104,8 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     fallback_connectors: list[BaseConnector] = []
     if is_cloud_runtime:
         fallback_connectors.append(TikiPublicConnector(enabled=True, timeout_seconds=cfg.source_timeout_seconds))
+    if gemini_web.is_enabled:
+        fallback_connectors.append(gemini_web)
 
     # Legacy Affiliate Connectors — disabled by default unless explicitly opted in
     if cfg.enable_affiliate_connectors:
