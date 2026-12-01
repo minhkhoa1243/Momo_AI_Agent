@@ -163,7 +163,10 @@ chọn ảnh → /api/upload (Supabase signed URL | 501 → data URL khi local) 
 | --- | --- |
 | Khách chat | Trình duyệt gửi `history` + `previousIntent`; sau `done`, lưu vào `localStorage` (tối đa 50 hội thoại × 200 tin) |
 | Đăng nhập Google | `signInWithOAuth` → `/auth/callback?next=` (chỉ nhận đường dẫn nội bộ) → `exchangeCodeForSession` → về trang cũ |
-| Email/mật khẩu | Đăng nhập; tạo tài khoản (xác minh email); quên mật khẩu → `/auth/callback?next=/profile` |
+| Email/mật khẩu | Đăng nhập; tạo tài khoản (xác minh email, phát hiện email đã có tài khoản, gửi lại thư xác nhận); quên mật khẩu → `/auth/callback` → `/login?mode=reset` (form đặt mật khẩu mới, `updateUser`) |
+| Link email | `/auth/callback` nhận cả `?code=` (PKCE) và `?token_hash=&type=` (`verifyOtp` — mở được ở máy khác nếu sửa Email Templates của Supabase) |
+| Lỗi | Mã lỗi Supabase → câu chữ dễ hiểu (`lib/auth/errors.ts`, `login.errors.*`); lỗi trên URL callback → `/login?error=<khóa>` |
+| Đang đăng nhập mà mở `/login` | Thẻ "Bạn đã đăng nhập" (Tiếp tục / Đăng xuất) |
 | Chưa có Supabase | `/api/dev-login` đặt cookie email (**tắt mặc định ở production**) |
 | Vừa đăng nhập | `GuestHistoryMerge` → `/api/conversations/import` → xóa bản local |
 | Hội thoại mới giữa lúc stream | URL đổi bằng `history.replaceState` (không điều hướng) để stream không bị cắt |
