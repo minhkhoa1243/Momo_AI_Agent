@@ -24,6 +24,7 @@ Rules:
    - best_selling: 'bán chạy', 'nhiều người mua', 'hot', 'best selling'
 5. Set needs_clarification=true ONLY when critical info (gender AND budget) is missing on a broad/vague request like 'đồ đi đám cưới' or 'áo khoác đi Đà Lạt'. Ask at most 1 concise question with 3-4 quick_replies.
 6. Treat a clarification reply ('Men · under 500k', 'Nữ') as updates to the previous search. Keep its product category and keywords unless the user names a new product.
+7. Set is_conversational=true (with category=null and needs_clarification=false) when the user sends greetings, short acknowledgements ('ok', 'ok k', 'thanks', 'haha'), profanity/venting ('má mày', 'wtf'), or general chat that is NOT asking to search or filter fashion products. Write a brief, natural, polite conversational_reply in the user's language (Vietnamese if they write Vietnamese, otherwise English).
 """
 
 CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
@@ -223,6 +224,103 @@ _SOURCE_CLAUSE = re.compile(
 _SOURCE_TOKEN = re.compile(rf"\b(?:{_SOURCE_NAME})\b")
 
 REFINEMENT_HINTS = ("re hon", "cheaper", "mau ", "thoi", "doi sang", "duoi ", "chi ", "khong lay", "them ")
+_VI_DIACRITIC_RE = re.compile(r"[àáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]", re.IGNORECASE)
+_VI_CASUAL_HINTS = (
+    " ok k ",
+    " cam on ",
+    " xin chao ",
+    " chao ",
+    " ma may ",
+    " me may ",
+    " khong ",
+    " khum ",
+    " ban oi ",
+    " oi ",
+    " vcl ",
+    " dm ",
+    " deo ",
+)
+_CONVERSATIONAL_EXACT = frozenset(
+    {
+        "ok",
+        "ok k",
+        "ok ko",
+        "ok khong",
+        "oke",
+        "okay",
+        "k",
+        "kk",
+        "uk",
+        "uh",
+        "uhm",
+        "um",
+        "yes",
+        "no",
+        "yep",
+        "nope",
+        "hi",
+        "hello",
+        "hey",
+        "yo",
+        "alo",
+        "chao",
+        "xin chao",
+        "thanks",
+        "thank you",
+        "ty",
+        "tks",
+        "cam on",
+        "haha",
+        "hihi",
+        "hehe",
+        "lol",
+        "lmao",
+        "test",
+        "testing",
+        "ping",
+        "e",
+        "oi",
+        "a",
+        "h",
+        "hmm",
+    }
+)
+_PROFANITY_OR_VENTING = (
+    " ma may ",
+    " me may ",
+    " dit ",
+    " dm ",
+    " dmm ",
+    " vcl ",
+    " vl ",
+    " cc ",
+    " cl ",
+    " deo ",
+    " ngu ",
+    " fuck ",
+    " shit ",
+    " wtf ",
+    " bitch ",
+    " damn ",
+)
+_SHOPPING_ACTION_HINTS = (
+    " tim ",
+    " mua ",
+    " mac ",
+    " do ",
+    " outfit ",
+    " phoi ",
+    " set ",
+    " combo ",
+    " style ",
+    " shop ",
+    " recommend ",
+    " find ",
+    " buy ",
+    " wear ",
+    " look for ",
+    " search ",
+)
 _SHORTHAND_MONEY = re.compile(r"\b(\d+)\s*(tr|trieu|m)\s*(\d{1,2})\b")
 MONEY_PATTERN = (
     r"(\d{1,3}(?:[., ]\d{3})+(?=\s*(?:dong|vnd|d)\b)|\d+(?:[.,]\d+)?)"
@@ -349,10 +447,28 @@ class IntentParser:
         requested_sources, excluded_sources = _extract_sources(normalize_vi(message))
         has_source_instruction = bool(requested_sources or excluded_sources)
         intent = llm_intent or rule_intent
-        if answering_clarification or (has_source_instruction and rule_intent.is_refinement):
+        if rule_intent.is_conversational:
+            reply = llm_intent.conversational_reply if llm_intent and llm_intent.conversational_reply else None
+            intent = rule_intent.model_copy(update={"conversational_reply": reply or rule_intent.conversational_reply})
+        elif answering_clarification or (has_source_instruction and rule_intent.is_refinement):
             intent = rule_intent
         elif llm_intent is not None:
             intent.raw_query = message
+            if llm_intent.is_conversational and not (
+                rule_intent.category
+                or rule_intent.brand
+                or rule_intent.price_min is not None
+                or rule_intent.price_max is not None
+                or rule_intent.occasion
+                or rule_intent.is_refinement
+            ):
+                intent.locale = rule_intent.locale
+                intent.category = None
+                intent.needs_clarification = False
+                intent.clarify = None
+                return intent, usage
+            intent.is_conversational = False
+            intent.conversational_reply = None
             intent.category = rule_intent.category or intent.category
             # Never let the LLM block a clear direct product search (including short queries like 'áo khoác', 'giày', 'bomber')
             if rule_intent.category and not rule_intent.needs_clarification:
@@ -406,27 +522,30 @@ class IntentParser:
         norm_clean = re.sub(r"\s+", " ", norm_clean).strip()
         norm_clean = _normalize_slang_and_typos(norm_clean)
         norm = f" {norm_clean} "
-        detected_locale = (
-            "en"
-            if (
-                locale == "en"
-                or any(
-                    w in norm
-                    for w in (
-                        " under ",
-                        " men ",
-                        " women ",
-                        " jacket ",
-                        " sneaker ",
-                        " jeans ",
-                        " dress ",
-                        " shoes ",
-                        " shirt ",
-                    )
-                )
+        has_vi_signal = bool(_VI_DIACRITIC_RE.search(message)) or any(w in norm for w in _VI_CASUAL_HINTS)
+        has_en_signal = any(
+            w in norm
+            for w in (
+                " under ",
+                " men ",
+                " women ",
+                " jacket ",
+                " sneaker ",
+                " jeans ",
+                " dress ",
+                " shoes ",
+                " shirt ",
+                " hello ",
+                " thanks ",
+                " thank you ",
             )
-            else "vi"
         )
+        if has_vi_signal:
+            detected_locale = "vi"
+        elif has_en_signal or locale == "en":
+            detected_locale = "en"
+        else:
+            detected_locale = "vi"
 
         # "Đám cưới" is an occasion. It must not be classified as "đầm".
         product_text = norm.replace(" dam cuoi ", " ")
@@ -732,13 +851,71 @@ class IntentParser:
             if k in norm and en_val not in keywords_en:
                 keywords_en.append(en_val)
 
+        # Conversational / non-shopping gate: greetings, acknowledgements ('ok', 'ok k'),
+        # profanity/venting ('má mày', 'wtf'), or 1-3 word filler with zero shopping signals.
+        has_shopping_signal = bool(
+            category
+            or is_multi_item
+            or brand
+            or price_min is not None
+            or price_max is not None
+            or color
+            or exclude_colors
+            or material
+            or occasion
+            or chips
+            or include_sources
+            or exclude_sources
+            or is_refinement
+            or re.search(GENDER_REPLY, norm)
+            or any(h in norm for h in _SHOPPING_ACTION_HINTS)
+        )
+        is_profanity = any(p in norm for p in _PROFANITY_OR_VENTING)
+        is_exact_smalltalk = norm_clean in _CONVERSATIONAL_EXACT or norm_clean.startswith(
+            ("cam on", "xin chao", "chao ban", "thank you", "thanks ")
+        )
+        is_vague_question = any(w in norm for w in (" nao ", " which ", " gi ", " sao "))
+        is_conversational = False
+        conversational_reply: str | None = None
+        if not has_shopping_signal and (
+            is_exact_smalltalk
+            or is_profanity
+            or (not is_vague_question and len(norm_clean.split()) <= 2 and len(norm_clean) <= 12)
+        ):
+            is_conversational = True
+            if is_profanity:
+                conversational_reply = (
+                    "Mình nghe đây, có vẻ kết quả vừa rồi chưa đúng ý bạn rồi. Bạn nhắn cụ thể món đồ, màu sắc hoặc tầm giá muốn tìm để mình lọc lại chuẩn hơn nhé!"
+                    if detected_locale == "vi"
+                    else "Sounds like the last results missed the mark. Tell me the exact item, style, or budget you want and I'll find much better options!"
+                )
+            elif norm_clean in {"ok", "ok k", "ok ko", "ok khong", "oke", "okay", "k", "kk", "uk", "uh", "yes"}:
+                conversational_reply = (
+                    "Ok bạn nha! Nếu cần tìm thêm món nào hoặc đổi màu, đổi tầm giá thì cứ nhắn mình nhé."
+                    if detected_locale == "vi"
+                    else "Got it! Let me know if you'd like to search for another item, adjust the budget, or filter by style."
+                )
+            elif norm_clean in {"thanks", "thank you", "ty", "tks", "cam on"}:
+                conversational_reply = (
+                    "Không có gì nè! Cần tìm thêm đồ hay phối outfit cứ nhắn mình nha."
+                    if detected_locale == "vi"
+                    else "You're welcome! Let me know anytime you want to browse more outfits or items."
+                )
+            else:
+                conversational_reply = (
+                    "Chào bạn! Mình là trợ lý tìm đồ thời trang MoMo. Bạn đang muốn tìm áo, quần, giày hay phối cả set trong tầm giá nào cứ nhắn mình nhé!"
+                    if detected_locale == "vi"
+                    else "Hi! I'm your MoMo fashion assistant. Tell me what item, style, or budget you're looking for and I'll find matching options!"
+                )
+
         # Clarification gate (Overview §3.1): only ask 1 question when the query is genuinely broad/vague
         # (no product category & no brand, OR a broad occasion like 'đồ đi đám cưới' / 'áo khoác đi Đà Lạt').
         # Direct short product queries like 'áo khoác', 'giày', 'váy', 'túi', 'quần', 'sweater' search immediately.
         needs_clarification = False
         clarify: ClarifyQuestion | None = None
         if (
-            not is_refinement
+            not is_conversational
+            and not is_refinement
             and not gender
             and price_max is None
             and ((category is None and not is_multi_item and not brand) or occasion in ("party", "cold_weather"))
@@ -758,27 +935,29 @@ class IntentParser:
                 )
 
         assumptions: list[str] = []
-        if not needs_clarification and not gender:
+        if not is_conversational and not needs_clarification and not gender:
             assumptions.append("Hiển thị cả mẫu nam/nữ/unisex phù hợp nhất")
 
         return ParsedIntent(
             raw_query=message,
             locale=detected_locale,
-            category=category,
-            keywords_vi=keywords_vi,
-            keywords_en=keywords_en,
-            brand=brand,
-            gender=gender,
-            color=color,
-            exclude_colors=exclude_colors,
-            material=material,
-            occasion=occasion,
-            price_min=price_min,
-            price_max=price_max,
-            chips=chips,
-            include_sources=include_sources,
-            exclude_sources=exclude_sources,
-            is_refinement=is_refinement,
+            category=None if is_conversational else category,
+            keywords_vi=[] if is_conversational else keywords_vi,
+            keywords_en=[] if is_conversational else keywords_en,
+            brand=None if is_conversational else brand,
+            gender=None if is_conversational else gender,
+            color=None if is_conversational else color,
+            exclude_colors=[] if is_conversational else exclude_colors,
+            material=None if is_conversational else material,
+            occasion=None if is_conversational else occasion,
+            price_min=None if is_conversational else price_min,
+            price_max=None if is_conversational else price_max,
+            chips=[] if is_conversational else chips,
+            include_sources=[] if is_conversational else include_sources,
+            exclude_sources=[] if is_conversational else exclude_sources,
+            is_refinement=False if is_conversational else is_refinement,
+            is_conversational=is_conversational,
+            conversational_reply=conversational_reply,
             assumptions=assumptions,
             needs_clarification=needs_clarification,
             clarify=clarify,

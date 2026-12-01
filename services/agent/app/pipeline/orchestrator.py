@@ -167,7 +167,36 @@ class AgentOrchestrator:
             )
             yield format_sse("intent", intent.model_dump(mode="json"))
 
-            # Branch: ask at most 1 clarifying question when critical info is missing
+            # Branch 1: Conversational / smalltalk / non-shopping message -> reply naturally without searching products
+            if intent.is_conversational:
+                reply_text = (intent.conversational_reply or "").strip()
+                if not reply_text:
+                    reply_text = (
+                        "Chào bạn! Bạn muốn tìm món đồ, màu sắc hay tầm giá nào cứ nhắn mình nhé."
+                        if intent.locale == "vi"
+                        else "Hi! Tell me what item, style, or budget you'd like to find and I'll search for you."
+                    )
+                words = reply_text.split(" ")
+                chunk_size = 6
+                for idx in range(0, len(words), chunk_size):
+                    piece = " ".join(words[idx : idx + chunk_size])
+                    if idx + chunk_size < len(words):
+                        piece += " "
+                    yield format_sse("token", {"text": piece})
+                latency_ms = int((time.perf_counter() - t0) * 1000)
+                yield format_sse(
+                    "done",
+                    {
+                        "trace_id": trace_id,
+                        "latency_ms": latency_ms,
+                        "estimated_cost_vnd": usage_intent.estimated_cost_vnd(),
+                        "total_found": 0,
+                        "needs_clarification": False,
+                    },
+                )
+                return
+
+            # Branch 2: ask at most 1 clarifying question when critical info is missing
             if intent.needs_clarification and intent.clarify:
                 yield format_sse("clarify", intent.clarify.model_dump(mode="json"))
                 latency_ms = int((time.perf_counter() - t0) * 1000)
