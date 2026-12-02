@@ -8,8 +8,9 @@ import json
 import logging
 import re
 import struct
+import time
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -166,14 +167,46 @@ def encode_jpeg(data: bytes) -> bytes:
 
 
 class StudioGeneration:
-    def __init__(self, settings: OutfitSettings, storage: Storage, loader: HttpImageLoader, store: JobStore):
+    def __init__(
+        self,
+        settings: OutfitSettings,
+        storage: Storage,
+        loader: HttpImageLoader,
+        store: JobStore,
+        *,
+        key_pool: Any = None,
+        observability: Any = None,
+    ):
         self.settings = settings
         self.storage = storage
         self.loader = loader
         self.store = store
-        self.gemini = NanoBananaRender(settings)
+        self.gemini = NanoBananaRender(settings, key_pool=key_pool)
         self.meshy = Meshy(settings.meshy_api_key) if settings.meshy_api_key else None
+        self.observability = observability
         self.tasks: set[asyncio.Task] = set()
+
+    def _record_trace(self, job: StudioJob, latency_ms: int, detail_error: str | None = None) -> None:
+        if self.observability is None:
+            return
+        self.observability.record_trace(
+            {
+                "component": "outfit_studio_ai",
+                "trace_id": self.observability.new_trace_id(),
+                "pipeline_mode": self.settings.effective_image_model or "studio_ai",
+                "latency_ms": latency_ms,
+                "result_count": 1 if (job.photo_url or job.model_url) else 0,
+                "error": detail_error or job.error,
+                "steps": [
+                    {
+                        "stage": f"studio_ai_{job.stage}",
+                        "result_count": 1 if job.photo_url else 0,
+                        "latency_ms": latency_ms,
+                        "error": detail_error or job.error,
+                    }
+                ],
+            }
+        )
 
     @property
     def image_enabled(self) -> bool:
@@ -263,6 +296,7 @@ class StudioGeneration:
         pictures: list[bytes],
         lock: str,
     ) -> None:
+        t0 = time.perf_counter()
         photo_path = f"{directory}/photo.jpg"
         model_path = f"{directory}/{MODEL_VERSION}-{MESHY_MODEL}.glb"
         task_key = f"studio:provider:{model_path}"
@@ -277,6 +311,7 @@ class StudioGeneration:
                 else:
                     job.stage, job.error = "failed", "image_configuration"
                     await self._save(job)
+                    self._record_trace(job, int((time.perf_counter() - t0) * 1000))
                     return
 
                 if await self.storage.exists(model_path):
@@ -291,6 +326,7 @@ class StudioGeneration:
                         if not self.image_enabled:
                             job.stage, job.error = "done", "image_configuration"
                             await self._save(job)
+                            self._record_trace(job, int((time.perf_counter() - t0) * 1000))
                             return
                         photo = photo or await self.loader.load_bytes(job.photo_url)
                         task_id = await self.meshy.create(await self._isolated(photo))
@@ -307,6 +343,7 @@ class StudioGeneration:
                     job.progress = 100
                 job.stage = "done"
                 await self._save(job)
+                self._record_trace(job, int((time.perf_counter() - t0) * 1000))
         except Exception as exc:
             status = getattr(exc, "code", None)
             if isinstance(exc, httpx.HTTPStatusError):
@@ -328,5 +365,10 @@ class StudioGeneration:
                 job.stage = "failed"
                 job.error = "image_quota" if status in (402, 429) else "image_failed"
             await self._save(job, 45)
+            self._record_trace(
+                job,
+                int((time.perf_counter() - t0) * 1000),
+                detail_error=f"{job.error}: {type(exc).__name__}: {str(exc)[:200]}",
+            )
         finally:
             await self.store.release(lock)

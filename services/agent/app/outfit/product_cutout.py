@@ -701,9 +701,7 @@ def _detect_folded_or_packaged_top(bin_bytes: bytearray, w: int, h: int, fill_ra
         top_y_end = max(4, int(h * 0.16))
         top_x0, top_x1 = int(w * 0.34), max(int(w * 0.35), int(w * 0.66))
         top_cells = max(1, top_y_end * (top_x1 - top_x0))
-        top_center_hits = sum(
-            bin_bytes[y * w + x] for y in range(0, top_y_end) for x in range(top_x0, top_x1)
-        )
+        top_center_hits = sum(bin_bytes[y * w + x] for y in range(0, top_y_end) for x in range(top_x0, top_x1))
         if (top_center_hits / top_cells) >= 0.55:
             upper_xs = [
                 x
@@ -995,6 +993,7 @@ class ProductCutoutService:
         llm: Any = None,
         settings: Any = None,
         repo: Any = None,
+        key_pool: Any = None,
     ):
         self.loader = loader
         self.storage = storage
@@ -1002,11 +1001,14 @@ class ProductCutoutService:
         self.llm = llm
         self.settings = settings
         self.repo = repo
+        self._key_pool = key_pool if (key_pool is not None and getattr(key_pool, "total_keys", 0) > 0) else None
         self._genai_client: Any = None
         self._image_model_unavailable: bool = False
         self._mem_cache: OrderedDict[str, CutoutOutcome] = OrderedDict()
 
     def _google_image_keys(self) -> list[str]:
+        if self._key_pool is not None:
+            return list(self._key_pool.iter_candidate_keys(allow_fallback_when_all_cooled=True))
         if self.settings is None:
             return []
         keys_prop = getattr(self.settings, "all_google_api_keys", None)
@@ -1020,6 +1022,8 @@ class ProductCutoutService:
             return False
         if getattr(self.settings, "disable_gemini_api", False):
             return False
+        if self._key_pool is not None:
+            return self._key_pool.total_keys > 0
         return bool(self._google_image_keys())
 
     def _get_genai_client(self, key: str | None = None, *, vertexai: bool | None = None) -> Any:
@@ -1093,7 +1097,11 @@ class ProductCutoutService:
             return None
         from app.providers.api_keys import should_retry_aq_in_ai_studio
 
-        configured = getattr(self.settings, "effective_image_model", "") or getattr(self.settings, "gemini_image_model", "") or ""
+        configured = (
+            getattr(self.settings, "effective_image_model", "")
+            or getattr(self.settings, "gemini_image_model", "")
+            or ""
+        )
         candidate_models = list(
             dict.fromkeys(m for m in (configured, "gemini-3.1-flash-image", "gemini-2.5-flash-image") if m)
         )
@@ -1129,6 +1137,8 @@ class ProductCutoutService:
                     for cand in resp.candidates or []:
                         for p in (cand.content.parts if cand.content else []) or []:
                             if p.inline_data and p.inline_data.data:
+                                if self._key_pool is not None and key is not None:
+                                    self._key_pool.mark_success(key)
                                 isolated = Image.open(io.BytesIO(p.inline_data.data)).convert("RGBA")
                                 return cut_out_product(isolated, self.bg_remover, slot=slot)
                 except Exception as exc:
@@ -1146,6 +1156,8 @@ class ProductCutoutService:
                             for cand in resp.candidates or []:
                                 for p in (cand.content.parts if cand.content else []) or []:
                                     if p.inline_data and p.inline_data.data:
+                                        if self._key_pool is not None:
+                                            self._key_pool.mark_success(key)
                                         isolated = Image.open(io.BytesIO(p.inline_data.data)).convert("RGBA")
                                         return cut_out_product(isolated, self.bg_remover, slot=slot)
                         except Exception as retry_exc:
@@ -1153,6 +1165,8 @@ class ProductCutoutService:
                     msg = str(exc)
                     if any(tok in msg for tok in ("404", "NOT_FOUND")):
                         not_found_count += 1
+                    elif self._key_pool is not None and key is not None:
+                        self._key_pool.mark_failed(key, exc)
                     log.debug("Gemini single-garment isolation skipped (%s): %s", model_name, exc)
 
         if not_found_count >= len(candidate_models) * max(1, len(keys_to_try)):

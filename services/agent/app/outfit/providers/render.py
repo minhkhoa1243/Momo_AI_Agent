@@ -86,12 +86,15 @@ Dress the mannequin in ALL of these items at once.
 class NanoBananaRender:
     name = "nano_banana"
 
-    def __init__(self, s: OutfitSettings):
+    def __init__(self, s: OutfitSettings, *, key_pool: object | None = None):
         from app.providers.api_keys import ApiKeyPool
 
         self.s = s
         self._client = None
-        self._key_pool = ApiKeyPool("outfit_image", s.all_google_api_keys)
+        if key_pool is not None and getattr(key_pool, "total_keys", 0) > 0:
+            self._key_pool = key_pool
+        else:
+            self._key_pool = ApiKeyPool("outfit_image", s.all_google_api_keys)
         self._clients_by_key: dict[str, object] = {}
 
     def available(self) -> bool:
@@ -124,9 +127,7 @@ class NanoBananaRender:
         from app.providers.api_keys import build_gemini_client, should_retry_aq_in_ai_studio
 
         primary_model = self.s.effective_image_model or "gemini-3.1-flash-image"
-        candidate_models = list(
-            dict.fromkeys([primary_model, "gemini-3.1-flash-image", "gemini-2.5-flash-image"])
-        )
+        candidate_models = list(dict.fromkeys([primary_model, "gemini-3.1-flash-image", "gemini-2.5-flash-image"]))
         cfg = types.GenerateContentConfig(response_modalities=["IMAGE"])
 
         async def _call_client(client) -> bytes | None:
@@ -245,8 +246,12 @@ class FashnRender:
         return to_jpeg_bytes(current)
 
 
-def build_render_chain(s: OutfitSettings) -> list:
-    table = {"local": LocalCompositeRender, "nano_banana": lambda: NanoBananaRender(s), "fashn": lambda: FashnRender(s)}
+def build_render_chain(s: OutfitSettings, *, key_pool: object | None = None) -> list:
+    table = {
+        "local": LocalCompositeRender,
+        "nano_banana": lambda: NanoBananaRender(s, key_pool=key_pool),
+        "fashn": lambda: FashnRender(s),
+    }
     chain = []
     for name in s.render_chain:
         if name not in table:

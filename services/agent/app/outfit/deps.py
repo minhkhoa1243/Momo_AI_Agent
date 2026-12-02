@@ -50,6 +50,8 @@ class OutfitContainer:
     studio_generation: StudioGeneration
     flatlay: FlatlayService
     embedder_name: str
+    shared_key_pool_wired: bool = False
+    llm_providers_label: str = "none"
 
     def describe(self) -> dict[str, str]:
         """Provider đang dùng — trả ở GET /v1/outfit/config để debug cấu hình trên cloud."""
@@ -64,6 +66,10 @@ class OutfitContainer:
             "bg_remover": self.render.bg_remover.name,
             "image_embedder": self.embedder_name,
             "image_model": self.settings.effective_image_model or "none",
+            "studio_ai_image_enabled": str(self.studio_generation.image_enabled).lower(),
+            "studio_ai_3d_meshy_enabled": str(self.studio_generation.meshy is not None).lower(),
+            "shared_key_pool": str(self.shared_key_pool_wired).lower(),
+            "llm_providers": self.llm_providers_label,
             "vertex_credits_wired": str(bool(self.settings.all_vertex_api_keys)).lower(),
             "render_timeout_s": str(self.settings.render_timeout_s),
         }
@@ -107,12 +113,10 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
     else:
         search = FixtureProductSearch(image_url_for=lambda pid: storage.public_url(f"products/{pid}.png"))
 
-    from app.pipeline.agent_runtime import _resolve_gemini_provider
-
     emit_event = _make_b_event_emitter(b_container.observability) if b_container is not None else None
-    primary_gemini_or_llm = (
-        (_resolve_gemini_provider(b_container.llm) or b_container.llm) if b_container is not None else None
-    )
+    shared_llm = b_container.llm if b_container is not None else None
+    gemini_pool = b_container.key_pools.get("gemini") if b_container is not None else None
+    observability = b_container.observability if b_container is not None else None
     bg = build_bg_remover(s)
     flatlay = FlatlayService(loader, storage)
     catalog = {m.id: m for m in build_catalog(storage.public_url)}
@@ -122,14 +126,21 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
         loader=loader,
         search=search,
         catalog=catalog,
-        decompose=DecomposeService(build_vision(s), loader, storage, bg, s),
+        decompose=DecomposeService(
+            build_vision(s, key_pool=gemini_pool, fallback_llm=shared_llm),
+            loader,
+            storage,
+            bg,
+            s,
+        ),
         product_cutout=ProductCutoutService(
             loader,
             storage,
             bg,
-            llm=primary_gemini_or_llm,
+            llm=shared_llm,
             settings=s,
             repo=b_container.repo if b_container is not None else None,
+            key_pool=gemini_pool,
         ),
         compose=ComposeService(
             search,
@@ -137,7 +148,7 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             store,
             s,
             StyleInspiration(
-                primary_gemini_or_llm,
+                shared_llm,
                 (b_container.settings.all_serper_api_keys[0] if b_container.settings.all_serper_api_keys else "")
                 if b_container is not None
                 else "",
@@ -145,7 +156,7 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             ),
         ),
         render=RenderService(
-            build_render_chain(s),
+            build_render_chain(s, key_pool=gemini_pool),
             loader,
             storage,
             store,
@@ -155,9 +166,18 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             s,
             emit_event=emit_event,
         ),
-        studio_generation=StudioGeneration(s, storage, loader, store),
+        studio_generation=StudioGeneration(
+            s,
+            storage,
+            loader,
+            store,
+            key_pool=gemini_pool,
+            observability=observability,
+        ),
         flatlay=flatlay,
         embedder_name=s.image_embedder,  # embedder chỉ khởi tạo trong job (CLIP nặng)
+        shared_key_pool_wired=bool(gemini_pool is not None and getattr(gemini_pool, "total_keys", 0) > 0),
+        llm_providers_label=getattr(shared_llm, "name", "none") if shared_llm is not None else "none",
     )
     log.info("outfit providers: %s", c.describe())
     return c

@@ -126,10 +126,14 @@ Rules:
 class GeminiVision:
     name = "gemini"
 
-    def __init__(self, s: OutfitSettings):
+    def __init__(self, s: OutfitSettings, *, key_pool: object | None = None, fallback_llm: object | None = None):
         from app.providers.api_keys import ApiKeyPool, build_gemini_client
 
-        self._key_pool = ApiKeyPool("outfit_vision", s.all_google_api_keys)
+        if key_pool is not None and getattr(key_pool, "total_keys", 0) > 0:
+            self._key_pool = key_pool
+        else:
+            self._key_pool = ApiKeyPool("outfit_vision", s.all_google_api_keys)
+        self._fallback_llm = fallback_llm
         self._clients_by_key: dict[str, object] = {}
         self.model = s.effective_vision_model
         self._fallback_models = [
@@ -197,12 +201,31 @@ class GeminiVision:
                 last_exc = exc
                 rotated, _ = self._key_pool.mark_failed(key, exc)
                 if not rotated:
-                    raise
-        if resp is None:
+                    break
+        out: _LLMOut | None = None
+        if resp is not None:
+            out = resp.parsed if isinstance(resp.parsed, _LLMOut) else _LLMOut.model_validate_json(resp.text)
+        elif (
+            self._fallback_llm is not None
+            and getattr(self._fallback_llm, "name", "local-heuristic") != "local-heuristic"
+            and hasattr(self._fallback_llm, "generate_vision_structured")
+        ):
+            logging.getLogger("outfit").warning(
+                "GeminiVision failed (%s); falling back to shared multi-provider LLM (%s).",
+                last_exc,
+                getattr(self._fallback_llm, "name", "llm"),
+            )
+            out, _ = await self._fallback_llm.generate_vision_structured(
+                prompt="Extract all worn clothing items as JSON.",
+                images=[to_jpeg_bytes(image)],
+                response_model=_LLMOut,
+                system_instruction=PROMPT,
+                temperature=0.1,
+            )
+        if out is None:
             if last_exc is not None:
                 raise last_exc
             raise RuntimeError("No healthy Google/Vertex API key available for GeminiVision.")
-        out: _LLMOut = resp.parsed if isinstance(resp.parsed, _LLMOut) else _LLMOut.model_validate_json(resp.text)
         items: list[GarmentItem] = []
         for i, it in enumerate(out.items):
             bbox = it.bbox if it.bbox and len(it.bbox) == 4 and all(0 <= v <= 1 for v in it.bbox) else None
@@ -320,7 +343,7 @@ class OpenAIVision:
         return items
 
 
-def build_vision(s: OutfitSettings):
+def build_vision(s: OutfitSettings, *, key_pool: object | None = None, fallback_llm: object | None = None):
     if s.vision_provider == "openai":
         if not s.openai_vision_ready:
             raise RuntimeError("VISION_PROVIDER=openai cần OPENAI_API_KEY và OPENAI_VISION_MODEL/OPENAI_MODEL")
@@ -328,21 +351,19 @@ def build_vision(s: OutfitSettings):
     if s.vision_provider == "gemini":
         if not s.gemini_vision_ready:
             raise RuntimeError("VISION_PROVIDER=gemini cần GEMINI_API_KEY và GEMINI_VISION_MODEL/GEMINI_MODEL")
-        return GeminiVision(s)
+        return GeminiVision(s, key_pool=key_pool, fallback_llm=fallback_llm)
     if s.vision_provider == "auto":
         # When Vertex ($300 GCP credits) is wired, prioritize GeminiVision FIRST for multimodal photo decomposition!
         if s.all_vertex_api_keys and s.gemini_vision_ready:
             try:
-                return GeminiVision(s)
+                return GeminiVision(s, key_pool=key_pool, fallback_llm=fallback_llm)
             except Exception as exc:
-                logging.getLogger("outfit").warning(
-                    "GeminiVision unavailable (%s); trying next vision provider.", exc
-                )
+                logging.getLogger("outfit").warning("GeminiVision unavailable (%s); trying next vision provider.", exc)
         if s.openai_vision_ready:
             return OpenAIVision(s)
         if s.gemini_vision_ready:
             try:
-                return GeminiVision(s)
+                return GeminiVision(s, key_pool=key_pool, fallback_llm=fallback_llm)
             except Exception as exc:
                 logging.getLogger("outfit").warning(
                     "GeminiVision unavailable (%s); falling back to HeuristicVision.", exc
