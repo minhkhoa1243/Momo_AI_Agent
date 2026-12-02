@@ -29,6 +29,19 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · PhamMinhKhoa2550104 + Claude Code · Hướng dẫn sử dụng 1 trang A4
+- **Đã làm:** viết hướng dẫn sử dụng 1 trang A4 cho Ban giám khảo: link truy cập, khung tài khoản dùng thử (để trống), ghi chú đăng nhập, 7 tính năng theo từng bước. Tên nút lấy đúng từ `role-a-web/src/messages/vi.json`.
+- **File:** `document/03 - Hướng dẫn sử dụng MOMO.html` (bản nguồn), `document/03 - Hướng dẫn sử dụng MOMO.pdf`
+- **Test:** xuất PDF bằng Chromium headless: 1 trang; đã xem ảnh render của PDF, không bị tràn.
+- **Còn dở / tiếp theo:** điền tài khoản dùng thử vào khung (sửa file HTML rồi xuất lại PDF, hoặc ghi tay). Bỏ phần kinh doanh và chi phí khỏi slide theo quyết định của đội.
+
+### 2026-12-02 · PhamMinhKhoa2550104 + Claude Code · README nộp thi + script slide
+- **Đã làm:** viết lại `README.md` ngắn gọn (link chạy trực tuyến đặt đầu, công nghệ, thư viện, assets, công cụ AI), đối chiếu với `package.json`, `pyproject.toml` và code. Viết script 10 slide chung kết kèm phần chuẩn bị hỏi đáp.
+- **File:** `README.md`, `docs-word/08 - Script slide chung kết.md`
+- **Test:** không đổi code. Đã kiểm `https://momo-web.onrender.com` trả HTTP 200.
+- **Còn dở / tiếp theo:** phần mô hình kinh doanh và chi phí chưa có trong slide (đội đang thảo luận).
+- **Ghi chú:** README cũ (mục lục tài liệu cho đội) đã được thay; các link tài liệu chi tiết vẫn giữ ở cuối README. `render.yaml` đang đặt `QUOTA_DISABLED=true`, nên giới hạn 10 lượt ghi trong README có thể đang tắt trên bản deploy.
+
 ### 2026-12-02 · PhamMinhKhoa2550104 + Claude Code · Web UI tối giản (chat, card, font)
 - **Đã làm:** empty state chỉ còn tiêu đề, mô tả và gợi ý dạng dòng đơn; bỏ thanh outfit mẫu bên phải và dải tên sàn. Toàn app dùng một font Arial (bỏ Manrope/Playfair/DM Mono, bỏ chữ nghiêng, line-height 1.5 cho dấu tiếng Việt, ép cả Style Studio). Product card (chat và `/search`) chỉ còn ảnh nhỏ, tên, giá, tên sàn; cả thẻ mở trang sàn ở tab mới, giữ nút Phối đồ dạng icon.
 - **File:** `role-a-web/src/app/{layout.tsx,globals.css}`, `src/components/chat/{chat-app,message-list,product-card}.tsx`, `src/components/search/search-view.tsx`, `src/components/{saved,profile}/*`, `style-studio-view.tsx`, `src/messages/{vi,en}.json`; xoá `sample-outfits.tsx`, `price-compare.tsx`.
