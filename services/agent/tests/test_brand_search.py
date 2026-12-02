@@ -5,6 +5,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app import container as container_module
+from app.config import Settings
 from app.connectors.normalizers import classify_fashion_title
 from app.connectors.rvb_store import RVBStoreConnector
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
@@ -200,3 +202,73 @@ async def test_fnos_falls_back_to_public_storefront_when_api_is_unavailable(monk
         450_000,
         ["https://fnos.vn/wp-content/uploads/hoodie.jpg"],
     )
+
+
+@pytest.mark.asyncio
+async def test_cloud_catalog_keeps_named_brand_search_without_querying_stores_for_generic_requests(
+    tmp_path, monkeypatch
+):
+    class IndexedCloudCatalog(LocalSQLiteCatalogRepo):
+        name = "supabase"
+
+    repo = IndexedCloudCatalog(tmp_path / "products.sqlite")
+    monkeypatch.setattr(container_module, "build_catalog_repository", lambda _: repo)
+    config = Settings(
+        _env_file=None,
+        app_env="production",
+        gemini_api_key="",
+        openai_api_key="",
+        enable_live_shopify=False,
+    )
+    calls: list[str] = []
+
+    def respond(request):
+        calls.append(request.url.host)
+        if request.url.host == "fnos.vn":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 25,
+                        "name": "FNOS Hoodie",
+                        "prices": {"price": "499000"},
+                        "permalink": "https://fnos.vn/san-pham/hoodie/",
+                        "is_in_stock": True,
+                    }
+                ],
+            )
+        if request.url.host == "rvb.vn":
+            return httpx.Response(
+                200,
+                text='<a class="st" href="/product/ao-rvb"><span class="st__name">Áo RVB T-Shirt</span>'
+                '<span class="st__price">450.000 VND</span></a>',
+            )
+        assert request.url.host == "devotus.vn"
+        return httpx.Response(
+            200,
+            json={
+                "products": [
+                    {
+                        "id": 55,
+                        "title": "Devotus Jacket",
+                        "handle": "jacket",
+                        "variants": [{"price": "499000", "available": True}],
+                    }
+                ]
+            },
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    engine = container_module.build_container(config).search_engine
+    generic = ParsedIntent(raw_query="Áo khoác", include_sources=[ProductSource.LOCAL_BRAND])
+    assert (await engine.search(generic, all_sources=True)).products == []
+    assert calls == []
+    stores = {"FNOS": "fnos.vn", "RVB": "rvb.vn", "Devotus": "devotus.vn"}
+    for brand in stores:
+        intent = generic.model_copy(update={"raw_query": brand, "brand": brand})
+        [card] = (await engine.search(intent, all_sources=True)).products
+        assert card.brand == brand
+    assert calls == list(stores.values())

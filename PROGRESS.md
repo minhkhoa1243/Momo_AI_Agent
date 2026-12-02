@@ -29,6 +29,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Codex · Tìm theo thương hiệu trên cloud
+- **Đã làm:** Giữ kho Supabase cho truy vấn chung và khôi phục gọi cửa hàng trực tiếp khi truy vấn có tên hãng. Truy vấn WooCommerce diện rộng trên cloud dùng Supabase vẫn theo cờ cấu hình.
+- **File:** `services/agent/app/{container.py,connectors/woocommerce.py}`, `services/agent/tests/test_brand_search.py`.
+- **Test:** 164 test backend đạt, Ruff sạch. 93 test web và typecheck đạt. Kiểm tra nguồn thật thấy FNOS và RVB từ website hãng, Adidas từ Tiki và Supersports.
+- **Còn dở / tiếp theo:** Bản sửa ở `fix/restore-official-brand-search`. Render đang chạy `d1cc142`, nơi FNOS và RVB trả 0 kết quả. Tiki live và Google Search của Gemini báo lỗi trên Render trong lượt thử.
+
 ### 2026-12-02 · PhamMinhKhoa2550104 + Claude Code · Web UI tối giản (chat, card, font)
 - **Đã làm:** empty state chỉ còn tiêu đề, mô tả và gợi ý dạng dòng đơn; bỏ thanh outfit mẫu bên phải và dải tên sàn. Toàn app dùng một font Arial (bỏ Manrope/Playfair/DM Mono, bỏ chữ nghiêng, line-height 1.5 cho dấu tiếng Việt, ép cả Style Studio). Product card (chat và `/search`) chỉ còn ảnh nhỏ, tên, giá, tên sàn; cả thẻ mở trang sàn ở tab mới, giữ nút Phối đồ dạng icon.
 - **File:** `role-a-web/src/app/{layout.tsx,globals.css}`, `src/components/chat/{chat-app,message-list,product-card}.tsx`, `src/components/search/search-view.tsx`, `src/components/{saved,profile}/*`, `style-studio-view.tsx`, `src/messages/{vi,en}.json`; xoá `sample-outfits.tsx`, `price-compare.tsx`.

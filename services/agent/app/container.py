@@ -69,13 +69,13 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     obs = ObservabilityService(cfg, repo)
 
     is_cloud_runtime = cfg.app_env.lower() in {"production", "cloud"}
-    # Only scrape 16+ external Haravan/Sapo stores live on the critical path when explicitly enabled,
-    # or when cloud is running without an indexed Supabase catalog; otherwise keep them as fast fallback!
     auto_live_tiki = cfg.enable_live_tiki or (is_cloud_runtime and repo.name != "supabase")
-    brand_shops_enabled = (
-        cfg.enable_live_local_brands
-        if cfg.enable_live_local_brands is not None
-        else (is_cloud_runtime and repo.name != "supabase")
+    brand_shops_enabled = cfg.enable_live_local_brands if cfg.enable_live_local_brands is not None else is_cloud_runtime
+    # Named stores can be queried individually. Broad WooCommerce search with Supabase is opt-in.
+    wide_woocommerce_search = (
+        cfg.enable_live_woocommerce
+        or cfg.enable_live_local_brands is True
+        or (brand_shops_enabled and repo.name != "supabase")
     )
 
     gemini_db = GeminiDatabaseConnector(
@@ -105,6 +105,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         WooCommerceStoreConnector(
             enabled_live=cfg.enable_live_woocommerce or brand_shops_enabled,
             timeout_seconds=max(cfg.source_timeout_seconds, 8.0),
+            brand_only=not wide_woocommerce_search,
         ),
         RVBStoreConnector(enabled=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds),
         SerperShoppingConnector(

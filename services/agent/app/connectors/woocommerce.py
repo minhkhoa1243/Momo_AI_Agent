@@ -90,10 +90,13 @@ class WooCommerceStoreConnector(BaseConnector):
         stores: list[WooCommerceStoreConfig] | None = None,
         enabled_live: bool = False,
         timeout_seconds: float = 8.0,
+        *,
+        brand_only: bool = False,
     ):
         self._stores = stores or DEFAULT_VN_WOOCOMMERCE_STORES
         self._enabled_live = enabled_live
         self.timeout_seconds = timeout_seconds
+        self._brand_only = brand_only
 
     @property
     def is_enabled(self) -> bool:
@@ -213,7 +216,7 @@ class WooCommerceStoreConnector(BaseConnector):
         return collected
 
     async def search(self, intent: ParsedIntent, limit: int = 20) -> list[Product]:
-        if not self._enabled_live:
+        if not self._enabled_live or (self._brand_only and not intent.brand):
             return []
         if intent.include_sources and ProductSource.LOCAL_BRAND not in intent.include_sources:
             return []
