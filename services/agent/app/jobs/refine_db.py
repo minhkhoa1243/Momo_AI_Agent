@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 
 _NON_FASHION_JUNK_RE = re.compile(
     r"\b(?:"
-    r"khan giay|ve sinh giay|xit khu mui|bot giat|nuoc giat|moc treo|"
+    r"khan giay|ve sinh giay|xit khu mui|bot giat|nuoc giat|moc treo|moc quan ao|"
+    r"hop dung giay|ke giay|tu giay|lot giay|day giay|cay giu form|tui dung giay|binh xit|"
     r"tui giat|tui hut chan khong|thu cung|cho meo|ao cho cho|ao da cho|"
     r"op lung|cuong luc|cap sac|tai nghe|ban phim|chuot khong day"
     r")\b"

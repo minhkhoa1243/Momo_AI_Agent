@@ -277,6 +277,19 @@ def _foreground_mask(image: Image.Image) -> tuple[Image.Image, tuple[int, int, i
     size = width * height
     rgb_list = list(pixels(sample))
 
+    # If the center of the image is white/cream fabric (e.g. white shirt with dark collar/print),
+    # skip `_foreground_mask` so `_border_flood_mask` extracts the full white garment intact.
+    center_samples = [
+        rgb_list[y * width + x]
+        for y in range(int(height * 0.30), int(height * 0.70), max(1, height // 16))
+        for x in range(int(width * 0.30), int(width * 0.70), max(1, width // 16))
+    ]
+    center_light_ratio = sum(
+        1 for r, g, b in center_samples if min(r, g, b) >= 215 and (max(r, g, b) - min(r, g, b)) <= 26
+    ) / max(1, len(center_samples))
+    if center_light_ratio >= 0.35:
+        return None
+
     # Non-white garment on a bright white marketplace card with corner badges/frames.
     foreground = bytearray(int(min(rgb) < 222 or max(rgb) - min(rgb) > 28) for rgb in rgb_list)
     if foreground.count(0) < size * 0.24:
@@ -324,9 +337,9 @@ def _foreground_mask(image: Image.Image) -> tuple[Image.Image, tuple[int, int, i
 
     if not best:
         return None
-    # Guard against white shirts where only a small dark collar tag / chest print passed `min(rgb) < 222`:
-    # let `_border_flood_mask` extract the full white garment instead of cropping just the logo.
-    if best_dims[0] < width * 0.26 and best_dims[1] < height * 0.26:
+    # Guard against white shirts where only a dark collar / chest print passed `min(rgb) < 222`:
+    # let `_border_flood_mask` extract the full white garment instead of cropping just the collar/logo.
+    if (best_dims[0] < width * 0.35 and best_dims[1] < height * 0.35) or len(best) < size * 0.08:
         return None
 
     mask = bytearray(size)
@@ -554,11 +567,13 @@ def _title_has_skin_adjacent_color(title: str | None) -> bool:
 
 def _detect_human_model_skin(sample: Image.Image, slot_norm: str, title: str | None) -> bool:
     """
-    Detect visible human faces, necks, or hands in clothing cutouts (e.g. headshot blouse photos or
-    waist-down trousers with hands in pockets). Automatically skipped for skin-toned fabrics (beige/pink/tan).
+    Detect visible human faces, heads, necks, or hands in clothing cutouts (e.g. headshot blouse photos,
+    human model outerwear shots, or waist-down trousers with hands in pockets).
+    Even for skin-toned fabrics (beige/cream/tan), still catches protruding human heads above shoulders.
     """
-    if slot_norm not in _CLOTHING_SYMMETRIC_SLOTS or _title_has_skin_adjacent_color(title):
+    if slot_norm not in _CLOTHING_SYMMETRIC_SLOTS:
         return False
+    skin_adj_title = _title_has_skin_adjacent_color(title)
     w, h = sample.size
     px = sample.load()
     assert px is not None
@@ -569,6 +584,7 @@ def _detect_human_model_skin(sample: Image.Image, slot_norm: str, title: str | N
         x_start, x_end = int(w * 0.26), int(w * 0.74)
         opaque = 0
         skin = 0
+        dark_hair = 0
         for y in range(0, y_end):
             for x in range(x_start, x_end):
                 r, g, b, a = px[x, y]
@@ -576,9 +592,30 @@ def _detect_human_model_skin(sample: Image.Image, slot_norm: str, title: str | N
                     opaque += 1
                     if _is_skin_pixel(r, g, b):
                         skin += 1
-        return opaque >= 30 and (skin / opaque) >= 0.20
+                    elif r < 75 and g < 75 and b < 75:
+                        dark_hair += 1
+        if not skin_adj_title and opaque >= 30 and (skin / opaque) >= 0.20:
+            return True
+        # Even on beige/cream/khaki garments, detect a protruding human head above wider shoulders:
+        # narrow top-14% oval (< 40% width) + wide shoulders at 24..42% (>= 62% width) + skin + dark hair/features.
+        if opaque >= 30 and (skin / opaque) >= 0.14 and (dark_hair / opaque) >= 0.08:
+            top_xs = [x for y in range(0, max(4, int(h * 0.14))) for x in range(w) if px[x, y][3] >= 128]
+            sh_xs = [
+                x
+                for y in range(int(h * 0.24), max(int(h * 0.25), int(h * 0.42)))
+                for x in range(w)
+                if px[x, y][3] >= 128
+            ]
+            if top_xs and sh_xs:
+                top_span = (max(top_xs) - min(top_xs) + 1) / max(1, w)
+                sh_span = (max(sh_xs) - min(sh_xs) + 1) / max(1, w)
+                if top_span <= 0.40 and sh_span >= 0.62:
+                    return True
+        return False
 
     if slot_norm in {"bottoms", "bottom"}:
+        if skin_adj_title:
+            return False
         # Check upper 42% (waist, arms, hands in/by pockets) and lower 18% (bare ankles/legs)
         y_end = max(10, int(h * 0.42))
         opaque = 0
