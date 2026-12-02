@@ -189,13 +189,14 @@ class WooCommerceStoreConnector(BaseConnector):
             async with httpx.AsyncClient(timeout=self.timeout_seconds, follow_redirects=True) as client:
                 if store.brand_name == "FNOS":
                     try:
-                        resp = await client.get(url, params=params, headers=headers, timeout=self.timeout_seconds / 2)
-                        resp.raise_for_status()
-                        data = resp.json()
-                    except (httpx.HTTPError, ValueError):
+                        async with asyncio.timeout(self.timeout_seconds * 0.4):
+                            resp = await client.get(url, params=params, headers=headers)
+                            resp.raise_for_status()
+                            data = resp.json()
+                    except (TimeoutError, httpx.HTTPError, ValueError):
                         data = []
                     if not data or not isinstance(data, list):
-                        page = await client.get(f"{store.base_url}/shop/", timeout=self.timeout_seconds / 2)
+                        page = await client.get(f"{store.base_url}/shop/", timeout=self.timeout_seconds * 0.55)
                         page.raise_for_status()
                         data = _fnos_shop_items(page.text)
                 else:

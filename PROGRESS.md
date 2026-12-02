@@ -29,6 +29,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Codex · Gemini local và tìm đúng mẫu giày
+- **Đã làm** Khởi động lại MoMo local với key Gemini đã lưu, thêm Hí Store và lọc đúng Samba, Samba OG, Samba Golf. Áp dụng giới hạn ngân sách ngay khi đọc kết quả Google Search.
+- **File** `services/agent/app/connectors/{hi_store,woocommerce,gemini_web_search}.py`, `services/agent/app/{container.py,pipeline/ranking.py}`.
+- **Test** Build web bằng Webpack và kiểm tra tài nguyên CSS. Chat local trả lời bằng Gemini. Kiểm thử với FNOS, RVB, Adidas Samba, Samba OG, Samba Golf, giày Nike và quần đùi dưới 500.000đ.
+- **Còn dở / tiếp theo** Google Search qua Gemini trả HTTP 429 trong lượt thử. Bản sửa ở `fix/restore-official-brand-search`.
+
 ### 2026-12-02 · Codex · Tìm theo thương hiệu trên cloud
 - **Đã làm:** Giữ kho Supabase cho truy vấn chung và khôi phục gọi cửa hàng trực tiếp khi truy vấn có tên hãng. Truy vấn WooCommerce diện rộng trên cloud dùng Supabase vẫn theo cờ cấu hình.
 - **File:** `services/agent/app/{container.py,connectors/woocommerce.py}`, `services/agent/tests/test_brand_search.py`.

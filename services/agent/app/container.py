@@ -18,6 +18,7 @@ from app.connectors import (
     TikiPublicConnector,
     WooCommerceStoreConnector,
 )
+from app.connectors.hi_store import HiStoreConnector
 from app.connectors.rvb_store import RVBStoreConnector
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
 from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
@@ -104,10 +105,11 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         TikiPublicConnector(enabled=auto_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
         WooCommerceStoreConnector(
             enabled_live=cfg.enable_live_woocommerce or brand_shops_enabled,
-            timeout_seconds=max(cfg.source_timeout_seconds, 8.0),
+            timeout_seconds=max(cfg.source_timeout_seconds, 12.0),
             brand_only=not wide_woocommerce_search,
         ),
         RVBStoreConnector(enabled=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds),
+        HiStoreConnector(enabled=brand_shops_enabled, timeout_seconds=max(cfg.source_timeout_seconds, 9.0)),
         SerperShoppingConnector(
             api_key=cfg.serper_api_key,
             timeout_seconds=cfg.source_timeout_seconds,

@@ -7,6 +7,7 @@ import pytest
 
 from app import container as container_module
 from app.config import Settings
+from app.connectors.hi_store import HiStoreConnector
 from app.connectors.normalizers import classify_fashion_title
 from app.connectors.rvb_store import RVBStoreConnector
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
@@ -168,6 +169,70 @@ def test_brand_search_rejects_different_labeled_brand_even_if_title_mentions_req
 def test_brand_search_ignores_complementary_item_when_classifying_product():
     assert classify_fashion_title("THẢM THỂ DỤC ADIDAS (TẶNG KÈM TÚI ĐỰNG THẢM)") is None
     assert classify_fashion_title("Áo thun Adidas (tặng kèm túi vải)") == "tops"
+
+
+@pytest.mark.asyncio
+async def test_samba_query_excludes_golf_and_honors_an_explicit_og_variant():
+    template = get_demo_products()[0].model_copy(update={"brand": "Adidas", "category": "shoes"})
+    og = template.model_copy(update={"id": "og", "title": "Giày Adidas Samba OG"})
+    jane = template.model_copy(update={"id": "jane", "title": "Giày Adidas Samba Jane"})
+    golf = template.model_copy(update={"id": "golf", "title": "Giày Golf Nam Adidas Samba Spike-Less"})
+    gazelle = template.model_copy(update={"id": "gazelle", "title": "Giày Golf Adidas Gazelle Spike-Less"})
+    parser = IntentParser(LocalHeuristicProvider())
+    ranker = RankingEngine()
+
+    generic, _ = await parser.parse("giày Adidas Samba")
+    assert {p.id for p in ranker.rank([golf, jane, og], generic)} == {"jane", "og"}
+    exact, _ = await parser.parse("Adidas Samba OG")
+    assert [p.id for p in ranker.rank([golf, jane, og], exact)] == ["og"]
+    golf_intent, _ = await parser.parse("giày golf Adidas Samba")
+    assert [p.id for p in ranker.rank([golf, jane, og, gazelle], golf_intent)] == ["golf"]
+
+
+@pytest.mark.asyncio
+async def test_hi_store_reads_current_vnd_price_and_respects_budget_and_availability(monkeypatch):
+    def item(name, path, price, sold_out=False):
+        disabled = "disabled" if sold_out else ""
+        return f"""
+            <div class="item_product_main">
+              <form action="/cart/add"><button class="btn-cart" {disabled}>Tùy chọn</button></form>
+              <img src="//bizweb.dktcdn.net/giay.jpg" />
+              <h3 class="product-name"><a href="{path}">{name}</a></h3>
+              <div class="price-box">
+                <span class="compare-price">Giá gốc: 3.500.000₫</span>
+                <span class="compare-price3">Chỉ còn {price}₫</span>
+              </div>
+            </div>
+        """
+
+    def respond(request):
+        assert (request.url.host, request.url.path) == ("historesaigon.vn", "/search")
+        assert "samba" in request.url.params["q"].lower()
+        cards = [
+            item("11 - Giày Adidas Samba OG", "/giay-samba-og", "2.750.000"),
+            item("12 - Giày Adidas Samba Trắng", "/samba-trang", "3.100.000"),
+            item("13 - Giày Adidas Samba Đen", "/samba-den", "2.400.000", sold_out=True),
+            item("14 - Giày Nike Cortez", "/giay-cortez", "2.800.000"),
+        ]
+        return httpx.Response(
+            200, text=f'<section class="search-main"><div class="products-view-grid">{"".join(cards)}</div></section>'
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    connector = HiStoreConnector(enabled=True, timeout_seconds=2)
+    intent = ParsedIntent(raw_query="Adidas Samba", category="shoes", brand="Adidas", price_max=3_000_000)
+    [offer] = await connector.search(intent)
+    assert (offer.title, offer.brand, offer.price, offer.original_price) == (
+        "Giày Adidas Samba OG",
+        "Adidas",
+        2_750_000,
+        3_500_000,
+    )
+    assert offer.url == "https://historesaigon.vn/giay-samba-og"
+    assert offer.images == ["https://bizweb.dktcdn.net/giay.jpg"]
 
 
 @pytest.mark.asyncio
