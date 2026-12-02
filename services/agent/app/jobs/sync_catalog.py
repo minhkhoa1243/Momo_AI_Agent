@@ -50,6 +50,8 @@ async def run_sync(
     """
     settings = get_settings()
     repo = build_catalog_repository(settings)
+    if settings.app_env.strip().lower() in {"cloud", "production"} and repo.name != "supabase":
+        raise RuntimeError("Cloud catalog sync requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
     llm = build_llm_provider(settings)
     collected: list[Product] = []
 
@@ -121,6 +123,9 @@ async def run_sync(
         collected.extend(apify_items)
         logger.info("Loaded %d items from Apify Shopee dataset.", len(apify_items))
 
+    if not collected:
+        raise RuntimeError("Catalog sync fetched no products. Check the enabled sources and previous warnings.")
+
     # 1. Enrich with canonical context taxonomy + batched Gemini Flash tags (only untagged items)
     from app.connectors.context_enrichment import (
         build_contextual_embedding_text,
@@ -128,7 +133,7 @@ async def run_sync(
         enrich_products_with_gemini_batch,
     )
 
-    existing_products = await repo.get_products_by_ids([p.id for p in collected[:500]]) if collected else []
+    existing_products = await repo.get_products_by_ids([p.id for p in collected[:500]])
     existing_by_id = {p.id: p for p in existing_products}
     merged_collected: list[Product] = []
     for p in collected:
@@ -215,10 +220,11 @@ def main() -> None:
         or args.sync_yody
         or bool(args.serper_query)
         or bool(args.extract_url)
+        or bool(args.apify_shopee_dataset)
     )
     asyncio.run(
         run_sync(
-            include_demo=args.include_demo or not any_source,
+            include_demo=args.include_demo or (not any_source and get_settings().app_env.strip().lower() == "local"),
             sync_tiki=args.sync_tiki or all_pub,
             sync_local_brands=args.sync_local_brands or all_pub,
             sync_woocommerce=args.sync_woocommerce or all_pub,

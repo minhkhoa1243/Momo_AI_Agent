@@ -4,18 +4,38 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.connectors.base import BaseConnector
 from app.connectors.normalizers import classify_fashion_title, infer_category
+from app.connectors.search_query import build_live_product_query
+from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
 logger = logging.getLogger(__name__)
+
+_SHOPEE_BRAND_STORES = {"fnos": "416042653"}
+_SHOPEE_PRODUCT_PATH = re.compile(r"^(?:/product/(\d+)/(\d+)|/[^/]+-i\.(\d+)\.(\d+))/?$")
+
+
+def _shopee_listing_ids(link: str) -> tuple[str, str] | None:
+    try:
+        url = urlsplit(link)
+        if url.scheme != "https" or url.hostname not in {"shopee.vn", "www.shopee.vn"} or url.username is not None:
+            return None
+    except ValueError:
+        return None
+    match = _SHOPEE_PRODUCT_PATH.fullmatch(url.path)
+    if match is None:
+        return None
+    return (match[1], match[2]) if match[1] is not None else (match[3], match[4])
 
 
 class ShopeeAffiliateConnector(BaseConnector):
@@ -51,7 +71,8 @@ class ShopeeAffiliateConnector(BaseConnector):
         if ProductSource.SHOPEE in intent.exclude_sources:
             return []
 
-        keyword = " ".join(intent.keywords_vi[:3]) or intent.raw_query
+        keyword = build_live_product_query(intent, keyword_limit=2)
+        expected_shop = _SHOPEE_BRAND_STORES.get(normalize_vi(intent.brand or ""))
         query = """
         query ProductSearch($keyword: String, $limit: Int) {
           productOfferV2(keyword: $keyword, limit: $limit) {
@@ -79,8 +100,11 @@ class ShopeeAffiliateConnector(BaseConnector):
             resp = await client.post(self.ENDPOINT, content=payload, headers=headers)
             resp.raise_for_status()
             body = resp.json()
+        offers = (body.get("data") or {}).get("productOfferV2")
+        if body.get("errors") and offers is None:
+            raise RuntimeError("Shopee Affiliate rejected the product search")
 
-        nodes = (((body.get("data") or {}).get("productOfferV2") or {}).get("nodes")) or []
+        nodes = (offers or {}).get("nodes") or []
         now = datetime.now(UTC)
         products: list[Product] = []
         for n in nodes:
@@ -88,7 +112,10 @@ class ShopeeAffiliateConnector(BaseConnector):
             title = (n.get("productName") or "").strip()
             price = int(float(n.get("priceMin") or 0))
             category = classify_fashion_title(title)
+            link = str(n.get("productLink") or "").strip()
             if not ext_id or price <= 0 or not category or (intent.category and category != intent.category):
+                continue
+            if expected_shop and _shopee_listing_ids(link) != (expected_shop, ext_id):
                 continue
             products.append(
                 Product(
@@ -96,6 +123,7 @@ class ShopeeAffiliateConnector(BaseConnector):
                     source=ProductSource.SHOPEE,
                     external_id=ext_id,
                     title=title,
+                    brand=intent.brand if expected_shop else None,
                     category=category,
                     price=price,
                     rating=float(n.get("ratingStar")) if n.get("ratingStar") else None,
@@ -103,7 +131,7 @@ class ShopeeAffiliateConnector(BaseConnector):
                     sold_count=int(n.get("sales") or 0),
                     shop_name=n.get("shopName") or "Shopee Shop",
                     shop_badge="Shopee Mall" if n.get("shopType") == 1 else None,
-                    url=n.get("productLink") or "",
+                    url=link,
                     affiliate_url=n.get("offerLink"),
                     images=[n["imageUrl"]] if n.get("imageUrl") else [],
                     fetched_at=now,

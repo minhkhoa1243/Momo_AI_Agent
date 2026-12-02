@@ -90,10 +90,13 @@ class WooCommerceStoreConnector(BaseConnector):
         stores: list[WooCommerceStoreConfig] | None = None,
         enabled_live: bool = False,
         timeout_seconds: float = 8.0,
+        *,
+        brand_only: bool = False,
     ):
         self._stores = stores or DEFAULT_VN_WOOCOMMERCE_STORES
         self._enabled_live = enabled_live
         self.timeout_seconds = timeout_seconds
+        self._brand_only = brand_only
 
     @property
     def is_enabled(self) -> bool:
@@ -186,13 +189,14 @@ class WooCommerceStoreConnector(BaseConnector):
             async with httpx.AsyncClient(timeout=self.timeout_seconds, follow_redirects=True) as client:
                 if store.brand_name == "FNOS":
                     try:
-                        resp = await client.get(url, params=params, headers=headers, timeout=self.timeout_seconds / 2)
-                        resp.raise_for_status()
-                        data = resp.json()
-                    except (httpx.HTTPError, ValueError):
+                        async with asyncio.timeout(self.timeout_seconds * 0.4):
+                            resp = await client.get(url, params=params, headers=headers)
+                            resp.raise_for_status()
+                            data = resp.json()
+                    except (TimeoutError, httpx.HTTPError, ValueError):
                         data = []
                     if not data or not isinstance(data, list):
-                        page = await client.get(f"{store.base_url}/shop/", timeout=self.timeout_seconds / 2)
+                        page = await client.get(f"{store.base_url}/shop/", timeout=self.timeout_seconds * 0.55)
                         page.raise_for_status()
                         data = _fnos_shop_items(page.text)
                 else:
@@ -213,7 +217,7 @@ class WooCommerceStoreConnector(BaseConnector):
         return collected
 
     async def search(self, intent: ParsedIntent, limit: int = 20) -> list[Product]:
-        if not self._enabled_live:
+        if not self._enabled_live or (self._brand_only and not intent.brand):
             return []
         if intent.include_sources and ProductSource.LOCAL_BRAND not in intent.include_sources:
             return []

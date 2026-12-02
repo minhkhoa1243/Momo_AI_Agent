@@ -169,11 +169,21 @@ async def test_gemini_web_search_connector_grounds_urls_and_filters():
             },
             {
                 "title": "Áo Khoác Blocked Host",
-                "price_vnd": 250000,
+                "price_vnd": 290000,
                 "brand": "Blocked",
                 "shop_name": "Blocked",
                 "url": "ftp://example.test/not-http",
                 "category": "outerwear",
+            },
+            {
+                "title": "Áo Sơ Mi Oxford Cao Cấp",
+                "price_vnd": 355000,
+                "url": "https://example.test/products/outside-budget",
+            },
+            {
+                "title": "Áo Thun Basic",
+                "price_vnd": 220000,
+                "url": "https://example.test/products/below-budget",
             },
         ]
     }
@@ -196,7 +206,7 @@ async def test_gemini_web_search_connector_grounds_urls_and_filters():
     fake_client = SimpleNamespace(models=FakeModels())
     connector = GeminiWebSearchConnector(enabled=True, client=fake_client)
 
-    intent = ParsedIntent(raw_query="Hãy tìm cho tôi set áo quần tầm 300k", price_max=350000)
+    intent = ParsedIntent(raw_query="Hãy tìm cho tôi set áo quần tầm 300k", price_min=275000, price_max=350000)
     products = await connector.search(intent, limit=10)
 
     assert len(products) == 2

@@ -29,6 +29,35 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Codex · Hợp nhất các bản sửa tìm kiếm
+- **Đã làm** Đưa bốn commit của `fix/restore-official-brand-search` vào bản hợp nhất. Chuyển phần còn thiếu từ `7ff774a` về thông báo ngân sách, lọc màu và đồng bộ Supabase sang pipeline hiện tại.
+- **Test** 174 kiểm thử backend, 93 kiểm thử web và TypeScript đạt. Test Harness dùng cấu hình Ollama ngoại tuyến. ESLint có 12 cảnh báo hiện có. Workflow đồng bộ qua kiểm tra YAML.
+- **Còn dở / tiếp theo** Thẻ Shopee cần nguồn dữ liệu được cấu hình trên môi trường chạy. Cloud Catalog Sync cần thông tin kết nối Supabase trong GitHub Actions.
+
+### 2026-12-02 · Codex · FNOS trên Shopee
+- **Đã làm** Thêm nút đi thẳng tới gian hàng FNOS trên Shopee khi chat thiếu thẻ Shopee. Connector Affiliate đối chiếu mã gian hàng và mã sản phẩm trước khi gắn thương hiệu FNOS.
+- **File** `role-a-web/src/components/chat/message-list.tsx`, `services/agent/app/connectors/affiliate.py`, `services/agent/tests/test_brand_search.py`.
+- **Test** 40 kiểm thử backend liên quan và 93 kiểm thử web đạt. Build web thành công. Đã thử chat local và xác minh nút mở `https://shopee.vn/fnos.vn`.
+- **Còn dở / tiếp theo** Bản local chưa có thông tin truy cập Shopee Affiliate hoặc Serper. Google Search qua Gemini trả HTTP 429. Thẻ Shopee hiện được kiểm tra bằng dữ liệu giả lập.
+
+### 2026-12-02 · Codex · Phân loại váy và đầm
+- **Đã làm** Phân biệt “đầm” với “đậm” và “đám” trước khi bỏ dấu, giữ “váy” trong từ khóa và loại giày đã gắn nhãn sai khi xếp hạng.
+- **File** `services/agent/app/connectors/normalizers.py`, `services/agent/app/pipeline/{intent_parser,ranking}.py`, `services/agent/tests/test_ranking_and_compare.py`.
+- **Test** 31 kiểm thử liên quan đạt. Chat local trả váy cho câu trong ảnh. Trang tìm kiếm trả 21 mẫu, giá cao nhất 499.000đ.
+- **Còn dở / tiếp theo** Bản sửa ở `fix/restore-official-brand-search`.
+
+### 2026-12-02 · Codex · Gemini local và tìm đúng mẫu giày
+- **Đã làm** Khởi động lại MoMo local với key Gemini đã lưu, thêm Hí Store và lọc đúng Samba, Samba OG, Samba Golf. Áp dụng giới hạn ngân sách ngay khi đọc kết quả Google Search.
+- **File** `services/agent/app/connectors/{hi_store,woocommerce,gemini_web_search}.py`, `services/agent/app/{container.py,pipeline/ranking.py}`.
+- **Test** Build web bằng Webpack và kiểm tra tài nguyên CSS. Chat local trả lời bằng Gemini. Kiểm thử với FNOS, RVB, Adidas Samba, Samba OG, Samba Golf, giày Nike và quần đùi dưới 500.000đ.
+- **Còn dở / tiếp theo** Google Search qua Gemini trả HTTP 429 trong lượt thử. Bản sửa ở `fix/restore-official-brand-search`.
+
+### 2026-12-02 · Codex · Tìm theo thương hiệu trên cloud
+- **Đã làm:** Giữ kho Supabase cho truy vấn chung và khôi phục gọi cửa hàng trực tiếp khi truy vấn có tên hãng. Truy vấn WooCommerce diện rộng trên cloud dùng Supabase vẫn theo cờ cấu hình.
+- **File:** `services/agent/app/{container.py,connectors/woocommerce.py}`, `services/agent/tests/test_brand_search.py`.
+- **Test:** 164 test backend đạt, Ruff sạch. 93 test web và typecheck đạt. Kiểm tra nguồn thật thấy FNOS và RVB từ website hãng, Adidas từ Tiki và Supersports.
+- **Còn dở / tiếp theo:** Bản sửa ở `fix/restore-official-brand-search`. Render đang chạy `d1cc142`, nơi FNOS và RVB trả 0 kết quả. Tiki live và Google Search của Gemini báo lỗi trên Render trong lượt thử.
+
 ### 2026-12-02 · PhamMinhKhoa2550104 + Claude Code · Hướng dẫn sử dụng 1 trang A4
 - **Đã làm:** viết hướng dẫn sử dụng 1 trang A4 cho Ban giám khảo: link truy cập, khung tài khoản dùng thử (để trống), ghi chú đăng nhập, 7 tính năng theo từng bước. Tên nút lấy đúng từ `role-a-web/src/messages/vi.json`.
 - **File:** `document/03 - Hướng dẫn sử dụng MOMO.html` (bản nguồn), `document/03 - Hướng dẫn sử dụng MOMO.pdf`

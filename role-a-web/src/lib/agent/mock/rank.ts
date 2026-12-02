@@ -82,9 +82,13 @@ export function rank(intent: Intent, chips: Chip[], filters: Filters = {}, sort:
 
   let rel = select(used);
   if (!rel.length && used.color) {
-    used = { ...used, color: null };
-    relaxed.push(locale === "en" ? "dropped the color" : "bỏ điều kiện màu");
-    rel = select(used);
+    const otherColors = { ...used, color: null };
+    const alternatives = select(otherColors);
+    if (alternatives.length) {
+      used = otherColors;
+      rel = alternatives;
+      relaxed.push(locale === "en" ? "dropped the color" : "bỏ điều kiện màu");
+    }
   }
   const prices = rel.map((x) => x.p.price);
   const lo = Math.min(...prices);

@@ -156,6 +156,9 @@ _CATEGORY_GENERIC_TOKENS: frozenset[str] = frozenset(
         "so",
         "mua",
         "tim",
+        "budget",
+        "beautiful",
+        "pretty",
     }
 )
 
@@ -268,6 +271,15 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     if has_shorts_phrase(query) and not has_shorts_phrase(product.title):
         return 0.0
     padded_query = _pad_tokens(query)
+    if product.category == "shoes" and (intent.category == "shoes" or " samba " in padded_query):
+        padded_title = _pad_tokens(product.title)
+        if " samba " in padded_query and " samba " not in padded_title:
+            return 0.0
+        golf_shoe = any(cue in padded_title for cue in (" giay golf ", " golf shoe ", " golf shoes ", " samba golf "))
+        if golf_shoe != (" golf " in padded_query):
+            return 0.0
+        if " samba og " in padded_query and " samba og " not in padded_title:
+            return 0.0
     required_subtypes = [st for st in SUBTYPE_TOKENS if f" {st} " in padded_query]
     if required_subtypes:
         matches_any = any(
@@ -302,6 +314,8 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         token_set = {tok for kw in keywords for tok in kw.replace("giay the thao", "sneaker").split() if len(tok) >= 2}
         generic = _CATEGORY_GENERIC_TOKENS | {"brand", "local", "thuong", "hieu", "thoi", "trang"}
         generic |= set(_pad_tokens(intent.brand or "").split())
+        if intent.category != "shoes":
+            generic |= {"dep"}
         specific_tokens = [t for t in token_set if t not in generic]
         if specific_tokens:
             matched = sum(

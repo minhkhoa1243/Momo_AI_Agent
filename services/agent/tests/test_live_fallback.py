@@ -4,12 +4,14 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.connectors.base import BaseConnector
 from app.connectors.tiki import build_tiki_live_query
 from app.container import build_container
+from app.jobs import sync_catalog
 from app.main import create_app
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.providers.cache import InMemoryTTLCache
@@ -165,11 +167,16 @@ def test_search_and_chat_keep_budget_when_supplementing_sparse_catalog(tmp_path:
         assert search["relaxed_constraints"] == []
 
         orchestrator._search = ParallelSearchEngine([SparseCatalog()], InMemoryTTLCache())
-        chat = client.post("/v1/chat/stream", json={"message": query})
-        event = next(block for block in chat.text.split("\n\n") if block.startswith("event: products\n"))
+        chat = client.post("/v1/chat/stream", json={"message": "Tìm quần đùi màu đen dưới 500.000 đồng"})
+        blocks = chat.text.split("\n\n")
+        event = next(block for block in blocks if block.startswith("event: products\n"))
         products = json.loads(event.split("data: ", 1)[1])
         assert products["items"] == []
         assert products["relaxed_constraints"] == []
+        reply = "".join(
+            json.loads(block.split("data: ", 1)[1])["text"] for block in blocks if block.startswith("event: token\n")
+        )
+        assert "trong ngân sách" in reply
 
 
 def test_build_tiki_live_query_translates_english_intent():
@@ -198,3 +205,16 @@ def test_production_without_supabase_auto_enables_live_tiki(tmp_path: Path):
     container = build_container(cfg)
     enabled = [c.name for c in container.connectors if c.is_enabled]
     assert "tiki_live" in enabled
+
+
+def test_cloud_catalog_job_requires_supabase(tmp_path: Path, monkeypatch):
+    config = Settings(
+        _env_file=None,
+        app_env="cloud",
+        supabase_url="",
+        supabase_service_role_key="",
+        local_sqlite_path=str(tmp_path / "catalog.db"),
+    )
+    monkeypatch.setattr(sync_catalog, "get_settings", lambda: config)
+    with pytest.raises(RuntimeError, match="Cloud catalog sync requires SUPABASE_URL"):
+        asyncio.run(sync_catalog.run_sync(include_demo=False))

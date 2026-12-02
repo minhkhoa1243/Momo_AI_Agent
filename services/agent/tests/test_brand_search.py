@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
 import pytest
 
+from app import container as container_module
+from app.config import Settings
+from app.connectors.affiliate import ShopeeAffiliateConnector
+from app.connectors.hi_store import HiStoreConnector
 from app.connectors.normalizers import classify_fashion_title
 from app.connectors.rvb_store import RVBStoreConnector
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
@@ -169,6 +174,70 @@ def test_brand_search_ignores_complementary_item_when_classifying_product():
 
 
 @pytest.mark.asyncio
+async def test_samba_query_excludes_golf_and_honors_an_explicit_og_variant():
+    template = get_demo_products()[0].model_copy(update={"brand": "Adidas", "category": "shoes"})
+    og = template.model_copy(update={"id": "og", "title": "Giày Adidas Samba OG"})
+    jane = template.model_copy(update={"id": "jane", "title": "Giày Adidas Samba Jane"})
+    golf = template.model_copy(update={"id": "golf", "title": "Giày Golf Nam Adidas Samba Spike-Less"})
+    gazelle = template.model_copy(update={"id": "gazelle", "title": "Giày Golf Adidas Gazelle Spike-Less"})
+    parser = IntentParser(LocalHeuristicProvider())
+    ranker = RankingEngine()
+
+    generic, _ = await parser.parse("giày Adidas Samba")
+    assert {p.id for p in ranker.rank([golf, jane, og], generic)} == {"jane", "og"}
+    exact, _ = await parser.parse("Adidas Samba OG")
+    assert [p.id for p in ranker.rank([golf, jane, og], exact)] == ["og"]
+    golf_intent, _ = await parser.parse("giày golf Adidas Samba")
+    assert [p.id for p in ranker.rank([golf, jane, og, gazelle], golf_intent)] == ["golf"]
+
+
+@pytest.mark.asyncio
+async def test_hi_store_reads_current_vnd_price_and_respects_budget_and_availability(monkeypatch):
+    def item(name, path, price, sold_out=False):
+        disabled = "disabled" if sold_out else ""
+        return f"""
+            <div class="item_product_main">
+              <form action="/cart/add"><button class="btn-cart" {disabled}>Tùy chọn</button></form>
+              <img src="//bizweb.dktcdn.net/giay.jpg" />
+              <h3 class="product-name"><a href="{path}">{name}</a></h3>
+              <div class="price-box">
+                <span class="compare-price">Giá gốc: 3.500.000₫</span>
+                <span class="compare-price3">Chỉ còn {price}₫</span>
+              </div>
+            </div>
+        """
+
+    def respond(request):
+        assert (request.url.host, request.url.path) == ("historesaigon.vn", "/search")
+        assert "samba" in request.url.params["q"].lower()
+        cards = [
+            item("11 - Giày Adidas Samba OG", "/giay-samba-og", "2.750.000"),
+            item("12 - Giày Adidas Samba Trắng", "/samba-trang", "3.100.000"),
+            item("13 - Giày Adidas Samba Đen", "/samba-den", "2.400.000", sold_out=True),
+            item("14 - Giày Nike Cortez", "/giay-cortez", "2.800.000"),
+        ]
+        return httpx.Response(
+            200, text=f'<section class="search-main"><div class="products-view-grid">{"".join(cards)}</div></section>'
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    connector = HiStoreConnector(enabled=True, timeout_seconds=2)
+    intent = ParsedIntent(raw_query="Adidas Samba", category="shoes", brand="Adidas", price_max=3_000_000)
+    [offer] = await connector.search(intent)
+    assert (offer.title, offer.brand, offer.price, offer.original_price) == (
+        "Giày Adidas Samba OG",
+        "Adidas",
+        2_750_000,
+        3_500_000,
+    )
+    assert offer.url == "https://historesaigon.vn/giay-samba-og"
+    assert offer.images == ["https://bizweb.dktcdn.net/giay.jpg"]
+
+
+@pytest.mark.asyncio
 async def test_fnos_falls_back_to_public_storefront_when_api_is_unavailable(monkeypatch):
     def respond(request):
         if request.url.path.startswith("/wp-json/"):
@@ -200,3 +269,106 @@ async def test_fnos_falls_back_to_public_storefront_when_api_is_unavailable(monk
         450_000,
         ["https://fnos.vn/wp-content/uploads/hoodie.jpg"],
     )
+
+
+@pytest.mark.asyncio
+async def test_fnos_shopee_search_checks_seller_and_preserves_brand_without_title_prefix(monkeypatch):
+    item = {
+        "itemId": 123,
+        "productName": "Áo thun WASHED BASIC",
+        "priceMin": "490000",
+        "shopName": "FNOS",
+        "productLink": "https://shopee.vn/ao-thun-washed-basic-i.416042653.123",
+        "imageUrl": "https://down-vn.img.susercontent.com/file/fixture",
+    }
+
+    def respond(request):
+        assert request.url.host == "open-api.affiliate.shopee.vn"
+        assert "FNOS" in json.loads(request.content)["variables"]["keyword"]
+        unrelated = [
+            {**item, "itemId": 456, "productLink": "https://shopee.vn/product/111/456"},
+            {**item, "itemId": 789, "productLink": "https://shopee.vn.example.test/product/416042653/789"},
+            {**item, "itemId": 101, "productLink": "https://shopee.vn/product/416042653/13"},
+        ]
+        return httpx.Response(200, json={"data": {"productOfferV2": {"nodes": [item, *unrelated]}}})
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    connector = ShopeeAffiliateConnector(app_id="fixture-app", secret="fixture-secret")
+    intent = ParsedIntent(raw_query="FNOS", brand="FNOS", include_sources=[ProductSource.SHOPEE])
+    cards = RankingEngine().rank(await connector.search(intent), intent)
+    assert [(p.brand, p.source, p.price, p.url) for p in cards] == [
+        ("FNOS", ProductSource.SHOPEE, 490_000, item["productLink"])
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cloud_catalog_keeps_named_brand_search_without_querying_stores_for_generic_requests(
+    tmp_path, monkeypatch
+):
+    class IndexedCloudCatalog(LocalSQLiteCatalogRepo):
+        name = "supabase"
+
+    repo = IndexedCloudCatalog(tmp_path / "products.sqlite")
+    monkeypatch.setattr(container_module, "build_catalog_repository", lambda _: repo)
+    config = Settings(
+        _env_file=None,
+        app_env="production",
+        gemini_api_key="",
+        openai_api_key="",
+        enable_live_shopify=False,
+    )
+    calls: list[str] = []
+
+    def respond(request):
+        calls.append(request.url.host)
+        if request.url.host == "fnos.vn":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 25,
+                        "name": "FNOS Hoodie",
+                        "prices": {"price": "499000"},
+                        "permalink": "https://fnos.vn/san-pham/hoodie/",
+                        "is_in_stock": True,
+                    }
+                ],
+            )
+        if request.url.host == "rvb.vn":
+            return httpx.Response(
+                200,
+                text='<a class="st" href="/product/ao-rvb"><span class="st__name">Áo RVB T-Shirt</span>'
+                '<span class="st__price">450.000 VND</span></a>',
+            )
+        assert request.url.host == "devotus.vn"
+        return httpx.Response(
+            200,
+            json={
+                "products": [
+                    {
+                        "id": 55,
+                        "title": "Devotus Jacket",
+                        "handle": "jacket",
+                        "variants": [{"price": "499000", "available": True}],
+                    }
+                ]
+            },
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    engine = container_module.build_container(config).search_engine
+    generic = ParsedIntent(raw_query="Áo khoác", include_sources=[ProductSource.LOCAL_BRAND])
+    assert (await engine.search(generic, all_sources=True)).products == []
+    assert calls == []
+    stores = {"FNOS": "fnos.vn", "RVB": "rvb.vn", "Devotus": "devotus.vn"}
+    for brand in stores:
+        intent = generic.model_copy(update={"raw_query": brand, "brand": brand})
+        [card] = (await engine.search(intent, all_sources=True)).products
+        assert card.brand == brand
+    assert calls == list(stores.values())

@@ -344,8 +344,9 @@ class GeminiWebSearchConnector(BaseConnector):
             price = _parse_vnd_price(item.get("price_vnd") or item.get("price"))
             if price <= 0:
                 continue
-            # Keep soft budget alignment (within 1.5x max budget) so results stay practical.
-            if intent.price_max and price > int(intent.price_max * 1.5):
+            if intent.price_min is not None and price < intent.price_min:
+                continue
+            if intent.price_max is not None and price > intent.price_max:
                 continue
 
             orig_price = _parse_vnd_price(item.get("original_price_vnd") or item.get("original_price"))
