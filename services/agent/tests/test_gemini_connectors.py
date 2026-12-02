@@ -241,3 +241,41 @@ def test_container_wiring_offline_vs_gemini_enabled(tmp_path):
     online_names = [c.name for c in online_container.connectors]
     assert "gemini_db" in online_names
     assert any(c.name == "gemini_web_search" for c in online_container.search_engine._fallback_connectors)
+
+
+@pytest.mark.asyncio
+async def test_agentic_extractor_gemini_url_context_native():
+    from app.connectors.agentic_extractor import AgenticWebExtractor, _LLMExtractedSchema
+    from app.providers.llm import GeminiProvider
+
+    seen_configs: list[object] = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            seen_configs.append(kwargs["config"])
+            return SimpleNamespace(
+                parsed=_LLMExtractedSchema(
+                    title="Áo Khoác Bomber Gió Nam Coolmate",
+                    brand="Coolmate",
+                    category="outerwear",
+                    price=449000,
+                    shop_name="Coolmate Official",
+                    color="olive",
+                    material="polyester",
+                    gender="male",
+                    sizes=["M", "L", "XL"],
+                ),
+                text="",
+            )
+
+    fake_gemini = GeminiProvider.__new__(GeminiProvider)
+    fake_gemini._client = SimpleNamespace(models=FakeModels())
+    fake_gemini._model = "gemini-3.5-flash-lite"
+
+    extractor = AgenticWebExtractor(llm=fake_gemini, enable_crawl4ai=False)
+    extracted = await extractor.extract_via_gemini_url_context("https://example.test/coolmate-bomber")
+    assert extracted is not None
+    assert extracted.extraction_engine == "gemini_url_context"
+    assert extracted.price == 449000
+    assert extracted.brand == "Coolmate"
+    assert seen_configs and getattr(seen_configs[0], "tools", None) is not None

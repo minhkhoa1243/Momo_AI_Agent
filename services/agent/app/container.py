@@ -159,6 +159,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         tiki_live=tiki_live_tool,
         extractor=extractor,
         outfit_tools=outfit_tools,
+        thinking_level=cfg.gemini_thinking_level,
         enabled=cfg.enable_agent_runtime,
         max_steps=cfg.agent_max_steps,
         total_timeout_seconds=cfg.agent_timeout_seconds,

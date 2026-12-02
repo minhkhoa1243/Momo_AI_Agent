@@ -28,6 +28,8 @@ async def health(request: Request) -> dict[str, Any]:
         "llm_mode": container.settings.normalized_llm_mode,
         "gemini_enabled": container.settings.uses_gemini,
         "gemini_model": container.settings.gemini_model,
+        "gemini_thinking_level": container.settings.gemini_thinking_level,
+        "gemini_url_context_enabled": container.settings.uses_gemini,
         "openai_enabled": container.settings.uses_openai,
         "embedding_backend": container.llm.embedding_backend,
         "agent_runtime_enabled": bool(agent_rt is not None and agent_rt.is_enabled),

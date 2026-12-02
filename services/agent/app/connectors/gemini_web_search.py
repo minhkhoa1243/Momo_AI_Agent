@@ -9,6 +9,8 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+from pydantic import BaseModel, Field
+
 from app.connectors.base import BaseConnector
 from app.connectors.gemini_db import is_unrequested_intimate_or_swim
 from app.connectors.normalizers import (
@@ -149,10 +151,27 @@ def _match_grounding_url(title: str, shop: str, chunks: list[tuple[str, str]]) -
     return best_url
 
 
+class _WebSearchItem(BaseModel):
+    title: str
+    price_vnd: int = 0
+    original_price_vnd: int | None = None
+    brand: str | None = None
+    shop_name: str | None = None
+    url: str = ""
+    image_url: str | None = None
+    category: str | None = None
+    color: str | None = None
+    gender: str | None = None
+
+
+class _WebSearchResponse(BaseModel):
+    products: list[_WebSearchItem] = Field(default_factory=list)
+
+
 class GeminiWebSearchConnector(BaseConnector):
     """
     Live web fashion product search connector using Gemini API with Google Search Grounding
-    (`types.Tool(google_search=types.GoogleSearch())`).
+    (`types.Tool(google_search=types.GoogleSearch())`) combined with Structured Outputs.
 
     Searches real Vietnamese & global fashion retailers directly on the web when the indexed
     database has sparse matches or cannot satisfy descriptive/multi-item queries.
@@ -173,6 +192,7 @@ class GeminiWebSearchConnector(BaseConnector):
         self._enabled = enabled
         self.timeout_seconds = timeout_seconds
         self._client = client
+        self.last_error: str | None = None
 
     @property
     def is_enabled(self) -> bool:
@@ -234,6 +254,8 @@ class GeminiWebSearchConnector(BaseConnector):
         client = self._get_client()
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],
+            response_mime_type="application/json",
+            response_schema=_WebSearchResponse,
             temperature=0.2,
         )
         return client.models.generate_content(
@@ -248,18 +270,21 @@ class GeminiWebSearchConnector(BaseConnector):
         intent: ParsedIntent,
         limit: int,
     ) -> list[Product]:
-        text = str(getattr(response, "text", "") or "").strip()
-        if not text:
-            return []
-
-        payload = _extract_json_array_or_object(text)
-        raw_items: list[Any]
-        if isinstance(payload, dict) and isinstance(payload.get("products"), list):
-            raw_items = payload["products"]
-        elif isinstance(payload, list):
-            raw_items = payload
+        raw_items: list[Any] = []
+        parsed = getattr(response, "parsed", None)
+        if isinstance(parsed, _WebSearchResponse):
+            raw_items = [it.model_dump() for it in parsed.products]
         else:
-            return []
+            text = str(getattr(response, "text", "") or "").strip()
+            if not text:
+                return []
+            payload = _extract_json_array_or_object(text)
+            if isinstance(payload, dict) and isinstance(payload.get("products"), list):
+                raw_items = payload["products"]
+            elif isinstance(payload, list):
+                raw_items = payload
+            else:
+                return []
 
         grounding_chunks = _extract_grounding_chunks(response)
         results: list[Product] = []

@@ -392,9 +392,117 @@ class AgenticWebExtractor:
             extraction_engine=f"{engine}+llm",
         )
 
+    def _resolve_gemini_provider(self) -> Any | None:
+        from app.providers.llm import (
+            EmbeddingOverrideProvider,
+            FallbackCloudLLMRouter,
+            GeminiProvider,
+            HybridLLMRouter,
+        )
+
+        llm = self._llm
+        if isinstance(llm, GeminiProvider):
+            return llm
+        if isinstance(llm, EmbeddingOverrideProvider):
+            return llm.chat if isinstance(llm.chat, GeminiProvider) else None
+        if isinstance(llm, FallbackCloudLLMRouter):
+            if isinstance(llm.primary, GeminiProvider):
+                return llm.primary
+            if isinstance(llm.fallback, GeminiProvider):
+                return llm.fallback
+        if isinstance(llm, HybridLLMRouter) and isinstance(llm.cloud, GeminiProvider):
+            return llm.cloud
+        return None
+
+    async def extract_via_gemini_url_context(self, safe_url: str) -> ExtractedProduct | None:
+        """
+        Use Gemini API native URL Context tool (`types.Tool(url_context=types.UrlContext())`)
+        combined with Structured Outputs (free on Gemini 3.5 Flash-Lite) to read JS-heavy
+        or protected product pages directly without headless Chromium.
+        """
+        gemini = self._resolve_gemini_provider()
+        if gemini is None:
+            return None
+        from google.genai import types
+
+        prompt = (
+            f"Read this fashion product page URL and extract the exact product metadata:\n{safe_url}\n"
+            "Return valid JSON matching the schema. Do not invent prices or attributes not on the page."
+        )
+
+        def _call():
+            config = types.GenerateContentConfig(
+                system_instruction=EXTRACTOR_SYSTEM_PROMPT,
+                tools=[types.Tool(url_context=types.UrlContext())],
+                response_mime_type="application/json",
+                response_schema=_LLMExtractedSchema,
+                temperature=0.0,
+            )
+            return gemini._client.models.generate_content(
+                model=gemini._model,
+                contents=prompt,
+                config=config,
+            )
+
+        try:
+            response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=min(self._timeout, 12.0))
+            parsed = getattr(response, "parsed", None)
+            if not isinstance(parsed, _LLMExtractedSchema):
+                raw_text = str(getattr(response, "text", "") or "").strip()
+                if not raw_text:
+                    return None
+                parsed = _LLMExtractedSchema.model_validate_json(raw_text)
+            if not parsed.title or len(parsed.title.strip()) < 3:
+                return None
+
+            domain = urlparse(safe_url).netloc.replace("www.", "")
+            default_shop = domain.split(".")[0].capitalize() if domain else "Local Brand"
+            return ExtractedProduct(
+                url=safe_url,
+                title=parsed.title.strip(),
+                brand=parsed.brand,
+                category=parsed.category or infer_category(parsed.title),
+                price=max(0, parsed.price),
+                original_price=parsed.original_price,
+                shop_name=parsed.shop_name or parsed.brand or default_shop,
+                images=[],
+                color=normalize_color(parsed.color) or infer_color(parsed.title),
+                material=parsed.material or infer_material(parsed.title),
+                fit=parsed.fit,
+                gender=parsed.gender or infer_gender(parsed.title),
+                sizes=parsed.sizes,
+                size_chart=parsed.size_chart,
+                extraction_engine="gemini_url_context",
+            )
+        except Exception as exc:
+            logger.debug("Gemini URL Context extraction skipped for %s (%s); falling back to HTTP.", safe_url, exc)
+            return None
+
     async def extract_url(self, url: str) -> ExtractedProduct:
-        html, markdown, engine = await self._fetch_html_and_markdown(url)
-        return await self.extract_from_html(url=url, html=html, engine=engine, markdown_override=markdown)
+        safe_url = await validate_public_http_url(url)
+        try:
+            html, markdown, engine = await self._fetch_html_and_markdown(safe_url)
+            extracted = await self.extract_from_html(url=safe_url, html=html, engine=engine, markdown_override=markdown)
+            # If HTTP returned a thin JS shell with 0 price, enrich with Gemini native URL Context
+            if extracted.price == 0:
+                ctx_extracted = await self.extract_via_gemini_url_context(safe_url)
+                if ctx_extracted is not None and ctx_extracted.price > 0:
+                    if not ctx_extracted.images and extracted.images:
+                        ctx_extracted.images = extracted.images
+                    return ctx_extracted
+            return extracted
+        except UnsafeURLError:
+            raise
+        except Exception as exc:
+            ctx_extracted = await self.extract_via_gemini_url_context(safe_url)
+            if ctx_extracted is not None:
+                return ctx_extracted
+            raise exc
+
+    async def extract_product(self, url: str) -> Product | None:
+        """Convenience helper returning a canonical Product for MomoAgentRuntime tool execution."""
+        extracted = await self.extract_url(url)
+        return self.to_canonical_product(extracted)
 
     @staticmethod
     def to_canonical_product(extracted: ExtractedProduct) -> Product:

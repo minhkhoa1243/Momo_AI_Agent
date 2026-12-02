@@ -366,12 +366,14 @@ class MomoAgentRuntime:
         extractor: AgenticWebExtractor | None = None,
         outfit_tools: OutfitToolsService | None = None,
         gemini_provider: GeminiProvider | None = None,
+        thinking_level: str = "low",
         enabled: bool = True,
         max_steps: int = 4,
         total_timeout_seconds: float = 22.0,
     ):
         self._llm = llm
         self._gemini_provider = gemini_provider or _resolve_gemini_provider(llm)
+        self._thinking_level = (thinking_level or "low").strip().lower()
         self._repo = repo
         self._ranking = ranking_engine
         self._obs = observability
@@ -851,9 +853,17 @@ class MomoAgentRuntime:
                 break
 
             allow_tools = step_num < self._max_steps
+            thinking_cfg = None
+            if self._thinking_level in {"minimal", "low", "medium", "high"} and hasattr(types, "ThinkingConfig"):
+                try:
+                    level_enum = getattr(types.ThinkingLevel, self._thinking_level.upper(), self._thinking_level)
+                    thinking_cfg = types.ThinkingConfig(thinking_level=level_enum)
+                except Exception:
+                    thinking_cfg = None
             config = types.GenerateContentConfig(
                 system_instruction=GEMINI_NATIVE_AGENT_PROMPT,
                 tools=[tool_bundle] if allow_tools else None,
+                thinking_config=thinking_cfg,
                 temperature=0.2,
             )
 
@@ -1108,6 +1118,7 @@ class MomoAgentRuntime:
             "pipeline_mode": "gemini_native_fc" if self.uses_native_gemini_fc else "structured_agent",
             "llm_provider": self._llm.name,
             "gemini_model": getattr(self._gemini_provider, "_model", None),
+            "thinking_level": self._thinking_level if self.uses_native_gemini_fc else None,
             "fallback_reason": None,
             "latency_ms": latency_ms,
             "result_count": len(cards),

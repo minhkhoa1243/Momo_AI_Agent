@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # Gemini API (google-genai)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    # Gemini 3 Thinking level for agentic reasoning (minimal | low | medium | high) — free on Free Tier
+    gemini_thinking_level: str = "low"
     # Review #5: text-embedding-004 is deprecated; use gemini-embedding-001 with MRL 768 dims.
     gemini_embedding_model: str = "gemini-embedding-001"
     gemini_embedding_dimensions: int = 768
