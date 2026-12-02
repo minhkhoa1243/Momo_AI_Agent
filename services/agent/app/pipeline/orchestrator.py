@@ -207,14 +207,15 @@ class AgentOrchestrator:
                     include_sources=req.sources or filters.include_sources,
                     exclude_sources=filters.exclude_sources,
                 )
-                result = await self._execute_search_with_relaxation(intent, group_by_product=False)
+                products, relaxed, failed = await self._execute_search_with_relaxation(intent, group_by_product=False)
+                result = (item.matching_products(products), relaxed, failed)
                 if not brand or result[0]:
                     return intent, result, None
                 fallback_intent = intent.model_copy(update={"brand": None})
                 alternatives, relaxed, failed = await self._execute_search_with_relaxation(
                     fallback_intent, group_by_product=False
                 )
-                return fallback_intent, (alternatives, relaxed, [*result[2], *failed]), brand
+                return fallback_intent, (item.matching_products(alternatives), relaxed, [*result[2], *failed]), brand
 
             found = await asyncio.gather(*(find(item) for item in photo.items))
             if len(found) == 1:

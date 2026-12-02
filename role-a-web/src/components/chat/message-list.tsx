@@ -121,7 +121,7 @@ function AssistantMessage({
               <Loader2 className="size-3 animate-spin" /> {tc("reordering")}
             </p>
           )}
-          <div className={`scroll-thin -mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 transition-opacity sm:-mx-4 sm:px-4 ${reordering ? "opacity-60" : ""}`}>
+          <div className={`scroll-thin chat-product-carousel -mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 transition-opacity sm:-mx-4 sm:px-4 ${reordering ? "opacity-60" : ""}`}>
             {products.items.map((p) => (
               <ProductCard key={p.id} p={p} compare={compareFor(p, products.priceCompare)} className="snap-start" />
             ))}

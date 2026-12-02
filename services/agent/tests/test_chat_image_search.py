@@ -96,14 +96,16 @@ async def test_chat_photo_searches_readable_devotus_brand_before_alternatives(ha
     matched = template.model_copy(
         update={
             "id": "devotus",
-            "title": "Quần short denim Devotus",
+            "title": "RIPPLE JEAN - BLUE",
             "category": "bottoms",
             "brand": "Devotus",
             "price": 400_000,
             "images": ["https://example.test/brand.jpg"],
         }
     )
-    other = matched.model_copy(update={"id": "other", "title": "Quần short denim Hades", "brand": "Hades"})
+    other = matched.model_copy(update={"id": "other", "title": "Quần dài jean Hades", "brand": "Hades"})
+    shorts = matched.model_copy(update={"id": "shorts", "title": "BASIC SHORT JEANS"})
+    other_devotus = matched.model_copy(update={"id": "jeans", "title": "Baggy washed jeans Devotus"})
     calls = []
 
     class BrandedVision(VisionLLM):
@@ -112,11 +114,13 @@ async def test_chat_photo_searches_readable_devotus_brand_before_alternatives(ha
                 items=[
                     {
                         "category": "bottoms",
-                        "keyword": "quần short denim",
-                        "label": "quần short denim",
+                        "keyword": "quần jean",
+                        "label": "quần jean ống rộng",
                         "color": "blue",
                         "brand": "DEVOTUS",
                         "brand_evidence": "readable_text",
+                        "bottom_length": "full_length",
+                        "listed_name": "RIPPLE JEAN - BLUE",
                     }
                 ]
             ), TokenUsage()
@@ -125,12 +129,12 @@ async def test_chat_photo_searches_readable_devotus_brand_before_alternatives(ha
         async def search(self, intent, **kwargs):
             calls.append(intent.brand)
             assert intent.price_max == 500_000
-            products = [other, matched] if has_brand_match else [other]
+            products = [other, other_devotus, shorts, matched] if has_brand_match else [other, shorts]
             return ParallelSearchResult(products=products, failed_sources=[], cache_hit=False)
 
     req = ChatStreamRequest(message="Tìm món trong ảnh dưới 500k", image_data=_photo())
     events = dict([_event(chunk) async for chunk in _service(Search(), BrandedVision()).stream_chat(req)])
     assert calls[0] == "Devotus"
-    assert [p["id"] for p in events["products"]["items"]] == ["devotus" if has_brand_match else "other"]
+    assert [p["id"] for p in events["products"]["items"]] == (["devotus", "jeans"] if has_brand_match else ["other"])
     if not has_brand_match:
         assert calls[-1] is None and "Chưa tìm được món đúng hãng Devotus" in events["token"]["text"]
