@@ -197,7 +197,7 @@ class StudioGeneration:
             json.dumps(
                 [
                     IMAGE_VERSION,
-                    self.settings.gemini_image_model,
+                    self.settings.effective_image_model,
                     [
                         (ref.slot, ref.title, hashlib.sha256(data).hexdigest())
                         for ref, data in zip(references, pictures, strict=True)
@@ -311,7 +311,14 @@ class StudioGeneration:
             status = getattr(exc, "code", None)
             if isinstance(exc, httpx.HTTPStatusError):
                 status = exc.response.status_code
-            log.warning("Studio AI %s failed at %s (%s, %s)", job.id, job.stage, type(exc).__name__, status)
+            log.warning(
+                "Studio AI %s failed at %s (%s, status=%s): %s",
+                job.id,
+                job.stage,
+                type(exc).__name__,
+                status,
+                str(exc)[:300],
+            )
             if isinstance(exc, MeshyTaskFailed):
                 await self.store.release(task_key)
             if job.photo_url:

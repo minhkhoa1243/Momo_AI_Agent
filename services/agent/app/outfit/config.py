@@ -84,10 +84,12 @@ class OutfitSettings(BaseSettings):
 
     @property
     def all_vertex_api_keys(self) -> list[str]:
-        """Dedicated Google Cloud Vertex AI Express keys ($300 free credits) for premium vision/image features."""
-        from app.providers.api_keys import parse_api_keys
+        """Dedicated Google Cloud Vertex AI Express keys ($300 free credits) — detects AQ.* keys in any Google env var."""
+        from app.providers.api_keys import is_vertex_express_key, parse_api_keys
 
-        return parse_api_keys(self.vertex_api_key, self.vertex_api_keys, env_prefixes=("VERTEX_API_KEY",))
+        explicit = parse_api_keys(self.vertex_api_key, self.vertex_api_keys, env_prefixes=("VERTEX_API_KEY",))
+        detected = [k for k in self.all_google_api_keys if is_vertex_express_key(k)]
+        return parse_api_keys(explicit, detected)
 
     @property
     def all_google_api_keys(self) -> list[str]:
@@ -106,7 +108,7 @@ class OutfitSettings(BaseSettings):
 
     @property
     def effective_image_model(self) -> str:
-        """Return configured image model, or auto-enable gemini-3.1-flash-image when Vertex credits key is set."""
+        """Return configured image model, or auto-enable gemini-3.1-flash-image when any Vertex key is present."""
         if self.gemini_image_model.strip():
             return self.gemini_image_model.strip()
         if self.all_vertex_api_keys and not self.disable_gemini_api:

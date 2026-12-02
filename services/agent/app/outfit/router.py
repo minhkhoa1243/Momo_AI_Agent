@@ -290,7 +290,7 @@ async def studio_ai(req: StudioRequest, request: Request, c: OutfitContainer = D
             request,
             "outfit_studio_ai",
             {
-                "pipeline_mode": job.provider or "studio_ai_start",
+                "pipeline_mode": c.settings.effective_image_model or "studio_ai_start",
                 "latency_ms": latency_ms,
                 "result_count": 1,
                 "steps": [
