@@ -40,29 +40,75 @@ async def run_prebake(
     repo = b_container.repo
     svc = o_container.product_cutout
 
-    per_cat = max(10, (limit // max(1, len(categories))) + 10)
     candidates: list[Product] = []
     seen_ids: set[str] = set()
-    for cat in categories:
-        rows = await repo.query_structured(category=cat, sort_by="sold_desc", limit=per_cat)
-        for prod in rows:
-            if prod.id in seen_ids or is_placeholder_product(prod):
-                continue
-            attrs = prod.attributes or {}
-            if not force:
-                if is_current_cutout_url(attrs.get("cutout_url")):
+
+    if hasattr(repo, "_client"):
+        # Paginate all rows from Supabase, prioritizing existing & best-selling items first
+        from app.jobs.refine_db import _row_to_product
+
+        offset = 0
+        cat_set = set(categories)
+        while len(candidates) < limit:
+            res = await asyncio.to_thread(
+                lambda off=offset: (
+                    repo._client.table("products")
+                    .select(
+                        "id,source,external_id,title,brand,category,attributes,price,original_price,"
+                        "currency,rating,rating_count,sold_count,shop_name,shop_badge,url,images"
+                    )
+                    .order("sold_count", desc=True)
+                    .order("fetched_at", desc=False)
+                    .range(off, off + 499)
+                    .execute()
+                )
+            )
+            batch = res.data or []
+            if not batch:
+                break
+            for row in batch:
+                if row.get("category") not in cat_set:
                     continue
-                if attrs.get("cutout_version") == "v4" and attrs.get("studio_ready") is False:
+                prod = _row_to_product(row)
+                if prod.id in seen_ids or is_placeholder_product(prod):
                     continue
-            seen_ids.add(prod.id)
-            candidates.append(prod)
+                attrs = prod.attributes or {}
+                if not force:
+                    if is_current_cutout_url(attrs.get("cutout_url")):
+                        continue
+                    if attrs.get("cutout_version") == "v4" and attrs.get("studio_ready") is False:
+                        continue
+                seen_ids.add(prod.id)
+                candidates.append(prod)
+                if len(candidates) >= limit:
+                    break
+            if len(batch) < 500:
+                break
+            offset += 500
+    else:
+        per_cat = max(10, (limit // max(1, len(categories))) + 10)
+        for cat in categories:
+            rows = await repo.query_structured(category=cat, sort_by="sold_desc", limit=per_cat)
+            for prod in rows:
+                if prod.id in seen_ids or is_placeholder_product(prod):
+                    continue
+                attrs = prod.attributes or {}
+                if not force:
+                    if is_current_cutout_url(attrs.get("cutout_url")):
+                        continue
+                    if attrs.get("cutout_version") == "v4" and attrs.get("studio_ready") is False:
+                        continue
+                seen_ids.add(prod.id)
+                candidates.append(prod)
+                if len(candidates) >= limit:
+                    break
             if len(candidates) >= limit:
                 break
-        if len(candidates) >= limit:
-            break
 
+    logger.info("Found %d unchecked products to scan for Style Studio.", len(candidates))
     stats = {"processed": 0, "ok": 0, "rejected": 0, "failed": 0}
     sem = asyncio.Semaphore(max(1, min(concurrency, 12)))
+    db_lock = asyncio.Lock()
 
     async def _process(prod: Product) -> None:
         async with sem:
@@ -77,25 +123,28 @@ async def run_prebake(
                         candidate_urls=prod.images[1:4],
                         slot=prod.category,
                         title=prod.title,
-                        product_id=prod.id,
+                        product_id=None,
                         fast_only=not use_ai,
                     ),
                     timeout=20.0 if use_ai else 8.0,
                 )
-                if outcome.image_url:
-                    await svc._persist_product_cutout(
-                        prod.id,
-                        outcome.image_url,
-                        outcome.render_as_pair,
-                        studio_ready=True,
-                    )
-                    stats["ok"] += 1
-                else:
-                    await svc._persist_product_cutout(prod.id, None, None, studio_ready=False)
-                    stats["rejected"] += 1
+                async with db_lock:
+                    if outcome.image_url:
+                        await svc._persist_product_cutout(
+                            prod.id,
+                            outcome.image_url,
+                            outcome.render_as_pair,
+                            studio_ready=True,
+                        )
+                        stats["ok"] += 1
+                    else:
+                        await svc._persist_product_cutout(prod.id, None, None, studio_ready=False)
+                        stats["rejected"] += 1
             except Exception as exc:
                 logger.debug("Pre-bake failed for %s: %s", prod.id, exc)
                 stats["failed"] += 1
+            if stats["processed"] % 100 == 0:
+                logger.info("Pre-bake progress: %s / %d", stats, len(candidates))
 
     await asyncio.gather(*(_process(p) for p in candidates))
     logger.info("Pre-bake complete: %s", stats)

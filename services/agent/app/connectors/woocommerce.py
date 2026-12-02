@@ -64,6 +64,7 @@ DEFAULT_VN_WOOCOMMERCE_STORES: list[WooCommerceStoreConfig] = [
     WooCommerceStoreConfig("FNOS", "https://fnos.vn", default_style="street"),
     WooCommerceStoreConfig("LaForce", "https://laforce.vn", default_gender="male", default_style="formal"),
     WooCommerceStoreConfig("Gento", "https://gento.vn", default_gender="male", default_style="smart_casual"),
+    WooCommerceStoreConfig("Lados", "https://lados.vn", default_gender="male", default_style="casual"),
 ]
 
 

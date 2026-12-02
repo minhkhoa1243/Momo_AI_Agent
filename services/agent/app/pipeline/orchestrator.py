@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.connectors.normalizers import infer_gender, normalize_color, normalize_product_images
-from app.pipeline.agent_runtime import MomoAgentRuntime
+from app.pipeline.agent_runtime import MomoAgentRuntime, classify_turn_mode
 from app.pipeline.image_search import PhotoGarment, identify_photo
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
@@ -18,6 +18,7 @@ from app.pipeline.parallel_search import ParallelSearchEngine, ParallelSearchRes
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.product_rag import ProductRAG
 from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources
+from app.providers.api_budget import ApiBudgetGovernor
 from app.providers.database import CatalogRepository, normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
 from app.providers.observability import ObservabilityService
@@ -96,6 +97,7 @@ class AgentOrchestrator:
         observability: ObservabilityService,
         agent_runtime: MomoAgentRuntime | None = None,
         outfit_tools: OutfitToolsService | None = None,
+        api_budget: ApiBudgetGovernor | None = None,
     ):
         self._intent_parser = intent_parser
         self._search = search_engine
@@ -106,6 +108,7 @@ class AgentOrchestrator:
         self._obs = observability
         self._agent_runtime = agent_runtime
         self._outfit_tools = outfit_tools or OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
+        self._api_budget = api_budget
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     async def _execute_search_with_relaxation(
@@ -116,6 +119,7 @@ class AgentOrchestrator:
         *,
         all_sources: bool = True,
         search_meta: dict[str, Any] | None = None,
+        session_key: str = "anon",
     ) -> tuple[list[ProductCard], list[str], list[str]]:
         """Search and rank valid offers, keeping price bounds fixed on every pass."""
 
@@ -125,6 +129,8 @@ class AgentOrchestrator:
             result = await self._search.search(
                 search_intent,
                 all_sources=all_sources,
+                strategy="auto",
+                session_key=session_key,
             )
             rank_diag: dict[str, Any] = {}
             ranked = self._ranking.rank(result.products, search_intent, sort_by=sort_by, diagnostics=rank_diag)
@@ -183,11 +189,14 @@ class AgentOrchestrator:
                     "price": c.price,
                     "rating": c.rating,
                     "sold_count": c.sold_count,
-                    "score": round(float(getattr(c, "score", 0.0) or 0.0), 3),
+                    "score": round(float(c.final_score), 3),
+                    "relevance": round(float(c.relevance_score), 3),
                 }
                 for c in cards[:5]
             ]
             search_meta["cache_hit"] = res.cache_hit
+            search_meta["strategy_used"] = res.strategy_used
+            search_meta["budget_reason"] = res.budget_reason
             search_meta["connector_stats"] = connector_stats
             search_meta["ranking_diagnostics"] = rank_diag
 
@@ -656,48 +665,22 @@ class AgentOrchestrator:
                     yield event
                 return
             outfit_req = is_outfit_request(req.message, has_previous_products=bool(req.previous_products))
+            session_key = ApiBudgetGovernor.session_key(req.conversation_id, req.user_id)
             runtime = self._agent_runtime
             if runtime is not None and runtime.is_enabled:
-                preview = self._intent_parser.parse_deterministic(
-                    req.message, req.locale, req.previous_intent, req.profile
-                )
-                norm = normalize_vi(req.message)
-                shopping_words = bool(re.search(r"\b(?:tim|mua|search|find|buy|san pham)\b", norm))
-                styling_question = outfit_req or bool(
-                    re.search(r"\b(?:nao duoc|nen mac|phoi .+ voi|how to style|what .+ wear)\b", norm)
-                )
-                tool_request = re.search(
-                    r"https?://|\b(?:thong ke|inventory|cap nhat|sua thong tin|update|database)\b", norm
-                )
-                direct_search = (
-                    not outfit_req
-                    and not (preview.is_conversational or tool_request)
-                    and (shopping_words or not styling_question)
-                    and (
-                        preview.brand
-                        or preview.category
-                        or preview.is_refinement
-                        or len(norm.split()) <= 3
-                        or shopping_words
-                    )
-                )
-                if direct_search:
-                    routing_decision = "direct_search"
-                    fallback_reason = "shopping_search_all_sources"
-                else:
-                    emitted_content = False
-                    try:
-                        async for event in runtime.run_stream(req, trace_id=trace_id):
-                            if not event.startswith("event: status"):
-                                emitted_content = True
-                            yield event
-                        return
-                    except Exception as exc:
-                        if emitted_content:
-                            raise
-                        routing_decision = "agent_runtime_fallback"
-                        fallback_reason = f"{type(exc).__name__}: {exc}"
-                        logger.warning("AgentRuntime fell back to deterministic pipeline: %s", fallback_reason)
+                emitted_content = False
+                try:
+                    async for event in runtime.run_stream(req, trace_id=trace_id):
+                        if not event.startswith("event: status"):
+                            emitted_content = True
+                        yield event
+                    return
+                except Exception as exc:
+                    if emitted_content:
+                        raise
+                    routing_decision = "agent_runtime_fallback"
+                    fallback_reason = f"{type(exc).__name__}: {exc}"
+                    logger.warning("AgentRuntime fell back to deterministic pipeline: %s", fallback_reason)
             else:
                 routing_decision = "agent_runtime_disabled"
                 fallback_reason = (
@@ -850,6 +833,7 @@ class AgentOrchestrator:
             cards, relaxed, failed_sources = await self._execute_search_with_relaxation(
                 intent,
                 search_meta=search_meta,
+                session_key=session_key,
             )
             steps_telemetry.append(
                 {
@@ -894,12 +878,21 @@ class AgentOrchestrator:
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
             total_cost = usage_intent.estimated_cost_vnd() + usage_summary.estimated_cost_vnd()
+            turn_mode = classify_turn_mode(
+                req.message, intent, has_previous_products=bool(req.previous_products)
+            )
             telemetry = {
                 "trace_id": trace_id,
                 "query": req.message,
                 "locale": intent.locale,
                 "pipeline_mode": "deterministic_fallback",
+                "turn_mode": turn_mode,
                 "routing_decision": routing_decision,
+                "api_budget": {
+                    "mode_used": search_meta.get("strategy_used", "live_first"),
+                    "reason": search_meta.get("budget_reason", "live_first"),
+                    **(self._api_budget.snapshot(session_key) if self._api_budget is not None else {}),
+                },
                 "cache_hit": search_meta.get("cache_hit", False),
                 "llm_provider": self._llm.name,
                 "gemini_model": gemini_model,

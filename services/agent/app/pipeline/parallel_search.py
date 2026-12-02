@@ -7,14 +7,30 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from app.connectors.base import BaseConnector
+from app.providers.api_budget import ApiBudgetGovernor
 from app.providers.cache import CacheProvider
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product
 
 logger = logging.getLogger(__name__)
+
+_GEMINI_LIVE_CONNECTORS = frozenset({"gemini_web_search", "shopee_tiktok_search"})
+_LIVE_PRECEDENCE_CONNECTORS = frozenset(
+    {
+        "tiki_live",
+        "shopee_tiktok_search",
+        "gemini_web_search",
+        "local_brand_json",
+        "shopify_storefront",
+        "woocommerce_store",
+        "rvb_store",
+        "hi_store",
+        "serper_shopping",
+    }
+)
 
 
 @dataclass
@@ -23,12 +39,16 @@ class ParallelSearchResult:
     failed_sources: list[str] = field(default_factory=list)
     cache_hit: bool = False
     connector_stats: list[dict[str, Any]] = field(default_factory=list)
+    strategy_used: str = "live_first"
+    budget_reason: str = "live_first"
 
 
 class ParallelSearchEngine:
     """
     B7: Queries all enabled connectors concurrently with strict per-source timeout (5s).
     A single failing or slow marketplace never blocks results from the remaining sources.
+    Integrates ApiBudgetGovernor to run live cross-platform searches first when quota is healthy,
+    and automatically switch to DB + zero-LLM connectors when session/global API usage is high.
     """
 
     def __init__(
@@ -38,12 +58,14 @@ class ParallelSearchEngine:
         timeout_seconds: float = 5.0,
         cache_ttl_seconds: int = 300,
         fallback_connectors: list[BaseConnector] | None = None,
+        api_budget: ApiBudgetGovernor | None = None,
     ):
         self._connectors = connectors
         self._fallback_connectors = list(fallback_connectors or [])
         self._cache = cache
         self._timeout = timeout_seconds
         self._cache_ttl = cache_ttl_seconds
+        self._api_budget = api_budget
 
     @staticmethod
     def _cache_key(
@@ -77,10 +99,31 @@ class ParallelSearchEngine:
         return f"momo:search:v3:{digest}"
 
     async def _run_connector(
-        self, connector: BaseConnector, intent: ParsedIntent, limit: int
+        self,
+        connector: BaseConnector,
+        intent: ParsedIntent,
+        limit: int,
+        *,
+        session_key: str = "anon",
     ) -> tuple[str, list[Product] | None, dict[str, Any]]:
+        if self._api_budget is not None and self._api_budget.is_connector_cooled_down(connector.name):
+            return (
+                connector.name,
+                [],
+                {
+                    "connector": connector.name,
+                    "status": "skipped_cooldown",
+                    "raw_count": 0,
+                    "latency_ms": 0,
+                    "error": None,
+                },
+            )
         timeout = max(self._timeout, float(getattr(connector, "timeout_seconds", self._timeout)))
         t0 = time.perf_counter()
+        if self._api_budget is not None and connector.name in _GEMINI_LIVE_CONNECTORS:
+            backends = list(getattr(connector, "active_backends", []))
+            if connector.name == "gemini_web_search" or backends == ["gemini_grounding"]:
+                self._api_budget.record_api_call(session_key, kind="live_search")
         try:
             items = await asyncio.wait_for(connector.search(intent, limit=limit), timeout=timeout)
             ms = int((time.perf_counter() - t0) * 1000)
@@ -102,6 +145,11 @@ class ParallelSearchEngine:
             ms = int((time.perf_counter() - t0) * 1000)
             err = f"{type(exc).__name__}: {str(exc)[:220]}"
             logger.warning("Connector '%s' failed: %s", connector.name, err)
+            if self._api_budget is not None:
+                if connector.name in _GEMINI_LIVE_CONNECTORS and ApiBudgetGovernor.is_rate_limit_error(exc):
+                    self._api_budget.record_rate_limit("gemini")
+                elif "403" in str(exc) and connector.name in {"tiki_live", "woocommerce_store", "rvb_store", "hi_store"}:
+                    self._api_budget.record_connector_block(connector.name, err)
             return (
                 connector.name,
                 None,
@@ -114,6 +162,14 @@ class ParallelSearchEngine:
             return True
         return all(not p.images or all("placehold.co" in str(img) for img in p.images) for p in products)
 
+    def _uses_only_gemini_grounding(self, connector: BaseConnector) -> bool:
+        if connector.name == "gemini_web_search":
+            return True
+        if connector.name == "shopee_tiktok_search":
+            backends = list(getattr(connector, "active_backends", []))
+            return backends == ["gemini_grounding"]
+        return False
+
     async def search(
         self,
         intent: ParsedIntent,
@@ -122,8 +178,23 @@ class ParallelSearchEngine:
         *,
         should_supplement: Callable[[list[Product]], bool] | None = None,
         all_sources: bool = False,
+        strategy: Literal["auto", "live_first", "db_connectors"] = "auto",
+        session_key: str = "anon",
     ) -> ParallelSearchResult:
-        cache_key = self._cache_key(intent, limit_per_source, should_supplement is not None, all_sources)
+        if strategy == "auto":
+            if intent.require_studio_ready:
+                eff_strategy, budget_reason = "db_connectors", "studio_fast_db"
+            elif self._api_budget is not None:
+                eff_strategy, budget_reason = self._api_budget.recommended_search_mode(session_key)
+            else:
+                eff_strategy, budget_reason = "live_first", "live_first"
+        else:
+            eff_strategy = strategy
+            budget_reason = strategy
+
+        cache_key = self._cache_key(
+            intent, limit_per_source, should_supplement is not None, all_sources and eff_strategy == "live_first"
+        )
         if use_cache:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -132,6 +203,8 @@ class ParallelSearchEngine:
                     failed_sources=cached.get("failed_sources", []),
                     cache_hit=True,
                     connector_stats=cached.get("connector_stats", []),
+                    strategy_used=cached.get("strategy_used", eff_strategy),
+                    budget_reason="cache_hit",
                 )
 
         def applicable(connector: BaseConnector) -> bool:
@@ -150,19 +223,42 @@ class ParallelSearchEngine:
                 active = catalog_only
         active_names = {c.name for c in active}
         extra = [c for c in self._fallback_connectors if applicable(c) and c.name not in active_names]
-        wants_non_affiliate_marketplace = (
-            any(s.value in {"shopee", "tiktok_shop"} for s in intent.include_sources)
-            and not intent.require_studio_ready
-        )
-        if wants_non_affiliate_marketplace:
-            promoted = [c for c in extra if c.name == "shopee_tiktok_search"]
-            if promoted:
-                active.extend(promoted)
-                extra = [c for c in extra if c.name != "shopee_tiktok_search"]
+
+        # Enforce session/global API budget: when over budget or in 429 cooldown, drop Gemini-backed live
+        # search connectors so requests rely on DB + zero-LLM store connectors without burning quota!
+        if eff_strategy == "db_connectors":
+            active = [c for c in active if not self._uses_only_gemini_grounding(c)]
+            extra = [c for c in extra if not self._uses_only_gemini_grounding(c)]
+        else:
+            # Avoid burning 3x Gemini Grounding RPM in parallel: when `gemini_web_search` is available and
+            # `shopee_tiktok_search` has NO non-Gemini backend (Serper/CSE), keep 1 consolidated Gemini Grounding
+            # call (unless user explicitly requested ONLY Shopee/TikTok).
+            only_shopee_tiktok = bool(intent.include_sources) and all(
+                s.value in {"shopee", "tiktok_shop"} for s in intent.include_sources
+            )
+            has_gemini_web = any(c.name == "gemini_web_search" for c in (*active, *extra))
+            if has_gemini_web and not only_shopee_tiktok:
+                extra = [
+                    c
+                    for c in extra
+                    if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
+                ]
+                active = [
+                    c
+                    for c in active
+                    if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
+                ]
+            elif only_shopee_tiktok:
+                promoted = [c for c in extra if c.name == "shopee_tiktok_search"]
+                if promoted:
+                    active.extend(promoted)
+                    extra = [c for c in extra if c.name not in {"shopee_tiktok_search", "gemini_web_search"}]
+
         if all_sources:
             active.extend(extra)
             extra = []
-        tasks = [self._run_connector(c, intent, limit_per_source) for c in active]
+
+        tasks = [self._run_connector(c, intent, limit_per_source, session_key=session_key) for c in active]
         outcomes = await asyncio.gather(*tasks)
 
         deduped: dict[str, Product] = {}
@@ -174,12 +270,7 @@ class ParallelSearchEngine:
                 failed_sources.append(name)
                 continue
             for p in items:
-                if p.id not in deduped or name in {
-                    "tiki_live",
-                    "shopee_tiktok_search",
-                    "gemini_web_search",
-                    "local_brand_json",
-                }:
+                if p.id not in deduped or name in _LIVE_PRECEDENCE_CONNECTORS:
                     deduped[p.id] = p
 
         if extra:
@@ -194,7 +285,9 @@ class ParallelSearchEngine:
                     "Too few usable catalog matches; searching live connectors: %s",
                     [c.name for c in extra],
                 )
-                fb_outcomes = await asyncio.gather(*(self._run_connector(c, intent, limit_per_source) for c in extra))
+                fb_outcomes = await asyncio.gather(
+                    *(self._run_connector(c, intent, limit_per_source, session_key=session_key) for c in extra)
+                )
                 for name, items, stat in fb_outcomes:
                     connector_stats.append(stat)
                     if items is None:
@@ -212,6 +305,7 @@ class ParallelSearchEngine:
                     "products": [p.model_dump(mode="json") for p in products],
                     "failed_sources": failed_sources,
                     "connector_stats": connector_stats,
+                    "strategy_used": eff_strategy,
                 },
                 ttl_seconds=self._cache_ttl,
             )
@@ -221,4 +315,6 @@ class ParallelSearchEngine:
             failed_sources=failed_sources,
             cache_hit=False,
             connector_stats=connector_stats,
+            strategy_used=eff_strategy,
+            budget_reason=budget_reason,
         )

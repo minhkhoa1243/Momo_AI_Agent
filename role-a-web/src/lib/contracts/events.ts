@@ -24,6 +24,7 @@ export type UiEvent =
       relaxed: string[];
       sourcesMissing: string[];
     }
+  | { type: "action"; action: string; label?: string; payload: Record<string, unknown> }
   | { type: "text"; delta: string }
   | { type: "done"; latencyMs?: number; costVnd?: number; traceId?: string }
   | { type: "error"; code: string; message: string; retryable: boolean };
@@ -71,6 +72,14 @@ export function normalizeAgentEvent(event: string, data: unknown): UiEvent | nul
         relaxed: arr(d.relaxed_constraints),
         sourcesMissing: arr(d.failed_sources ?? d.sources_missing),
       };
+    }
+    case "action": {
+      const action = str(d.action);
+      if (!action) return null;
+      const payload = typeof d.payload === "object" && d.payload !== null && !Array.isArray(d.payload)
+        ? (d.payload as Record<string, unknown>)
+        : {};
+      return { type: "action", action, label: str(d.label), payload };
     }
     case "token":
     case "text": {

@@ -33,6 +33,7 @@ from app.pipeline import (
     RankingEngine,
 )
 from app.providers import (
+    ApiBudgetGovernor,
     CacheProvider,
     CatalogRepository,
     LLMProvider,
@@ -51,6 +52,7 @@ class AppContainer:
     cache: CacheProvider
     repo: CatalogRepository
     observability: ObservabilityService
+    api_budget: ApiBudgetGovernor
     connectors: list[BaseConnector]
     extractor: AgenticWebExtractor
     intent_parser: IntentParser
@@ -69,6 +71,14 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     cache = build_cache_provider(cfg)
     repo = build_catalog_repository(cfg)
     obs = ObservabilityService(cfg, repo)
+    api_budget = ApiBudgetGovernor(
+        session_live_limit=cfg.api_budget_session_live_limit,
+        session_total_limit=cfg.api_budget_session_total_limit,
+        session_window_seconds=cfg.api_budget_session_window_seconds,
+        global_rpm_limit=cfg.api_budget_global_rpm_limit,
+        rate_limit_cooldown_seconds=cfg.api_budget_429_cooldown_seconds,
+        connector_block_cooldown_seconds=cfg.connector_block_cooldown_seconds,
+    )
 
     is_cloud_runtime = cfg.app_env.lower() in {"production", "cloud"}
     auto_live_tiki = cfg.enable_live_tiki or (is_cloud_runtime and repo.name != "supabase")
@@ -85,6 +95,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         llm=llm,
         enabled=cfg.enable_gemini_db_connector and cfg.uses_gemini,
         timeout_seconds=max(cfg.source_timeout_seconds, 6.0),
+        api_budget=api_budget,
     )
     gemini_web = GeminiWebSearchConnector(
         api_key=cfg.gemini_api_key,
@@ -174,6 +185,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         timeout_seconds=cfg.source_timeout_seconds,
         cache_ttl_seconds=cfg.search_cache_ttl_seconds,
         fallback_connectors=fallback_connectors,
+        api_budget=api_budget,
     )
     ranking_engine = RankingEngine()
     outfit_tools = OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
@@ -200,6 +212,8 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         shopify_storefront=shopify_storefront,
         marketplace_search=marketplace_search,
         search_engine=search_engine,
+        api_budget=api_budget,
+        all_connectors=[*connectors, *fallback_connectors],
     )
     orchestrator = AgentOrchestrator(
         intent_parser=intent_parser,
@@ -210,6 +224,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         observability=obs,
         agent_runtime=agent_runtime,
         outfit_tools=outfit_tools,
+        api_budget=api_budget,
     )
     harness_store = HarnessStore(cfg.resolved_harness2_store_dir)
     harness_engine = MomoHarness2Engine(
@@ -233,6 +248,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         cache=cache,
         repo=repo,
         observability=obs,
+        api_budget=api_budget,
         connectors=connectors,
         extractor=extractor,
         intent_parser=intent_parser,

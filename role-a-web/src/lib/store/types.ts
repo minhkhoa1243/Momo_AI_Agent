@@ -23,6 +23,7 @@ export type MessagePart =
       imageBased?: boolean;
     }
   | { type: "clarify"; question: string; quickReplies: string[] }
+  | { type: "action"; action: string; label?: string; payload: Record<string, unknown> }
   | { type: "error"; code: string; message: string };
 
 export interface Conversation {

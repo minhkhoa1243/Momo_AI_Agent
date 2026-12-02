@@ -1,3 +1,4 @@
+from app.providers.api_budget import ApiBudgetGovernor
 from app.providers.cache import CacheProvider, InMemoryTTLCache, UpstashRedisCache, build_cache_provider
 from app.providers.database import (
     CatalogRepository,
@@ -17,6 +18,7 @@ from app.providers.llm import (
 from app.providers.observability import ObservabilityService
 
 __all__ = [
+    "ApiBudgetGovernor",
     "CacheProvider",
     "CatalogRepository",
     "GeminiProvider",

@@ -260,7 +260,7 @@ class ComposeService:
             occasion=None if relax else eff_occ,
             climate=None if relax else eff_clim,
             forbid_multipack=True,
-            require_studio_ready=req.fast_mode,
+            require_studio_ready=True,
             fast_mode=req.fast_mode,
             price_max=slot_price_max,
             limit=18 if req.fast_mode else CANDIDATES_PER_SLOT,
@@ -272,7 +272,7 @@ class ComposeService:
                 return False
             if it.category == "shoes" and classify_fashion_title(p.title) != "shoes":
                 return False
-            if req.fast_mode and p.attributes.get("studio_ready") is False:
+            if p.attributes.get("studio_ready") is False:
                 return False
             if not _matches_style(p, gender, strict_guidance):
                 return False

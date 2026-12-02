@@ -47,10 +47,24 @@ DEFAULT_VN_LOCAL_BRANDS: list[LocalBrandConfig] = [
     LocalBrandConfig("Hades", "https://hades.vn", "haravan", "/collections/all/products.json", "unisex", "street"),
     LocalBrandConfig("Devotus", "https://devotus.vn", "haravan", "/collections/all/products.json", "unisex", "street"),
     LocalBrandConfig("SWE", "https://swe.vn", "haravan", "/collections/all/products.json", "unisex", "street"),
+    LocalBrandConfig(
+        "Outerity", "https://outerity.com", "haravan", "/collections/all/products.json", "unisex", "street"
+    ),
+    LocalBrandConfig(
+        "BadHabits", "https://badhabitsstore.vn", "haravan", "/collections/all/products.json", "unisex", "street"
+    ),
     LocalBrandConfig("NowSaigon", "https://nowsaigon.com", "sapo", "/products.json", "unisex", "street"),
     LocalBrandConfig("Davies", "https://davies.vn", "sapo", "/products.json", "unisex", "street"),
+    LocalBrandConfig("Teelab", "https://teelab.vn", "sapo", "/products.json", "unisex", "street"),
+    LocalBrandConfig("ClownZ", "https://clownz.vn", "sapo", "/products.json", "unisex", "street"),
     # Men's Casual / Smart Casual / Office
     LocalBrandConfig("Yame", "https://yame.vn", "haravan", "/collections/all/products.json", "male", "casual"),
+    LocalBrandConfig(
+        "160STORE", "https://www.160store.com", "haravan", "/collections/all/products.json", "male", "casual"
+    ),
+    LocalBrandConfig(
+        "Torano", "https://torano.vn", "haravan", "/collections/all/products.json", "male", "smart_casual"
+    ),
     LocalBrandConfig(
         "Icondenim", "https://icondenim.com", "haravan", "/collections/all/products.json", "male", "smart_casual"
     ),
@@ -64,11 +78,13 @@ DEFAULT_VN_LOCAL_BRANDS: list[LocalBrandConfig] = [
     # Women's Fashion (Dresses, Tops, Bottoms)
     LocalBrandConfig("Marc", "https://marc.com.vn", "haravan", "/collections/all/products.json", "female", "casual"),
     LocalBrandConfig("Dottie", "https://dottie.vn", "haravan", "/collections/all/products.json", "female", "casual"),
+    LocalBrandConfig("Mieu", "https://mieu.com.vn", "haravan", "/collections/all/products.json", "female", "casual"),
     LocalBrandConfig(
         "CoupleTX", "https://coupletx.com", "haravan", "/collections/all/products.json", "unisex", "sporty"
     ),
     # Footwear
     LocalBrandConfig("Biti's", "https://bitis.com.vn", "haravan", "/collections/all/products.json", "unisex", "sporty"),
+    LocalBrandConfig("Dincox", "https://dincox.com", "haravan", "/collections/all/products.json", "unisex", "casual"),
 ]
 
 STANDARD_SIZES = {"XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL", "FREESIZE"}

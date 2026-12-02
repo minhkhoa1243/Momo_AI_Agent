@@ -40,6 +40,7 @@ describe("chatStream (BFF)", () => {
       fakeAgent([
         { type: "intent", intent: { category: "outerwear" } },
         { type: "products", items: [product], priceCompare: [], total: 1, relaxed: [], sourcesMissing: [] },
+        { type: "action", action: "open_style_studio", label: "Mở trong Style Studio", payload: { auto_compose: true } },
         { type: "text", delta: "Xin " },
         { type: "text", delta: "chào" },
         { type: "done" },
@@ -55,7 +56,7 @@ describe("chatStream (BFF)", () => {
     const msgs = await store.listMessages("u1", conv.id);
     expect(msgs.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(msgs[1].content).toBe("Xin chào");
-    expect(msgs[1].parts.map((p) => p.type)).toEqual(["text", "products"]);
+    expect(msgs[1].parts.map((p) => p.type)).toEqual(["text", "products", "action"]);
     expect((await store.getConversation("u1", conv.id))?.lastIntent).toEqual({ category: "outerwear" });
   });
 

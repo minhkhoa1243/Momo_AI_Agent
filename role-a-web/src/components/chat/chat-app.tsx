@@ -25,18 +25,20 @@ import {
   recordSearchFrequency,
   type SearchFrequencyMap,
 } from "@/lib/chat-suggestions";
-import { toggleChip as toggle, type Chip, type SearchResponse } from "@/lib/contracts/product";
+import { CHIPS, toggleChip as toggle, type Chip, type SearchResponse } from "@/lib/contracts/product";
 import { guestStore, useGuestConversations } from "@/lib/guest-store";
 import type { HistoryItem } from "@/lib/history";
 import { useLocaleSetting } from "@/lib/i18n";
-import type { Conversation, MessagePart, SavedOutfit, StoredMessage } from "@/lib/store/types";
-import { SEARCH_CTX_KEY } from "@/lib/session-keys";
+import type { Conversation, MessagePart, Profile, SavedOutfit, StoredMessage } from "@/lib/store/types";
+import { SEARCH_CTX_KEY, STUDIO_SEED_KEY } from "@/lib/session-keys";
+import { newId } from "@/lib/utils";
 import { themeVars, type ThemeSetting } from "@/lib/theme";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
 import { ThemePicker } from "./theme-picker";
 
 type ProductsPart = Extract<MessagePart, { type: "products" }>;
+type ActionPart = Extract<MessagePart, { type: "action" }>;
 
 export function ChatApp() {
   const t = useTranslations("chat");
@@ -88,7 +90,143 @@ export function ChatApp() {
     [refreshHistory],
   );
 
-  const chat = useAgentChat({ isUser, locale, onConversationCreated });
+  const executeWebAction = useCallback(
+    async (act: { action: string; payload: Record<string, unknown> }, navigate: boolean) => {
+      const payload = act.payload ?? {};
+      switch (act.action) {
+        case "apply_chips": {
+          const raw = Array.isArray(payload.chips) ? payload.chips : [];
+          const valid = raw.filter((c): c is Chip => typeof c === "string" && (CHIPS as readonly string[]).includes(c));
+          if (valid.length) setChips(valid);
+          return;
+        }
+        case "update_profile": {
+          const gender = payload.gender === "male" || payload.gender === "female" ? payload.gender : undefined;
+          const size = payload.size === "S" || payload.size === "M" || payload.size === "L" || payload.size === "XL" ? payload.size : undefined;
+          const height_cm = typeof payload.height_cm === "number" ? payload.height_cm : undefined;
+          const weight_kg = typeof payload.weight_kg === "number" ? payload.weight_kg : undefined;
+          const default_budget = typeof payload.budget_max === "number" ? payload.budget_max : undefined;
+          if (isUser) {
+            try {
+              const curr = await api<Profile>("/api/profile");
+              await api<Profile>("/api/profile", {
+                method: "PUT",
+                json: {
+                  ...curr,
+                  ...(gender !== undefined ? { gender } : {}),
+                  ...(size !== undefined ? { size } : {}),
+                  ...(height_cm !== undefined ? { height_cm } : {}),
+                  ...(weight_kg !== undefined ? { weight_kg } : {}),
+                  ...(default_budget !== undefined ? { default_budget } : {}),
+                  onboarded: true,
+                },
+              });
+            } catch {
+              /* ignore profile update error */
+            }
+          } else {
+            const curr = guestStore.getProfile();
+            guestStore.saveProfile({
+              ...curr,
+              ...(gender !== undefined ? { gender } : {}),
+              ...(size !== undefined ? { size } : {}),
+              ...(height_cm !== undefined ? { height_cm } : {}),
+              ...(weight_kg !== undefined ? { weight_kg } : {}),
+              ...(default_budget !== undefined ? { default_budget } : {}),
+              onboarded: true,
+            });
+          }
+          if (navigate) router.push("/profile");
+          return;
+        }
+        case "save_outfit": {
+          if (isUser) {
+            const rawItems = Array.isArray(payload.items) ? (payload.items as Record<string, unknown>[]) : [];
+            const comboItems = rawItems
+              .filter((it) => typeof it.id === "string" && typeof it.title === "string" && typeof it.category === "string")
+              .map((it) => {
+                const imgs = Array.isArray(it.images)
+                  ? it.images.filter((u): u is string => typeof u === "string")
+                  : typeof it.image_url === "string"
+                    ? [it.image_url]
+                    : [];
+                return {
+                  slot: String(it.category),
+                  locked: false,
+                  product: {
+                    id: String(it.id),
+                    source: String(it.source ?? "local_brand"),
+                    title: String(it.title),
+                    category: String(it.category),
+                    price: typeof it.price === "number" ? it.price : 0,
+                    url: typeof it.url === "string" ? it.url : null,
+                    images: imgs.slice(0, 4),
+                  },
+                };
+              });
+            if (comboItems.length > 0 && !navigate) {
+              const occ = typeof payload.occasion === "string" && ["work", "casual", "date", "party", "sport"].includes(payload.occasion)
+                ? payload.occasion
+                : "casual";
+              try {
+                await api("/api/outfits", {
+                  method: "POST",
+                  json: {
+                    comboId: `agent-${newId().slice(0, 12)}`,
+                    items: comboItems,
+                    totalPrice: typeof payload.total_price === "number" ? Math.round(payload.total_price) : 0,
+                    reason: typeof payload.title === "string" ? payload.title : null,
+                    occasion: occ,
+                    sourceImageUrl: null,
+                    flatlayUrl: null,
+                    renderUrl: null,
+                  },
+                });
+                window.dispatchEvent(new Event(SAVED_CHANGED_EVENT));
+              } catch {
+                /* ignore duplicate or limit error */
+              }
+            }
+            if (navigate) router.push("/saved");
+          } else if (navigate) {
+            router.push("/login");
+          }
+          return;
+        }
+        case "open_style_studio": {
+          const prod = payload.product as Record<string, unknown> | undefined;
+          if (prod && typeof prod.id === "string") {
+            const imgs = Array.isArray(prod.images)
+              ? prod.images.filter((u): u is string => typeof u === "string")
+              : typeof prod.image_url === "string"
+                ? [prod.image_url]
+                : [];
+            sessionStorage.setItem(STUDIO_SEED_KEY, JSON.stringify({ ...prod, images: imgs }));
+          }
+          if (navigate) router.push(prod ? "/studio?seed=1" : "/studio");
+          return;
+        }
+        case "open_search_page": {
+          const q = typeof payload.query === "string" ? payload.query : "";
+          const rawChips = Array.isArray(payload.chips) ? payload.chips : [];
+          const validChips = rawChips.filter((c): c is Chip => typeof c === "string" && (CHIPS as readonly string[]).includes(c));
+          sessionStorage.setItem(SEARCH_CTX_KEY, JSON.stringify({ query: q, intent: null, chips: validChips.length ? validChips : chips }));
+          if (navigate) router.push(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+          return;
+        }
+      }
+    },
+    [chips, isUser, router],
+  );
+
+  const onAgentAction = useCallback(
+    (ev: { action: string; payload: Record<string, unknown> }) => {
+      void executeWebAction(ev, false);
+    },
+    [executeWebAction],
+  );
+
+  const chat = useAgentChat({ isUser, locale, onConversationCreated, onAction: onAgentAction });
   const messagesViewport = useRef<HTMLElement>(null);
   const followReply = useRef(true);
   const firstMessage = chat.messages[0]?.id;
@@ -345,6 +483,7 @@ export function ChatApp() {
               onQuickReply={(r) => void send(r)}
               onRetry={() => lastUser && chat.regenerate(chips)}
               onViewAll={rememberSearch}
+              onRunAction={(act: ActionPart) => void executeWebAction(act, true)}
             />
           )}
           {chat.phase === "quota" && (

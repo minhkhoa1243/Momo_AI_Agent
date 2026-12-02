@@ -64,6 +64,9 @@ class TikiPublicConnector(BaseConnector):
         params: dict[str, Any] = {"limit": min(limit, 40), "q": query, "page": 1}
         async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=True) as client:
             resp = await client.get(self.API_URL, params=params, headers=headers)
+            if resp.status_code in (403, 429):
+                logger.info("Tiki live API returned HTTP %d (WAF/rate gate); falling back cleanly.", resp.status_code)
+                return []
             resp.raise_for_status()
             content_type = (resp.headers.get("content-type") or "").lower()
             if "json" not in content_type and resp.text.lstrip().startswith("<"):

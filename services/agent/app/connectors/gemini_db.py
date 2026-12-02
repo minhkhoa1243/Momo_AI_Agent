@@ -7,6 +7,7 @@ import re
 from pydantic import BaseModel, Field
 
 from app.connectors.base import BaseConnector
+from app.providers.api_budget import ApiBudgetGovernor
 from app.providers.database import CatalogRepository, normalize_vi
 from app.providers.llm import LLMProvider
 from app.schemas.intent import ParsedIntent
@@ -112,11 +113,13 @@ class GeminiDatabaseConnector(BaseConnector):
         llm: LLMProvider,
         enabled: bool = True,
         timeout_seconds: float = 6.0,
+        api_budget: ApiBudgetGovernor | None = None,
     ):
         self._repo = repo
         self._llm = llm
         self._enabled = enabled
         self.timeout_seconds = timeout_seconds
+        self._api_budget = api_budget
 
     @property
     def is_enabled(self) -> bool:
@@ -263,7 +266,10 @@ class GeminiDatabaseConnector(BaseConnector):
         if intent.brand:
             base_terms.append(intent.brand)
 
-        use_llm_planner = self.is_enabled and self._needs_llm_query_expansion(intent)
+        budget_allows_llm = (
+            self._api_budget is None or not self._api_budget.is_provider_cooled_down("gemini")
+        )
+        use_llm_planner = self.is_enabled and budget_allows_llm and self._needs_llm_query_expansion(intent)
         plan = await self.plan_queries(intent) if use_llm_planner else None
 
         embed_input = (plan.semantic_query if plan and plan.semantic_query.strip() else "") or intent.raw_query.strip()

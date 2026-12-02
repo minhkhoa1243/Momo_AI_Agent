@@ -100,6 +100,9 @@ export class Collector {
       case "clarify":
         this.parts.push({ type: "clarify", question: ev.question, quickReplies: ev.quickReplies });
         break;
+      case "action":
+        this.parts.push({ type: "action", action: ev.action, label: ev.label, payload: ev.payload });
+        break;
       case "error":
         this.parts.push({ type: "error", code: ev.code, message: ev.message });
         this.ended = "error";

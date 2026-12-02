@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.connectors.agentic_extractor import AgenticWebExtractor
+from app.connectors.base import BaseConnector
 from app.connectors.gemini_db import GeminiDatabaseConnector, is_placeholder_product, is_unrequested_intimate_or_swim
 from app.connectors.gemini_web_search import GeminiWebSearchConnector
 from app.connectors.marketplace_search import MarketplacePublicSearchConnector
@@ -20,11 +21,13 @@ from app.connectors.normalizers import infer_gender, normalize_product_images
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
 from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.connectors.tiki import TikiPublicConnector
+from app.pipeline.cross_platform_eval import evaluate_cross_platform_offers
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources
+from app.providers.api_budget import ApiBudgetGovernor
 from app.providers.database import CatalogRepository, normalize_vi
 from app.providers.llm import (
     EmbeddingOverrideProvider,
@@ -38,50 +41,118 @@ from app.providers.observability import ObservabilityService
 from app.schemas.chat import ChatStreamRequest
 from app.schemas.intent import ClarifyQuestion, ParsedIntent
 from app.schemas.outfit import ComposeOutfitsRequest, FindAlternativesRequest, OutfitItemSpec
-from app.schemas.product import Product, ProductCard
+from app.schemas.product import Product, ProductCard, ProductSource
 
 logger = logging.getLogger(__name__)
 
 _VI_DIACRITIC_RE = re.compile(r"[àáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]", re.IGNORECASE)
 
-GEMINI_NATIVE_AGENT_PROMPT = """You are MoMo AI Fashion Agent — an autonomous Vietnamese/English shopping & styling agent operating inside a live tool environment powered by Gemini API.
+TurnMode = Literal["conversational", "query_only", "query_and_interact"]
 
-You have direct access to tools to query the fashion database (Supabase/SQLite), search the live web (Google Search grounding + Tiki), inspect product details, extract pasted product URLs, compose complete outfits, save discovered products to the database, curate product cards, or ask a clarifying question.
+INTERACTIVE_TOOLS: frozenset[str] = frozenset(
+    {
+        "compose_outfit",
+        "save_products_to_db",
+        "update_db_product",
+        "trigger_web_action",
+    }
+)
+
+_INTERACT_ACTION_RE = re.compile(
+    r"https?://|\b(?:"
+    r"phoi\s+do|phoi\s+set|phoi\s+bo|phoi\s+(?:\w+\s+){0,3}voi|len\s+do|len\s+set|mix\s+do|mix\s+match|"
+    r"mac\s+(?:cung|voi)\s+gi|ket\s+hop\s+voi|"
+    r"(?:lam|tao|goi\s+y|len)\s+(?:cho\s+\w+\s+)?(?:giup\s+\w+\s+)?(?:\d+\s+)?(?:bo\s+|set\s+)?(?:outfit|bo\s+do|set\s+do)|"
+    r"style\s+(?:this|it|them|these|that|the\b|me\b)|how\s+to\s+style|"
+    r"(?:make|build|create|put\s+together|suggest|give\s+me)\s+(?:me\s+)?(?:an?\s+|some\s+|\d+\s+)?outfits?|"
+    r"outfits?\s+(?:with|for|around|ideas?|from)|what\s+(?:to|should\s+i|can\s+i)\s+wear\s+with|"
+    r"mo\s+(?:style\s+)?studio|sang\s+studio|open\s+(?:style\s+)?studio|style\s+studio|"
+    r"mo\s+trang\s+tim\s+kiem|open\s+search|"
+    r"luu\s+(?:bo|outfit|set|san\s+pham|vao\s+kho|vao\s+db|ho\s+so|chieu\s+cao|can\s+nang|size)|"
+    r"save\s+(?:this|the|my|to\s+db|outfit|profile|it)|"
+    r"cap\s+nhat|sua\s+thong\s+tin|doi\s+ho\s+so|update\s+(?:db|product|profile)|set\s+(?:my\s+)?profile|"
+    r"bat\s+chip|loc\s+chip|apply\s+chip"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def classify_turn_mode(
+    message: str,
+    preview: ParsedIntent,
+    *,
+    has_previous_products: bool = False,
+) -> TurnMode:
+    """
+    Differentiate cleanly between:
+    - `conversational`: greeting / general chat / advice with no search or action intent
+    - `query_only`: read-only live/DB product search, price/review/rating comparison, or catalog stats
+    - `query_and_interact`: query + interactive web/DB actions (styling outfits, opening Studio/Search,
+      saving outfits, updating profile/DB, or extracting a pasted URL)
+    """
+    norm = normalize_vi(message)
+    if _INTERACT_ACTION_RE.search(norm):
+        return "query_and_interact"
+    if has_previous_products and re.search(r"\b(?:outfit|outfits|phoi|style|styling|mix|studio|luu|save)\b", norm):
+        return "query_and_interact"
+    if preview.is_conversational:
+        return "conversational"
+    return "query_only"
+
+
+GEMINI_NATIVE_AGENT_PROMPT = """You are MoMo AI Fashion Agent — an autonomous Vietnamese/English shopping, review-evaluation & styling agent operating inside a live tool environment.
+
+Every query is unique. NEVER assume fixed data or force irrelevant items to pass — evaluate real evidence from live platforms and DB connectors dynamically.
 
 CRITICAL RULES:
-1. Language: ALWAYS reply in the exact language the user writes in. If the user writes Vietnamese (even casually, with slang or typos), reply in natural Vietnamese; if English, reply in English.
-2. Conversational vs Shopping: If the user is just chatting, greeting, acknowledging ("ok", "ok k", "cảm ơn"), expressing frustration/profanity ("má mày"), or asking general fashion/styling advice ("phối màu xanh rêu với màu gì đẹp?") WITHOUT asking to find products, reply directly in text with ZERO tool calls.
-3. Multi-step Shopping & Sets: When the user asks for products or a multi-item set (e.g. "set áo quần tầm 300k"):
-   - Call `search_catalog_db` to search the catalog, brand stores, and connected marketplaces together. You may call it in parallel for `tops` and `bottoms`, or use `compose_outfit`.
-   - Inspect the returned offers. Refine your live search if an item is missing, and include genuinely relevant offers from different sources when available.
-   - Before writing your final text answer, call `present_products(product_ids=[...])` with ONLY the verified, genuinely relevant product IDs from your tool results (NEVER include swimwear/bikini/underwear unless explicitly requested, and NEVER invent IDs).
-4. Styling & Outfit Composition around a Product: When the user asks to style a previously shown item or build/make an outfit (e.g. "style this", "make an outfit", "phối đồ với món này", "làm cho tôi 1 outfit đi"):
-   - Check `[Previously shown products]` in the context header. Pass the referenced item's exact `id` as `anchor_product_id` to `compose_outfit(anchor_product_id=..., occasion=..., gender=..., budget_max=...)`.
-   - If no specific item was shown previously, call `compose_outfit(slots=["tops", "bottoms", "shoes"], occasion=..., gender=..., budget_max=...)`.
-   - ALWAYS call `present_products(product_ids=[...])` with the anchor item + complementary items from the best composed combo, then explain clearly why the pieces work together (colors, proportions, occasion, and exact verified prices).
-5. Grounding: NEVER invent prices, ratings, shops, or URLs. Keep your final reply concise, helpful, and strictly grounded in observed tool outputs.
-6. Clarification: Only call `ask_clarification` when the user makes a very broad shopping request (like "đồ đi đám cưới") with no item type, no gender, and no budget — NEVER ask for clarification when styling a previously shown product or making a general outfit!
+1. Language: ALWAYS reply in the exact language the user writes in (natural Vietnamese for Vietnamese queries, English for English queries).
+2. Conversational vs Shopping (`turn_mode`):
+   - Inspect `[turn_mode=...]` in the context header.
+   - If `turn_mode=conversational` (greetings, acknowledgements, venting, general styling Q&A without searching), reply directly with ZERO tool calls.
+   - If `turn_mode=query_only`: ONLY use read-only search, comparison, review/rating evaluation, and DB inspection tools. NEVER mutate DB records or navigate the web UI.
+   - If `turn_mode=query_and_interact`: you may BOTH query AND interact — compose outfits around previous items (`compose_outfit`), trigger web app functions (`trigger_web_action`: open Style Studio, open Search page, save outfit, update profile, apply chips), or save/update DB records.
+3. Live Searches First + API Budget Awareness:
+   - For shopping searches, call `search_live_platforms` FIRST so live multi-platform sources (Shopee, TikTok Shop, Lazada, Tiki, official stores — enhanced with Gemini Grounding) are queried across platforms together with the catalog.
+   - The system tracks session & global API usage (`api_budget`). If `search_live_platforms` reports `mode=db_connectors` (session/global quota high or cooldown active), immediately rely on DB connectors (`search_catalog_db`, `query_db_structured`, `get_db_catalog_stats`) rather than retrying live web searches.
+4. Cross-Platform Review, Rating & Relevance Evaluation:
+   - Evaluate returned offers across DIFFERENT platforms (price differences, verified ratings, review counts, sold counts, and observed review highlights) using the evaluation data from `search_live_platforms` or `evaluate_offers_and_reviews`.
+   - Check EVERY candidate title strictly against what the user actually asked. NEVER present off-topic items that only collided on one stray syllable (and NEVER include swimwear/bikini/underwear/kids' items unless explicitly requested).
+   - If nothing genuinely matches the user's specific request, say so honestly instead of showing unrelated products, and offer clear next steps.
+   - Before your final text reply when showing items, call `present_products(product_ids=[...])` with ONLY verified, genuinely relevant IDs (ordered across platforms when relevant).
+5. Styling & Web Interaction (`turn_mode=query_and_interact`):
+   - When asked to style a previously shown product or make an outfit, inspect `[Previously shown products]`, call `compose_outfit(anchor_product_id=..., occasion=..., gender=..., budget_max=...)`, call `present_products` with the anchor + complementary items, and explain why the pieces match.
+   - When the user asks to open Style Studio, save an outfit, open filtered Search, update their profile, or apply ranking chips, call `trigger_web_action(...)` with verified parameters.
+6. Grounding: NEVER invent prices, ratings, reviews, shops, or URLs. Every number or review highlight must come directly from tool observations.
+7. Clarification: Only call `ask_clarification` for genuinely broad requests (e.g. "đồ đi tiệc") missing item type, gender, and budget — NEVER when styling a previous item or searching a specific product/brand.
 """
 
-AGENT_STRUCTURED_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping & styling agent operating inside a tool environment.
+AGENT_STRUCTURED_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping, review-evaluation & styling agent operating inside a tool environment.
 
-At each step, inspect the conversation history, user message, and previous tool observations, then choose ONE action:
-1. "call_tools": Invoke 1 to 3 tools in parallel.
-2. "clarify": Ask at most 1 concise clarifying question (with 3-4 quick_replies) ONLY for broad requests missing gender & budget.
-3. "finish": Reply directly to the user and optionally select verified product IDs from tool observations to display as cards.
+At each step, inspect `[turn_mode=...]`, `[api_budget=...]`, conversation history, user message, and previous tool observations, then choose ONE action:
+1. "call_tools": Invoke 1 to 3 allowed tools in parallel.
+2. "clarify": Ask at most 1 concise clarifying question (with 3-4 quick_replies) ONLY for broad requests missing item type, gender & budget.
+3. "finish": Reply directly to the user in their language, evaluating offers/reviews/ratings across platforms and selecting verified `selected_product_ids` to display as cards.
 
-Available tools:
+Read-only tools (allowed in `query_only` & `query_and_interact`):
+- search_live_platforms(query, category?, gender?, color?, brand?, source?, price_min?, price_max?, limit?)  [LIVE FIRST across platforms; auto-switches to DB connectors when API budget is high]
 - search_catalog_db(query, category?, gender?, color?, brand?, price_min?, price_max?, limit?)
-- search_live_web(query, category?, gender?, color?, brand?, price_max?, limit?)
+- query_db_structured(category?, gender?, brand?, color?, source?, price_min?, price_max?, sort_by?, limit?)
+- evaluate_offers_and_reviews(product_ids?)
 - inspect_product(product_id)
 - extract_product_url(url)
-- compose_outfit(slots, occasion?, gender?, budget_max?)
+- get_db_catalog_stats(budget_max?)
+- list_connector_status()
+
+Interactive tools (ONLY allowed in `query_and_interact`):
+- compose_outfit(anchor_product_id?, slots?, occasion?, gender?, budget_max?)
+- trigger_web_action(web_action, product_id?, product_ids?, query?, occasion?, gender?, budget_max?, title?, chips?, profile_patch?)
 - save_products_to_db(product_ids)
+- update_db_product(product_id, ...)
 
 RULES:
-- Match the user's language (Vietnamese if user writes Vietnamese, else English).
-- For greetings, acknowledgements ("ok", "ok k"), profanity/venting ("má mày"), or general styling Q&A, immediately choose action="finish" with selected_product_ids=[] and NO tool calls.
-- NEVER select irrelevant items (no swimwear/bikini/underwear unless requested) or invent IDs/prices/URLs.
+- Match the user's language (Vietnamese for Vietnamese, English for English).
+- NEVER present unrelated products or invent prices/ratings/reviews/URLs. Evaluate cross-platform prices, ratings, and reviews from tool observations.
+- On `query_only` turns, NEVER call interactive/mutating tools.
 """
 
 
@@ -89,15 +160,19 @@ class ToolCallRequest(BaseModel):
     """Typed tool call schema (zero free-form dict[str, Any] so Gemini structured output always validates)."""
 
     tool: Literal[
+        "search_live_platforms",
         "search_catalog_db",
         "query_db_structured",
+        "evaluate_offers_and_reviews",
         "get_db_catalog_stats",
+        "list_connector_status",
         "update_db_product",
         "search_live_web",
         "inspect_product",
         "extract_product_url",
         "compose_outfit",
         "save_products_to_db",
+        "trigger_web_action",
     ]
     query: str | None = None
     category: str | None = None
@@ -120,6 +195,12 @@ class ToolCallRequest(BaseModel):
     slots: list[str] = Field(default_factory=list)
     occasion: str | None = None
     budget_max: int | None = None
+    web_action: str | None = None
+    title: str | None = None
+    chips: list[str] = Field(default_factory=list)
+    size: str | None = None
+    height_cm: int | None = None
+    weight_kg: int | None = None
 
     def to_arguments(self) -> dict[str, Any]:
         args: dict[str, Any] = {}
@@ -143,6 +224,11 @@ class ToolCallRequest(BaseModel):
             "url",
             "occasion",
             "budget_max",
+            "web_action",
+            "title",
+            "size",
+            "height_cm",
+            "weight_kg",
         ):
             val = getattr(self, key)
             if val is not None:
@@ -151,6 +237,8 @@ class ToolCallRequest(BaseModel):
             args["product_ids"] = list(self.product_ids)
         if self.slots:
             args["slots"] = list(self.slots)
+        if self.chips:
+            args["chips"] = list(self.chips)
         return args
 
 
@@ -184,10 +272,16 @@ class AgentEnvironment:
 
     request: ChatStreamRequest
     search_intent: ParsedIntent | None = None
+    turn_mode: TurnMode = "query_only"
+    session_key: str = "anon"
+    api_budget_mode: str = "live_first"
+    api_budget_reason: str = "live_first"
     collected_products: dict[str, Product] = field(default_factory=dict)
     selected_product_ids: list[str] = field(default_factory=list)
     composed_outfit_ids: list[str] = field(default_factory=list)
     discovered_web_products: list[Product] = field(default_factory=list)
+    web_actions: list[dict[str, Any]] = field(default_factory=list)
+    connector_stats: list[dict[str, Any]] = field(default_factory=list)
     failed_sources: list[str] = field(default_factory=list)
     trace: list[AgentTraceStep] = field(default_factory=list)
     clarify_request: ClarifyQuestion | None = None
@@ -231,8 +325,21 @@ def _resolve_gemini_provider(llm: LLMProvider) -> GeminiProvider | None:
     return None
 
 
-def _build_gemini_tool_declarations() -> Any:
-    """Build native google-genai FunctionDeclaration Tool bundle for Gemini API."""
+def _resolve_non_gemini_cloud_llm(llm: LLMProvider) -> LLMProvider | None:
+    """Extract a surviving non-Gemini cloud LLM (e.g. OpenAI) for seamless failover when Gemini hits 429."""
+    if isinstance(llm, GeminiProvider) or llm.name == "local-heuristic":
+        return None
+    if isinstance(llm, EmbeddingOverrideProvider):
+        return _resolve_non_gemini_cloud_llm(llm.chat)
+    if isinstance(llm, FallbackCloudLLMRouter):
+        return _resolve_non_gemini_cloud_llm(llm.primary) or _resolve_non_gemini_cloud_llm(llm.fallback)
+    if isinstance(llm, HybridLLMRouter) and llm.cloud is not None:
+        return _resolve_non_gemini_cloud_llm(llm.cloud)
+    return llm
+
+
+def _build_gemini_tool_declarations(turn_mode: TurnMode = "query_and_interact") -> Any:
+    """Build native google-genai FunctionDeclaration Tool bundle filtered by turn_mode (query_only vs query_and_interact)."""
     from google.genai import types
 
     def _s(desc: str) -> Any:
@@ -250,10 +357,34 @@ def _build_gemini_tool_declarations() -> Any:
 
     declarations = [
         types.FunctionDeclaration(
+            name="search_live_platforms",
+            description=(
+                "PRIMARY shopping search tool: searches LIVE across platforms (Shopee, TikTok Shop, Lazada, Tiki, "
+                "and official brand stores — enhanced with Gemini Grounding) alongside the catalog, and evaluates "
+                "ratings, reviews, and prices across platforms. Automatically switches to DB connectors when "
+                "session/global API usage is high."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": _s("Natural Vietnamese/English product query"),
+                    "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
+                    "gender": _s("Optional gender: male, female, unisex"),
+                    "color": _s("Optional canonical English color"),
+                    "brand": _s("Optional brand name"),
+                    "source": _s("Optional single platform focus: shopee, tiktok_shop, lazada, tiki, local_brand"),
+                    "price_min": _i("Optional minimum price in VND"),
+                    "price_max": _i("Optional maximum price in VND"),
+                    "limit": _i("Max items to return (5 to 25)"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
             name="search_catalog_db",
             description=(
-                "Search the fashion catalog, official brand websites, and connected marketplaces together. "
-                "Can be called in parallel for multiple categories (e.g. tops and bottoms)."
+                "Query the indexed fashion database (Supabase/SQLite) directly via DB connectors without using live "
+                "web search quota. Use when API budget switched to db_connectors or for fast catalog lookups."
             ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
@@ -269,6 +400,27 @@ def _build_gemini_tool_declarations() -> Any:
                 },
                 required=["query"],
             ),
+        ),
+        types.FunctionDeclaration(
+            name="evaluate_offers_and_reviews",
+            description=(
+                "Evaluate collected products across platforms: compare prices & savings across Shopee/TikTok/Lazada/Tiki/Local Brands, "
+                "compute Bayesian rating rankings, review/sales volume, and summarize observed review highlights."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "product_ids": _arr_s("Optional subset of verified product IDs to evaluate (defaults to all collected)"),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="list_connector_status",
+            description=(
+                "Inspect all registered DB and live platform connectors, their enabled state, cooldowns, "
+                "and the current session/global API budget mode (live_first vs db_connectors)."
+            ),
+            parameters=types.Schema(type=types.Type.OBJECT, properties={}),
         ),
         types.FunctionDeclaration(
             name="search_live_web",
@@ -412,6 +564,35 @@ def _build_gemini_tool_declarations() -> Any:
             ),
         ),
         types.FunctionDeclaration(
+            name="trigger_web_action",
+            description=(
+                "Interact with MoMo Web App functions (ONLY on query_and_interact turns): "
+                "open_style_studio (seed & open /studio), open_search_page (open /search with filters), "
+                "save_outfit (save composed outfit to Saved tab), update_profile (update user gender/size/height/weight/budget), "
+                "or apply_chips (toggle cheapest/premium/top_rated/best_selling chips)."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "web_action": _s(
+                        "One of: open_style_studio, open_search_page, save_outfit, update_profile, apply_chips"
+                    ),
+                    "product_id": _s("Optional verified product ID (e.g. for open_style_studio)"),
+                    "product_ids": _arr_s("Optional list of verified product IDs (e.g. for save_outfit)"),
+                    "query": _s("Optional search query (for open_search_page or open_style_studio)"),
+                    "title": _s("Optional outfit title (for save_outfit)"),
+                    "occasion": _s("Optional occasion: casual, work, date, party, sport"),
+                    "gender": _s("Optional gender: male, female"),
+                    "budget_max": _i("Optional budget ceiling in VND"),
+                    "chips": _arr_s("Optional chips: cheapest, premium, top_rated, best_selling"),
+                    "size": _s("Optional profile size: XS, S, M, L, XL, XXL"),
+                    "height_cm": _i("Optional profile height in cm"),
+                    "weight_kg": _i("Optional profile weight in kg"),
+                },
+                required=["web_action"],
+            ),
+        ),
+        types.FunctionDeclaration(
             name="ask_clarification",
             description="Ask 1 concise clarifying question with quick-reply chips when a shopping request is too broad.",
             parameters=types.Schema(
@@ -425,6 +606,8 @@ def _build_gemini_tool_declarations() -> Any:
             ),
         ),
     ]
+    if turn_mode != "query_and_interact":
+        declarations = [d for d in declarations if d.name not in INTERACTIVE_TOOLS]
     return types.Tool(function_declarations=declarations)
 
 
@@ -436,9 +619,16 @@ def _format_products_observation(products: list[Product], max_items: int = 12) -
         color = p.attributes.get("color") or "-"
         gender = p.attributes.get("gender") or "-"
         rating_str = f"{p.rating:.1f}★({p.rating_count})" if p.rating else "no-rating"
+        sold_str = f" | sold={p.sold_count:,}" if p.sold_count > 0 else ""
+        raw_hl = p.attributes.get("review_highlights")
+        hl_str = ""
+        if isinstance(raw_hl, list):
+            clean_hl = [str(x).strip() for x in raw_hl if str(x).strip()][:2]
+            if clean_hl:
+                hl_str = f" | reviews={' ; '.join(clean_hl)}"
         lines.append(
             f"- id={p.id} | cat={p.category} | {p.title} | {p.price:,}đ | "
-            f"brand={p.brand or p.shop_name} | color={color} | gender={gender} | {rating_str} | src={p.source.value}"
+            f"brand={p.brand or p.shop_name} | color={color} | gender={gender} | {rating_str}{sold_str} | src={p.source.value}{hl_str}"
         )
     return "\n".join(lines)
 
@@ -448,7 +638,8 @@ class MomoAgentRuntime:
     Tool-calling agent environment for MOMO AI Agent.
     - Uses native Gemini API Function Calling (`google-genai` FunctionDeclaration + Part.from_function_response)
       whenever Gemini API is active.
-    - Supports a typed structured-output ReAct loop for non-Gemini providers (OpenAI/Ollama/tests).
+    - Supports a typed structured-output ReAct loop for non-Gemini providers (OpenAI/Ollama/tests) and
+      automatic failover when Gemini hits HTTP 429 rate limits.
     """
 
     def __init__(
@@ -472,6 +663,8 @@ class MomoAgentRuntime:
         shopify_storefront: ShopifyStorefrontSearchConnector | None = None,
         marketplace_search: MarketplacePublicSearchConnector | None = None,
         search_engine: ParallelSearchEngine | None = None,
+        api_budget: ApiBudgetGovernor | None = None,
+        all_connectors: list[BaseConnector] | None = None,
     ):
         self._llm = llm
         self._gemini_provider = gemini_provider or _resolve_gemini_provider(llm)
@@ -489,6 +682,8 @@ class MomoAgentRuntime:
         self._shopify_storefront = shopify_storefront
         self._marketplace_search = marketplace_search
         self._search_engine = search_engine
+        self._api_budget = api_budget
+        self._all_connectors = list(all_connectors or [])
         self._enabled = enabled
         self._max_steps = max(1, min(max_steps, 6))
         self._total_timeout = total_timeout_seconds
@@ -504,8 +699,11 @@ class MomoAgentRuntime:
 
     def _tool_status_label(self, tool_name: str, locale: str) -> str:
         vi_map = {
+            "search_live_platforms": "Đang tìm kiếm trực tiếp đa sàn & đánh giá sản phẩm...",
             "search_catalog_db": "Đang tra cứu kho sản phẩm trong database...",
             "search_live_web": "Đang tìm kiếm trực tiếp trên web...",
+            "evaluate_offers_and_reviews": "Đang so sánh giá, đánh giá & review giữa các sàn...",
+            "list_connector_status": "Đang kiểm tra trạng thái các nguồn dữ liệu & hạn mức API...",
             "inspect_product": "Đang kiểm tra chi tiết sản phẩm...",
             "extract_product_url": "Đang đọc thông tin từ đường link sản phẩm...",
             "compose_outfit": "Đang phối bộ trang phục phù hợp...",
@@ -513,12 +711,16 @@ class MomoAgentRuntime:
             "get_db_catalog_stats": "Đang kiểm tra thống kê kho sản phẩm trong database...",
             "update_db_product": "Đang cập nhật thuộc tính sản phẩm trên database...",
             "save_products_to_db": "Đang lưu sản phẩm mới vào database...",
+            "trigger_web_action": "Đang kết nối chức năng ứng dụng web...",
             "present_products": "Đang chọn lọc các sản phẩm phù hợp nhất...",
             "ask_clarification": "Đang chuẩn bị câu hỏi làm rõ...",
         }
         en_map = {
+            "search_live_platforms": "Searching live platforms & evaluating offers...",
             "search_catalog_db": "Searching product database...",
             "query_db_structured": "Filtering and sorting database records...",
+            "evaluate_offers_and_reviews": "Evaluating ratings, reviews & prices across platforms...",
+            "list_connector_status": "Checking connector status & API budget...",
             "get_db_catalog_stats": "Checking live database inventory stats...",
             "update_db_product": "Updating product metadata in database...",
             "search_live_web": "Searching live web stores...",
@@ -526,6 +728,7 @@ class MomoAgentRuntime:
             "extract_product_url": "Extracting product details from URL...",
             "compose_outfit": "Composing outfit combinations...",
             "save_products_to_db": "Saving discovered products to database...",
+            "trigger_web_action": "Connecting to web app action...",
             "present_products": "Selecting the best matching products...",
             "ask_clarification": "Preparing a clarifying question...",
         }
@@ -546,6 +749,22 @@ class MomoAgentRuntime:
         tool_brand = search_intent.brand or str(args.get("brand") or "").strip() or None
 
         try:
+            if tool_name in INTERACTIVE_TOOLS and env.turn_mode != "query_and_interact":
+                obs = (
+                    f"Tool '{tool_name}' is an interactive/mutating action and is blocked on turn_mode='{env.turn_mode}'. "
+                    "Use read-only query and evaluation tools unless the user explicitly asks to interact, "
+                    "style/compose an outfit, open a web view, save, or modify data."
+                )
+                return AgentTraceStep(
+                    step=step_num,
+                    tool=tool_name,
+                    arguments=args,
+                    observation=obs,
+                    result_count=0,
+                    latency_ms=int((time.perf_counter() - t0) * 1000),
+                    error="blocked_by_turn_mode",
+                )
+
             if tool_name == "present_products":
                 raw_ids = args.get("product_ids") or []
                 valid_ids = [str(pid) for pid in raw_ids if str(pid) in env.collected_products]
@@ -565,6 +784,112 @@ class MomoAgentRuntime:
                     )
                 obs = "Clarification queued."
                 count = 1 if env.clarify_request else 0
+
+            elif tool_name == "search_live_platforms":
+                query = str(args.get("query") or req.message).strip()
+                category = str(args.get("category")).strip().lower() if args.get("category") else None
+                if category not in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}:
+                    category = None
+                arg_gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
+                eff_gender = arg_gender if arg_gender in {"male", "female", "unisex"} else search_intent.gender
+                arg_source = str(args.get("source") or "").strip().lower()
+                include_sources = list(search_intent.include_sources)
+                if arg_source:
+                    try:
+                        parsed_src = ProductSource(arg_source)
+                        if parsed_src not in include_sources:
+                            include_sources.append(parsed_src)
+                    except ValueError:
+                        pass
+                price_min = max(
+                    (int(value) for value in (args.get("price_min"), search_intent.price_min) if value is not None),
+                    default=None,
+                )
+                price_max = min(
+                    (int(value) for value in (args.get("price_max"), search_intent.price_max) if value is not None),
+                    default=None,
+                )
+                limit = min(max(int(args.get("limit") or 12), 5), 25)
+                query_hint = self._intent_parser.parse_deterministic(query, locale=search_intent.locale)
+                retrieval_intent = search_intent.model_copy(
+                    update={
+                        "raw_query": query,
+                        "category": category or search_intent.category,
+                        "keywords_vi": query_hint.keywords_vi or search_intent.keywords_vi,
+                        "keywords_en": query_hint.keywords_en or search_intent.keywords_en,
+                        "gender": eff_gender,
+                        "color": args.get("color") or search_intent.color,
+                        "brand": tool_brand,
+                        "price_min": price_min,
+                        "price_max": price_max,
+                        "include_sources": include_sources,
+                    }
+                )
+                ranked_cards: list[ProductCard] = []
+                if self._search_engine is not None:
+                    results = await self._search_engine.search(
+                        retrieval_intent,
+                        all_sources=True,
+                        strategy="auto",
+                        session_key=env.session_key,
+                    )
+                    env.api_budget_mode = results.strategy_used
+                    env.api_budget_reason = results.budget_reason
+                    env.connector_stats = list(results.connector_stats)
+                    env.failed_sources.extend(results.failed_sources)
+                    ranked_cards = self._ranking.rank(results.products, retrieval_intent)
+                    by_id = {p.id: p for p in results.products}
+                    top_cards = cover_product_sources(ranked_cards, limit)
+                    raw_items = [by_id[c.id] for c in top_cards if c.id in by_id]
+                else:
+                    terms = [t for t in query.split() if len(t) >= 2]
+                    if query and query not in terms:
+                        terms.insert(0, query)
+                    raw_items = await self._repo.search_products(
+                        query_terms=terms,
+                        category=retrieval_intent.category,
+                        sources=include_sources or None,
+                        exclude_sources=retrieval_intent.exclude_sources or None,
+                        price_min=price_min,
+                        price_max=price_max,
+                        limit=limit,
+                        brand=tool_brand,
+                        gender=eff_gender,
+                    )
+                    ranked_cards = self._ranking.rank(raw_items, retrieval_intent)
+                items = [
+                    p
+                    for p in raw_items
+                    if not (self._repo.name == "supabase" and is_placeholder_product(p))
+                    and not is_unrequested_intimate_or_swim(p.title, req.message)
+                ]
+                live_items = [p for p in items if p.text_embedding is None and p.semantic_score is None]
+                db_items = [p for p in items if p not in live_items]
+                if db_items:
+                    env.register_products(db_items, from_web=False)
+                if live_items:
+                    env.register_products(live_items, from_web=True)
+                eval_report = evaluate_cross_platform_offers(items, ranked_cards[:limit], retrieval_intent)
+                mode_banner = (
+                    f"[Search mode: {env.api_budget_mode} | reason={env.api_budget_reason} "
+                    f"| platforms={len(eval_report['platforms'])}]"
+                )
+                if items:
+                    obs = (
+                        f"{mode_banner}\n{eval_report['summary']}\n\n"
+                        f"{_format_products_observation(items, max_items=limit)}"
+                    )
+                else:
+                    failed_note = (
+                        f" Unavailable sources: {', '.join(dict.fromkeys(env.failed_sources))}."
+                        if env.failed_sources
+                        else ""
+                    )
+                    obs = (
+                        f"{mode_banner}\n0 genuinely matching products found across live platforms and DB.{failed_note} "
+                        "Try broadening keywords or checking DB connectors, or tell the user honestly if unavailable."
+                    )
+                count = len(items)
 
             elif tool_name == "search_catalog_db":
                 query = str(args.get("query") or req.message).strip()
@@ -596,8 +921,15 @@ class MomoAgentRuntime:
                             "price_max": price_max,
                         }
                     )
-                    results = await self._search_engine.search(retrieval_intent, all_sources=True)
+                    results = await self._search_engine.search(
+                        retrieval_intent,
+                        all_sources=False,
+                        strategy="db_connectors",
+                        session_key=env.session_key,
+                    )
                     env.failed_sources.extend(results.failed_sources)
+                    if not env.connector_stats:
+                        env.connector_stats = list(results.connector_stats)
                     ranked = self._ranking.rank(results.products, retrieval_intent)
                     by_id = {p.id: p for p in results.products}
                     raw_items = [by_id[c.id] for c in cover_product_sources(ranked, limit)]
@@ -652,7 +984,7 @@ class MomoAgentRuntime:
                 obs = (
                     _format_products_observation(items)
                     if items
-                    else "0 matching products found. Try a more specific product query if possible."
+                    else "0 matching products found in DB. Try search_live_platforms or adjust filters."
                 )
                 count = len(items)
 
@@ -675,8 +1007,6 @@ class MomoAgentRuntime:
                 arg_source = str(args.get("source") or "").strip().lower()
                 include_sources = list(search_intent.include_sources)
                 if arg_source:
-                    from app.schemas.product import ProductSource
-
                     try:
                         parsed_src = ProductSource(arg_source)
                         if parsed_src not in include_sources:
@@ -696,12 +1026,39 @@ class MomoAgentRuntime:
                     exclude_sources=search_intent.exclude_sources,
                 )
 
+                allow_gemini_live = True
+                budget_note = "live_first"
+                if self._api_budget is not None:
+                    allow_gemini_live, budget_note = self._api_budget.can_use_live_gemini(env.session_key)
+                    if not allow_gemini_live:
+                        env.api_budget_mode = "db_connectors"
+                        env.api_budget_reason = budget_note
+
+                only_shopee_tiktok = arg_source in {"shopee", "tiktok_shop"} or (
+                    bool(include_sources) and all(s.value in {"shopee", "tiktok_shop"} for s in include_sources)
+                )
+                mp_gemini_only = (
+                    self._marketplace_search is not None
+                    and list(getattr(self._marketplace_search, "active_backends", [])) == ["gemini_grounding"]
+                )
+
                 web_tasks: list[tuple[str, Any]] = []
                 if self._marketplace_search is not None and self._marketplace_search.is_enabled:
-                    web_tasks.append(("shopee_tiktok_search", self._marketplace_search.search(web_intent, limit=limit)))
-                if self._gemini_web is not None and self._gemini_web.is_enabled:
+                    if not mp_gemini_only or (
+                        allow_gemini_live and (only_shopee_tiktok or self._gemini_web is None or not self._gemini_web.is_enabled)
+                    ):
+                        if self._api_budget is not None and mp_gemini_only:
+                            self._api_budget.record_api_call(env.session_key, kind="live_search")
+                        web_tasks.append(("shopee_tiktok_search", self._marketplace_search.search(web_intent, limit=limit)))
+                if self._gemini_web is not None and self._gemini_web.is_enabled and allow_gemini_live and not only_shopee_tiktok:
+                    if self._api_budget is not None:
+                        self._api_budget.record_api_call(env.session_key, kind="live_search")
                     web_tasks.append(("gemini_web_search", self._gemini_web.search(web_intent, limit=limit)))
-                if self._tiki_live is not None and self._tiki_live.is_enabled:
+                if (
+                    self._tiki_live is not None
+                    and self._tiki_live.is_enabled
+                    and not (self._api_budget and self._api_budget.is_connector_cooled_down("tiki_live"))
+                ):
                     web_tasks.append(("tiki_live", self._tiki_live.search(web_intent, limit=limit)))
                 if self._brand_shops is not None and self._brand_shops.is_enabled:
                     web_tasks.append((self._brand_shops.name, self._brand_shops.search(web_intent, limit=limit)))
@@ -712,19 +1069,37 @@ class MomoAgentRuntime:
 
                 found: list[Product] = []
                 if not web_tasks:
-                    obs = "Live web search connectors are not configured in this environment."
+                    obs = (
+                        f"Live web Gemini search paused ({budget_note}); switch to DB connectors "
+                        "(search_catalog_db / query_db_structured)."
+                        if not allow_gemini_live
+                        else "Live web search connectors are not configured in this environment."
+                    )
                     count = 0
                 else:
                     results = await asyncio.gather(*(coro for _, coro in web_tasks), return_exceptions=True)
                     for (src_name, _), res in zip(web_tasks, results, strict=False):
                         if isinstance(res, BaseException):
                             env.failed_sources.append(src_name)
+                            if (
+                                self._api_budget is not None
+                                and src_name in {"gemini_web_search", "shopee_tiktok_search"}
+                                and ApiBudgetGovernor.is_rate_limit_error(res)
+                            ):
+                                self._api_budget.record_rate_limit("gemini")
+                                env.api_budget_mode = "db_connectors"
+                                env.api_budget_reason = "gemini_429_rate_limited"
                             continue
                         for p in res:
                             if not is_unrequested_intimate_or_swim(p.title, req.message):
                                 found.append(p)
                     env.register_products(found, from_web=True)
-                    obs = _format_products_observation(found)
+                    eval_report = evaluate_cross_platform_offers(found, intent=web_intent)
+                    obs = (
+                        f"{eval_report['summary']}\n\n{_format_products_observation(found)}"
+                        if found
+                        else _format_products_observation(found)
+                    )
                     count = len(found)
 
             elif tool_name == "inspect_product":
@@ -1048,6 +1423,215 @@ class MomoAgentRuntime:
                     saved = await self._repo.upsert_products(to_save)
                     obs = f"Saved {saved} products into database."
                     count = saved
+
+            elif tool_name == "evaluate_offers_and_reviews":
+                raw_ids = [str(x) for x in (args.get("product_ids") or []) if str(x) in env.collected_products]
+                target_products = (
+                    [env.collected_products[pid] for pid in raw_ids]
+                    if raw_ids
+                    else list(env.collected_products.values())
+                )
+                if not target_products:
+                    obs = "No products collected yet to evaluate across platforms."
+                    count = 0
+                else:
+                    eval_cards = self._ranking.rank(target_products, search_intent, relevance_threshold=0.0001)
+                    report = evaluate_cross_platform_offers(target_products, eval_cards, search_intent)
+                    obs = json.dumps(report, ensure_ascii=False)
+                    count = int(report.get("total_evaluated") or 0)
+
+            elif tool_name == "list_connector_status":
+                seen_names: set[str] = set()
+                conn_objs: list[Any] = []
+                for conn in (
+                    *self._all_connectors,
+                    self._gemini_db,
+                    self._gemini_web,
+                    self._marketplace_search,
+                    self._tiki_live,
+                    self._brand_shops,
+                    self._shopify_storefront,
+                ):
+                    if conn is None or conn.name in seen_names:
+                        continue
+                    seen_names.add(conn.name)
+                    conn_objs.append(conn)
+                connector_rows = []
+                for conn in conn_objs:
+                    row: dict[str, Any] = {
+                        "name": conn.name,
+                        "enabled": bool(conn.is_enabled),
+                        "source": conn.source.value if getattr(conn, "source", None) else "multi",
+                        "cooled_down": bool(
+                            self._api_budget is not None and self._api_budget.is_connector_cooled_down(conn.name)
+                        ),
+                    }
+                    if hasattr(conn, "active_backends"):
+                        row["active_backends"] = list(conn.active_backends)
+                    connector_rows.append(row)
+                payload = {
+                    "db_backend": self._repo.name,
+                    "connectors": connector_rows,
+                    "api_budget": self._api_budget.snapshot(env.session_key)
+                    if self._api_budget is not None
+                    else {"recommended_mode": env.api_budget_mode, "reason": env.api_budget_reason},
+                    "web_functions": [
+                        "open_style_studio",
+                        "open_search_page",
+                        "save_outfit",
+                        "update_profile",
+                        "apply_chips",
+                    ],
+                }
+                obs = json.dumps(payload, ensure_ascii=False)
+                count = len(connector_rows)
+
+            elif tool_name == "trigger_web_action":
+                web_action = str(args.get("web_action") or "").strip().lower()
+                allowed_actions = {
+                    "open_style_studio",
+                    "open_search_page",
+                    "save_outfit",
+                    "update_profile",
+                    "apply_chips",
+                }
+                if web_action not in allowed_actions:
+                    obs = f"Unsupported web_action '{web_action}'. Allowed: {sorted(allowed_actions)}."
+                    count = 0
+                else:
+                    locale = _detect_locale(req.message, req.locale)
+                    en = locale == "en"
+
+                    def _product_snapshot(prod: Product) -> dict[str, Any]:
+                        imgs = normalize_product_images(prod.images)
+                        return {
+                            "id": prod.id,
+                            "source": prod.source.value,
+                            "title": prod.title,
+                            "brand": prod.brand,
+                            "category": prod.category,
+                            "price": prod.price,
+                            "shop_name": prod.shop_name,
+                            "url": prod.effective_buy_url,
+                            "image_url": imgs[0] if imgs else None,
+                            "images": imgs[:3],
+                            "attributes": prod.attributes,
+                        }
+
+                    action_payload: dict[str, Any] = {}
+                    label = ""
+                    if web_action == "open_style_studio":
+                        pid = str(args.get("product_id") or "").strip()
+                        if not pid:
+                            cand_ids = [
+                                *(str(x) for x in (args.get("product_ids") or [])),
+                                *env.composed_outfit_ids,
+                                *env.selected_product_ids,
+                                *(pp.id for pp in req.previous_products[:1]),
+                            ]
+                            pid = next((cid for cid in cand_ids if cid in env.collected_products), "")
+                        if pid and pid in env.collected_products:
+                            action_payload["product"] = _product_snapshot(env.collected_products[pid])
+                        if args.get("occasion") or search_intent.occasion:
+                            action_payload["occasion"] = str(args.get("occasion") or search_intent.occasion).lower()
+                        if args.get("gender") or search_intent.gender:
+                            action_payload["gender"] = str(args.get("gender") or search_intent.gender).lower()
+                        if args.get("budget_max") is not None or search_intent.price_max is not None:
+                            action_payload["budget_max"] = int(
+                                args["budget_max"] if args.get("budget_max") is not None else search_intent.price_max
+                            )
+                        if args.get("query"):
+                            action_payload["query"] = str(args["query"]).strip()
+                        action_payload["auto_compose"] = True
+                        label = "Open in Style Studio" if en else "Mở trong Style Studio"
+
+                    elif web_action == "open_search_page":
+                        action_payload["query"] = str(args.get("query") or req.message).strip()
+                        for key in ("category", "gender", "brand", "color", "source"):
+                            val = args.get(key) or getattr(search_intent, key, None)
+                            if val:
+                                action_payload[key] = str(val).strip()
+                        if args.get("budget_max") is not None or search_intent.price_max is not None:
+                            action_payload["price_max"] = int(
+                                args["budget_max"] if args.get("budget_max") is not None else search_intent.price_max
+                            )
+                        valid_chips = [
+                            str(c).strip().lower()
+                            for c in (args.get("chips") or [])
+                            if str(c).strip().lower() in {"cheapest", "premium", "top_rated", "best_selling"}
+                        ]
+                        if valid_chips:
+                            action_payload["chips"] = valid_chips
+                        label = "Open full Search view" if en else "Mở trang Tìm kiếm"
+
+                    elif web_action == "save_outfit":
+                        raw_ids = [str(x) for x in (args.get("product_ids") or []) if str(x) in env.collected_products]
+                        if not raw_ids:
+                            raw_ids = [
+                                cid
+                                for cid in (env.composed_outfit_ids or env.selected_product_ids)
+                                if cid in env.collected_products
+                            ]
+                        chosen_prods = [env.collected_products[cid] for cid in list(dict.fromkeys(raw_ids))[:6]]
+                        if not chosen_prods:
+                            obs = "No verified products available to save as an outfit. Compose or search first."
+                            count = 0
+                            action_payload = {}
+                        else:
+                            action_payload = {
+                                "title": str(args.get("title") or "").strip()
+                                or ("Saved Outfit" if en else "Bộ trang phục đã lưu"),
+                                "occasion": str(args.get("occasion") or search_intent.occasion or "casual").lower(),
+                                "items": [_product_snapshot(p) for p in chosen_prods],
+                                "total_price": sum(p.price for p in chosen_prods),
+                            }
+                            label = "Save outfit" if en else "Lưu bộ trang phục"
+
+                    elif web_action == "update_profile":
+                        patch: dict[str, Any] = {}
+                        g = str(args.get("gender") or "").strip().lower()
+                        if g in {"male", "female", "unisex"}:
+                            patch["gender"] = g
+                        sz = str(args.get("size") or "").strip().upper()
+                        if sz in {"XS", "S", "M", "L", "XL", "XXL"}:
+                            patch["size"] = sz
+                        if args.get("height_cm") is not None:
+                            h = int(args["height_cm"])
+                            if 120 <= h <= 220:
+                                patch["height_cm"] = h
+                        if args.get("weight_kg") is not None:
+                            w = int(args["weight_kg"])
+                            if 30 <= w <= 180:
+                                patch["weight_kg"] = w
+                        if args.get("budget_max") is not None and int(args["budget_max"]) > 0:
+                            patch["budget_max"] = int(args["budget_max"])
+                        if not patch:
+                            obs = "No valid profile fields provided to update."
+                            count = 0
+                            action_payload = {}
+                        else:
+                            action_payload = patch
+                            label = "Update profile" if en else "Cập nhật hồ sơ"
+
+                    elif web_action == "apply_chips":
+                        valid_chips = [
+                            str(c).strip().lower()
+                            for c in (args.get("chips") or [])
+                            if str(c).strip().lower() in {"cheapest", "premium", "top_rated", "best_selling"}
+                        ]
+                        if not valid_chips:
+                            obs = "No valid chips provided (allowed: cheapest, premium, top_rated, best_selling)."
+                            count = 0
+                            action_payload = {}
+                        else:
+                            action_payload = {"chips": valid_chips}
+                            label = "Apply filter chips" if en else "Áp dụng bộ lọc nhanh"
+
+                    if action_payload:
+                        action_obj = {"action": web_action, "label": label, "payload": action_payload}
+                        env.web_actions.append(action_obj)
+                        obs = f"Queued web action '{web_action}': {json.dumps(action_payload, ensure_ascii=False)}"
+                        count = 1
             else:
                 obs = f"Unknown tool: {tool_name}"
                 count = 0
@@ -1076,8 +1660,17 @@ class MomoAgentRuntime:
             latency_ms=latency_ms,
         )
 
-    def _build_context_header(self, req: ChatStreamRequest) -> str:
-        ui_filters: list[str] = []
+    def _build_context_header(self, env_or_req: AgentEnvironment | ChatStreamRequest) -> str:
+        if isinstance(env_or_req, AgentEnvironment):
+            req = env_or_req.request
+            turn_mode = env_or_req.turn_mode
+            budget_str = f"{env_or_req.api_budget_mode}({env_or_req.api_budget_reason})"
+        else:
+            req = env_or_req
+            turn_mode = "query_only"
+            budget_str = "live_first"
+
+        ui_filters: list[str] = [f"turn_mode={turn_mode}", f"api_budget={budget_str}"]
         if req.chips:
             ui_filters.append(f"chips={[c.value for c in req.chips]}")
         if req.price_min is not None or req.price_max is not None:
@@ -1088,7 +1681,7 @@ class MomoAgentRuntime:
             ui_filters.append(f"profile={req.profile.model_dump(exclude_none=True)}")
         if req.previous_intent:
             ui_filters.append(f"previous_intent={json.dumps(req.previous_intent, ensure_ascii=False)}")
-        header = f"[Context | ui_locale={req.locale} | {'; '.join(ui_filters) if ui_filters else 'no extra filters'}]"
+        header = f"[Context | ui_locale={req.locale} | {'; '.join(ui_filters)}]"
         if req.previous_products:
             prev_lines = ["[Previously shown products]"]
             for idx, pp in enumerate(req.previous_products[:8], start=1):
@@ -1121,7 +1714,7 @@ class MomoAgentRuntime:
         )
 
         return (
-            f"{self._build_context_header(req)}\n"
+            f"{self._build_context_header(env)}\n"
             f"Recent conversation history:\n{history_block}\n\n"
             f"Current user message: {req.message}\n\n"
             f"Tool execution history this turn:\n{trace_text}\n\n"
@@ -1234,7 +1827,7 @@ class MomoAgentRuntime:
         model = self._gemini_provider._model
         req = env.request
         locale_guess = _detect_locale(req.message, req.locale)
-        tool_bundle = _build_gemini_tool_declarations()
+        tool_bundle = _build_gemini_tool_declarations(env.turn_mode)
 
         contents: list[Any] = []
         for msg in req.history[-6:]:
@@ -1243,7 +1836,7 @@ class MomoAgentRuntime:
         contents.append(
             types.Content(
                 role="user",
-                parts=[types.Part.from_text(text=f"{self._build_context_header(req)}\n{req.message}")],
+                parts=[types.Part.from_text(text=f"{self._build_context_header(env)}\n{req.message}")],
             )
         )
 
@@ -1254,7 +1847,7 @@ class MomoAgentRuntime:
                 logger.warning("Gemini native agent loop reached timeout (%.1fs) at step %d", elapsed, step_num)
                 break
 
-            allow_tools = step_num < self._max_steps
+            allow_tools = step_num < self._max_steps and env.turn_mode != "conversational"
             thinking_cfg = None
             if hasattr(types, "ThinkingConfig"):
                 try:
@@ -1280,6 +1873,9 @@ class MomoAgentRuntime:
                 temperature=0.2,
             )
 
+            if self._api_budget is not None:
+                self._api_budget.record_api_call(env.session_key, kind="general")
+
             def _call_model(curr_contents=contents, curr_config=config):
                 nonlocal model
                 try:
@@ -1301,7 +1897,15 @@ class MomoAgentRuntime:
                         return resp
                     raise
 
-            response = await asyncio.wait_for(asyncio.to_thread(_call_model), timeout=12.0)
+            try:
+                response = await asyncio.wait_for(asyncio.to_thread(_call_model), timeout=12.0)
+            except Exception as exc:
+                if self._api_budget is not None and ApiBudgetGovernor.is_rate_limit_error(exc):
+                    self._api_budget.record_rate_limit("gemini")
+                    env.api_budget_mode = "db_connectors"
+                    env.api_budget_reason = "gemini_429_rate_limited"
+                raise
+
             usage_meta = getattr(response, "usage_metadata", None)
             env.add_usage(
                 TokenUsage(
@@ -1322,7 +1926,7 @@ class MomoAgentRuntime:
                 contents.append(candidates[0].content)
 
             calls_to_run = fn_calls[:3]
-            first_name = str(getattr(calls_to_run[0], "name", "") or "search_catalog_db")
+            first_name = str(getattr(calls_to_run[0], "name", "") or "search_live_platforms")
             yield _format_sse(
                 "status",
                 {
@@ -1371,8 +1975,11 @@ class MomoAgentRuntime:
         self,
         env: AgentEnvironment,
         t0: float,
+        *,
+        llm_override: LLMProvider | None = None,
     ) -> AsyncGenerator[str, None]:
-        """Provider-agnostic typed structured-output ReAct loop (for OpenAI, Ollama, or mocked LLM tests)."""
+        """Provider-agnostic typed structured-output ReAct loop (for OpenAI, Ollama, failover, or tests)."""
+        active_llm = llm_override or self._llm
         final_decision: AgentDecision | None = None
         for step_num in range(1, self._max_steps + 1):
             elapsed = time.perf_counter() - t0
@@ -1381,7 +1988,9 @@ class MomoAgentRuntime:
                 break
 
             prompt = self._build_step_prompt(env, step_num=step_num)
-            decision, usage = await self._llm.generate_structured(
+            if self._api_budget is not None and active_llm.name == "gemini":
+                self._api_budget.record_api_call(env.session_key, kind="general")
+            decision, usage = await active_llm.generate_structured(
                 prompt=prompt,
                 response_model=AgentDecision,
                 system_instruction=AGENT_STRUCTURED_PROMPT,
@@ -1432,7 +2041,7 @@ class MomoAgentRuntime:
     ) -> AsyncGenerator[str, None]:
         """
         Execute the multi-step agent loop (native Gemini Function Calling when GeminiProvider is active,
-        else typed structured-output loop) and stream SSE events.
+        with seamless failover to OpenAI/structured loop on Gemini 429 cooldown) and stream SSE events.
         """
         t0 = time.perf_counter()
         intent = self._intent_parser.parse_deterministic(req.message, req.locale, req.previous_intent, req.profile)
@@ -1448,9 +2057,30 @@ class MomoAgentRuntime:
                 "brand": brand,
             }
         )
-        env = AgentEnvironment(request=req, search_intent=intent)
+        session_key = ApiBudgetGovernor.session_key(req.conversation_id, req.user_id)
+        turn_mode = classify_turn_mode(
+            req.message,
+            intent,
+            has_previous_products=bool(req.previous_products),
+        )
+        budget_mode, budget_reason = (
+            self._api_budget.recommended_search_mode(session_key)
+            if self._api_budget is not None
+            else ("live_first", "live_first")
+        )
+        env = AgentEnvironment(
+            request=req,
+            search_intent=intent,
+            turn_mode=turn_mode,
+            session_key=session_key,
+            api_budget_mode=budget_mode,
+            api_budget_reason=budget_reason,
+        )
+        prev_product_ids: set[str] = set()
         if req.previous_products:
-            env.register_products([pp.to_product() for pp in req.previous_products])
+            prev_prods = [pp.to_product() for pp in req.previous_products]
+            prev_product_ids = {p.id for p in prev_prods}
+            env.register_products(prev_prods)
 
         yield _format_sse(
             "status",
@@ -1462,9 +2092,36 @@ class MomoAgentRuntime:
             },
         )
 
+        active_pipeline_mode = "gemini_native_fc" if self.uses_native_gemini_fc else "structured_agent"
+        active_llm_provider = self._llm.name
+        local_fallback_reason: str | None = None
+
         if self.uses_native_gemini_fc:
-            async for status_ev in self._run_gemini_native_loop(env, t0=t0):
-                yield status_ev
+            fallback_cloud = _resolve_non_gemini_cloud_llm(self._llm)
+            if self._api_budget is not None and self._api_budget.is_provider_cooled_down("gemini"):
+                if fallback_cloud is not None:
+                    active_pipeline_mode = "structured_agent_failover"
+                    active_llm_provider = fallback_cloud.name
+                    local_fallback_reason = f"gemini_cooldown_failover:{fallback_cloud.name}"
+                    async for status_ev in self._run_structured_loop(env, t0=t0, llm_override=fallback_cloud):
+                        yield status_ev
+                else:
+                    rem = self._api_budget.provider_cooldown_remaining("gemini")
+                    raise RuntimeError(f"429 RESOURCE_EXHAUSTED: gemini cooldown ({rem}s)")
+            else:
+                try:
+                    async for status_ev in self._run_gemini_native_loop(env, t0=t0):
+                        yield status_ev
+                except Exception as exc:
+                    if ApiBudgetGovernor.is_rate_limit_error(exc) and fallback_cloud is not None:
+                        logger.warning("Gemini 429 in agent loop; failing over cleanly to %s", fallback_cloud.name)
+                        active_pipeline_mode = "structured_agent_failover"
+                        active_llm_provider = fallback_cloud.name
+                        local_fallback_reason = f"gemini_429_failover:{fallback_cloud.name}"
+                        async for status_ev in self._run_structured_loop(env, t0=t0, llm_override=fallback_cloud):
+                            yield status_ev
+                    else:
+                        raise
         else:
             async for status_ev in self._run_structured_loop(env, t0=t0):
                 yield status_ev
@@ -1495,26 +2152,25 @@ class MomoAgentRuntime:
             return
 
         selected_ids = list(env.selected_product_ids)
-        # If the agent searched tools and found items but forgot to call `present_products`, show top collected items.
-        search_tools_used = any(
-            t.tool
-            in {
-                "search_catalog_db",
-                "query_db_structured",
-                "search_live_web",
-                "compose_outfit",
-                "extract_product_url",
-            }
-            for t in env.trace
-        )
+        _search_tool_names = {
+            "search_live_platforms",
+            "search_catalog_db",
+            "query_db_structured",
+            "search_live_web",
+            "compose_outfit",
+            "extract_product_url",
+        }
+        any_search_found = any(t.tool in _search_tool_names and t.result_count > 0 for t in env.trace)
         if not selected_ids and env.composed_outfit_ids:
             selected_ids = list(env.composed_outfit_ids)
-        elif not selected_ids and search_tools_used and env.collected_products:
-            selected_ids = list(env.collected_products)
+        elif not selected_ids and any_search_found and env.collected_products:
+            fresh_ids = [pid for pid in env.collected_products if pid not in prev_product_ids]
+            selected_ids = fresh_ids or list(env.collected_products)
 
         cards = self._build_cards_from_selection(env, selected_ids, locale=locale)
-        if not cards and search_tools_used and len(selected_ids) < len(env.collected_products):
-            cards = self._build_cards_from_selection(env, list(env.collected_products), locale=locale)
+        if not cards and any_search_found and len(selected_ids) < len(env.collected_products):
+            fresh_ids = [pid for pid in env.collected_products if pid not in prev_product_ids]
+            cards = self._build_cards_from_selection(env, fresh_ids or list(env.collected_products), locale=locale)
         is_conversational = not env.trace and not cards
 
         if env.discovered_web_products:
@@ -1545,6 +2201,9 @@ class MomoAgentRuntime:
                 },
             )
 
+        for action_obj in env.web_actions:
+            yield _format_sse("action", action_obj)
+
         if not reply_text:
             if cards:
                 reply_text = (
@@ -1570,19 +2229,32 @@ class MomoAgentRuntime:
         latency_ms = int((time.perf_counter() - t0) * 1000)
         total_cost = env.total_usage.estimated_cost_vnd()
         failed_sources = list(dict.fromkeys(env.failed_sources))
+        budget_snapshot = (
+            self._api_budget.snapshot(env.session_key)
+            if self._api_budget is not None
+            else {"recommended_mode": env.api_budget_mode, "reason": env.api_budget_reason}
+        )
         telemetry = {
             "trace_id": trace_id,
             "query": req.message,
             "locale": locale,
-            "pipeline_mode": "gemini_native_fc" if self.uses_native_gemini_fc else "structured_agent",
-            "llm_provider": self._llm.name,
+            "pipeline_mode": active_pipeline_mode,
+            "turn_mode": env.turn_mode,
+            "api_budget": {
+                "mode_used": env.api_budget_mode,
+                "reason": env.api_budget_reason,
+                **budget_snapshot,
+            },
+            "llm_provider": active_llm_provider,
             "gemini_model": getattr(self._gemini_provider, "_model", None),
-            "thinking_level": self._thinking_level if self.uses_native_gemini_fc else None,
-            "fallback_reason": None,
+            "thinking_level": self._thinking_level if active_pipeline_mode == "gemini_native_fc" else None,
+            "fallback_reason": local_fallback_reason,
             "latency_ms": latency_ms,
             "result_count": len(cards),
             "collected_count": len(env.collected_products),
             "selected_product_ids": selected_ids,
+            "web_actions": [a["action"] for a in env.web_actions],
+            "connector_stats": env.connector_stats,
             "failed_sources": failed_sources,
             "input_tokens": env.total_usage.input_tokens,
             "output_tokens": env.total_usage.output_tokens,

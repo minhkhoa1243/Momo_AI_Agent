@@ -401,14 +401,31 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
             generic |= {"dep"}
         specific_tokens = [t for t in token_set if t not in generic]
         if specific_tokens:
-            matched = sum(
-                any(f" {alias} " in padded_blob for alias in _SUBTYPE_EQUIV.get(t, _TOKEN_SYNONYMS.get(t, (t,))))
+            matched_tokens = [
+                t
                 for t in specific_tokens
-            )
+                if any(f" {alias} " in padded_blob for alias in _SUBTYPE_EQUIV.get(t, _TOKEN_SYNONYMS.get(t, (t,))))
+            ]
+            matched = len(matched_tokens)
             ratio = matched / len(specific_tokens)
             score += 0.45 * ratio
+            # General syllable-collision guard (zero hardcoded query rules):
+            # When no category/brand matched and a multi-token phrase only collided on a 2-letter syllable
+            # (e.g. "ba" matching "ba lỗ" when searching "ba beo"), reject the weak partial hit unless
+            # vector similarity strongly confirms relevance.
+            only_short_syllable_hit = (
+                not intent.category
+                and not intent.brand
+                and len(specific_tokens) >= 2
+                and matched > 0
+                and ratio < 0.75
+                and all(len(t) <= 2 for t in matched_tokens)
+                and not (product.semantic_score is not None and product.semantic_score >= 0.55)
+            )
+            if only_short_syllable_hit:
+                score *= 0.35
             # Penalize heavily if zero specific item tokens match — UNLESS a required subtype or strong vector match passed
-            if (
+            elif (
                 matched == 0
                 and not required_subtypes
                 and not (product.semantic_score is not None and product.semantic_score >= 0.45)

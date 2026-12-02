@@ -78,6 +78,22 @@ describe("normalizeAgentEvent — chuẩn hóa event của B", () => {
     expect(normalizeAgentEvent("products", { items: [{ id: "1" }] })).toBeNull();
   });
 
+  it("action event chuẩn hóa action, label và payload", () => {
+    expect(
+      normalizeAgentEvent("action", {
+        action: "open_style_studio",
+        label: "Mở trong Style Studio",
+        payload: { auto_compose: true, product: { id: "shopee:1" } },
+      }),
+    ).toEqual({
+      type: "action",
+      action: "open_style_studio",
+      label: "Mở trong Style Studio",
+      payload: { auto_compose: true, product: { id: "shopee:1" } },
+    });
+    expect(normalizeAgentEvent("action", {})).toBeNull();
+  });
+
   it("done/error/event lạ", () => {
     expect(normalizeAgentEvent("done", { latency_ms: 812, cost_vnd: 320, trace_id: "t" })).toEqual({ type: "done", latencyMs: 812, costVnd: 320, traceId: "t" });
     expect(normalizeAgentEvent("error", { code: "X", retryable: false })).toMatchObject({ code: "X", retryable: false });

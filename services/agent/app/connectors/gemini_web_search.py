@@ -180,6 +180,11 @@ class _WebSearchItem(BaseModel):
     original_price_vnd: int | None = None
     brand: str | None = None
     shop_name: str | None = None
+    shop_badge: str | None = None
+    rating: float | None = None
+    rating_count: int = 0
+    sold_count: int = 0
+    review_highlights: list[str] = Field(default_factory=list)
     url: str = ""
     image_url: str | None = None
     category: str | None = None
@@ -281,6 +286,11 @@ class GeminiWebSearchConnector(BaseConnector):
             '- "original_price_vnd": integer or null\n'
             '- "brand": brand name\n'
             '- "shop_name": store/website name\n'
+            '- "shop_badge": official/mall badge if shown in search results (e.g. "Shopee Mall", "TikTok Mall", "LazMall", "Tiki Trading"), else null\n'
+            '- "rating": float 0..5 ONLY if explicitly shown in search results, else null\n'
+            '- "rating_count": integer review count ONLY if shown, else 0\n'
+            '- "sold_count": integer sold count ONLY if shown, else 0\n'
+            '- "review_highlights": array of up to 2 short factual buyer review/rating snippets observed in search results (e.g. "4.9/5 from 320 reviews, praised for thick fabric"), or [] if none observed\n'
             '- "url": exact real product page URL from your search results\n'
             '- "image_url": null (ONLY set if an exact direct HTTPS product image URL appeared verbatim in search results; NEVER guess or fabricate an image URL)\n'
             '- "category": one of tops, bottoms, outerwear, dresses, shoes, bags, accessories\n'
@@ -288,8 +298,9 @@ class GeminiWebSearchConnector(BaseConnector):
             '- "gender": male, female, or unisex\n'
             "Rules:\n"
             "- Only return real fashion items that directly match the user's request.\n"
+            "- Spread results across DIFFERENT platforms (Shopee, TikTok Shop, Lazada, Tiki, and official Vietnamese brand stores) whenever real listings exist.\n"
             "- Do NOT return swimwear, bikini, or underwear unless explicitly requested.\n"
-            "- Do NOT invent URLs; every URL must come from your Google Search results.\n"
+            "- Do NOT invent URLs, prices, ratings, or reviews; every fact must come from your Google Search results.\n"
             "- Output valid JSON only."
         )
 
@@ -431,6 +442,24 @@ class GeminiWebSearchConnector(BaseConnector):
             if gender not in {"male", "female", "unisex"}:
                 gender = infer_gender(title, default=intent.gender or "unisex")
 
+            rating_raw = item.get("rating")
+            rating = (
+                round(float(rating_raw), 2)
+                if isinstance(rating_raw, (int, float)) and 0.0 < float(rating_raw) <= 5.0
+                else None
+            )
+            rating_cnt_raw = item.get("rating_count")
+            rating_count = int(rating_cnt_raw) if isinstance(rating_cnt_raw, (int, float)) and rating_cnt_raw > 0 else 0
+            sold_raw = item.get("sold_count")
+            sold_count = int(sold_raw) if isinstance(sold_raw, (int, float)) and sold_raw > 0 else 0
+            raw_hl = item.get("review_highlights")
+            review_highlights = (
+                [str(x).strip()[:160] for x in raw_hl if str(x).strip()][:3]
+                if isinstance(raw_hl, list)
+                else []
+            )
+            shop_badge = str(item.get("shop_badge") or "").strip() or ("Web Verified" if grounding_chunks else None)
+
             results.append(
                 Product(
                     id=f"{source.value}:{ext_id}",
@@ -445,11 +474,15 @@ class GeminiWebSearchConnector(BaseConnector):
                         "material": infer_material(title),
                         "style": infer_style(title, default=intent.style or "casual"),
                         "discovery_source": self.name,
+                        **({"review_highlights": review_highlights} if review_highlights else {}),
                     },
                     price=price,
                     original_price=orig_price,
+                    rating=rating,
+                    rating_count=rating_count,
+                    sold_count=sold_count,
                     shop_name=shop_name,
-                    shop_badge="Web Verified" if grounding_chunks else None,
+                    shop_badge=shop_badge,
                     url=safe_url,
                     images=images,
                     semantic_score=0.78,

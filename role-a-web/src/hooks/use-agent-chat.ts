@@ -20,6 +20,7 @@ import { newId } from "@/lib/utils";
 export interface ChatMessage extends StoredMessage {
   pending?: boolean;
   status?: string;
+  statusMessage?: string;
   imageData?: string;
 }
 
@@ -34,9 +35,10 @@ export interface UseAgentChatOptions {
   isUser: boolean;
   locale: "vi" | "en";
   onConversationCreated?: (id: string) => void;
+  onAction?: (ev: Extract<UiEvent, { type: "action" }>) => void;
 }
 
-export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgentChatOptions) {
+export function useAgentChat({ isUser, locale, onConversationCreated, onAction }: UseAgentChatOptions) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [phase, setPhase] = useState<ChatPhase>("idle");
@@ -123,7 +125,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
               }
               break;
             case "status":
-              patchAssistant(asstId, (m) => ({ ...m, status: ev.step }));
+              patchAssistant(asstId, (m) => ({ ...m, status: ev.step, statusMessage: ev.message }));
               break;
             case "intent":
               intent = ev.intent;
@@ -136,6 +138,11 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
             case "clarify":
               parts.push({ type: "clarify", question: ev.question, quickReplies: ev.quickReplies });
               patchAssistant(asstId, (m) => ({ ...m, parts: [...parts] }));
+              break;
+            case "action":
+              parts.push({ type: "action", action: ev.action, label: ev.label, payload: ev.payload });
+              patchAssistant(asstId, (m) => ({ ...m, parts: [...parts] }));
+              onAction?.(ev);
               break;
             case "text":
               text_ += ev.delta;
@@ -189,7 +196,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
         });
       }
     },
-    [conversationId, isUser, lastIntent, locale, messages, onConversationCreated, phase],
+    [conversationId, isUser, lastIntent, locale, messages, onAction, onConversationCreated, phase],
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);

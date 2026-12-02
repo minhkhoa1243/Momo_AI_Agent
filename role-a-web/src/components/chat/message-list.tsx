@@ -1,6 +1,6 @@
 "use client";
 /** Danh sách tin nhắn + mọi trạng thái của 1 câu trả lời (A4, A5, A12). */
-import { AlertTriangle, Check, Copy, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, BookmarkCheck, Check, Copy, Loader2, RefreshCw, Search, SlidersHorizontal, Sparkles, UserCheck } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
@@ -84,10 +84,11 @@ interface Props {
   onQuickReply: (text: string) => void;
   onRetry: () => void;
   onViewAll: (part: Extract<MessagePart, { type: "products" }>) => void;
+  onRunAction?: (part: Extract<MessagePart, { type: "action" }>) => void;
   reorderingId: string | null;
 }
 
-export function MessageList({ messages, agentName, onQuickReply, onRetry, onViewAll, reorderingId }: Props) {
+export function MessageList({ messages, agentName, onQuickReply, onRetry, onViewAll, onRunAction, reorderingId }: Props) {
   const t = useTranslations("chat");
 
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
@@ -116,6 +117,7 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
             onQuickReply={onQuickReply}
             onRetry={onRetry}
             onViewAll={onViewAll}
+            onRunAction={onRunAction}
           />
         ),
       )}
@@ -123,14 +125,30 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
   );
 }
 
+function ActionIcon({ action }: { action: string }) {
+  switch (action) {
+    case "open_style_studio":
+      return <Sparkles className="size-3.5 text-room-accent" />;
+    case "open_search_page":
+      return <Search className="size-3.5 text-room-accent" />;
+    case "save_outfit":
+      return <BookmarkCheck className="size-3.5 text-room-accent" />;
+    case "update_profile":
+      return <UserCheck className="size-3.5 text-room-accent" />;
+    default:
+      return <SlidersHorizontal className="size-3.5 text-room-accent" />;
+  }
+}
+
 function AssistantMessage({
-  m, agentName, isLast, reordering, onQuickReply, onRetry, onViewAll,
-}: { m: ChatMessage; agentName?: string; isLast: boolean; reordering: boolean } & Pick<Props, "onQuickReply" | "onRetry" | "onViewAll">) {
+  m, agentName, isLast, reordering, onQuickReply, onRetry, onViewAll, onRunAction,
+}: { m: ChatMessage; agentName?: string; isLast: boolean; reordering: boolean } & Pick<Props, "onQuickReply" | "onRetry" | "onViewAll" | "onRunAction">) {
   const t = useTranslations("chat");
   const tc = useTranslations("chips");
   const [copied, setCopied] = useState(false);
   const products = m.parts.find((p): p is Extract<MessagePart, { type: "products" }> => p.type === "products");
   const clarify = m.parts.find((p): p is Extract<MessagePart, { type: "clarify" }> => p.type === "clarify");
+  const actions = m.parts.filter((p): p is Extract<MessagePart, { type: "action" }> => p.type === "action");
   const error = m.parts.find((p): p is Extract<MessagePart, { type: "error" }> => p.type === "error");
 
   return (
@@ -144,7 +162,7 @@ function AssistantMessage({
         <div className="flex flex-col gap-2" aria-live="polite">
           <p className="glass-pill inline-flex items-center gap-2 self-start rounded-full px-3.5 py-1.5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin text-room-accent" />
-            {t.has(`status.${m.status}`) ? t(`status.${m.status}`) : t("status.working")}
+            {t.has(`status.${m.status}`) ? t(`status.${m.status}`) : (m.statusMessage || t("status.working"))}
           </p>
           {m.status === "searching_sources" && (
             <div className="grid gap-1.5 sm:grid-cols-2">
@@ -193,6 +211,23 @@ function AssistantMessage({
       )}
 
       {products && <StoreSearchLinks part={products} />}
+
+      {actions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {actions.map((act, idx) => (
+            <button
+              key={`${act.action}-${idx}`}
+              type="button"
+              onClick={() => onRunAction?.(act)}
+              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-transform hover:-translate-y-px"
+            >
+              <ActionIcon action={act.action} />
+              <span>{act.label || act.action}</span>
+              <span aria-hidden>→</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {error && (
         <div className="glass flex items-start gap-2 rounded-2xl border-destructive/40 px-3.5 py-2.5 text-sm" role="alert">
