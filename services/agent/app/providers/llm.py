@@ -316,7 +316,7 @@ class GeminiProvider(LLMProvider):
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         embedding_model: str = "gemini-embedding-001",
         embedding_dimensions: int = 768,
     ):
@@ -338,25 +338,26 @@ class GeminiProvider(LLMProvider):
             )
         except Exception as exc:
             msg = str(exc)
-            if ("404" in msg or "NOT_FOUND" in msg) and self._model != "gemini-2.5-flash":
+            if ("404" in msg or "NOT_FOUND" in msg) and self._model != "gemini-3.5-flash-lite":
                 resp = self._client.models.generate_content(
-                    model="gemini-2.5-flash",
+                    model="gemini-3.5-flash-lite",
                     contents=contents,
                     config=config,
                 )
-                logger.info("Auto-healed Gemini model '%s' -> 'gemini-2.5-flash'", self._model)
-                self._model = "gemini-2.5-flash"
+                logger.info("Auto-healed Gemini model '%s' -> 'gemini-3.5-flash-lite'", self._model)
+                self._model = "gemini-3.5-flash-lite"
                 return resp
             raise
 
-    @staticmethod
-    def _zero_thinking_cfg(types_mod: Any) -> Any:
-        if hasattr(types_mod, "ThinkingConfig"):
-            try:
-                return types_mod.ThinkingConfig(thinking_budget=0)
-            except Exception:
-                return None
-        return None
+    def _minimal_thinking_cfg(self, types_mod: Any) -> Any:
+        if not hasattr(types_mod, "ThinkingConfig"):
+            return None
+        try:
+            if self._model.startswith("gemini-3") and hasattr(types_mod, "ThinkingLevel"):
+                return types_mod.ThinkingConfig(thinking_level=types_mod.ThinkingLevel.MINIMAL)
+            return types_mod.ThinkingConfig(thinking_budget=0)
+        except Exception:
+            return None
 
     async def generate_structured(
         self,
@@ -373,7 +374,7 @@ class GeminiProvider(LLMProvider):
                 response_mime_type="application/json",
                 response_schema=response_model,
                 temperature=temperature,
-                thinking_config=self._zero_thinking_cfg(types),
+                thinking_config=self._minimal_thinking_cfg(types),
             )
             return self._generate_sync_with_fallback(prompt, config)
 
@@ -419,7 +420,7 @@ class GeminiProvider(LLMProvider):
                 response_mime_type="application/json",
                 response_schema=response_model,
                 temperature=temperature,
-                thinking_config=self._zero_thinking_cfg(types),
+                thinking_config=self._minimal_thinking_cfg(types),
             )
             return self._generate_sync_with_fallback(parts, config)
 
@@ -453,7 +454,7 @@ class GeminiProvider(LLMProvider):
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction or None,
                 temperature=temperature,
-                thinking_config=self._zero_thinking_cfg(types),
+                thinking_config=self._minimal_thinking_cfg(types),
             )
             return self._generate_sync_with_fallback(prompt, config)
 
@@ -479,17 +480,10 @@ class GeminiProvider(LLMProvider):
         """True low-TTFT token streaming from Google AI Studio (`client.aio.models.generate_content_stream`)."""
         from google.genai import types
 
-        thinking_cfg = None
-        if hasattr(types, "ThinkingConfig"):
-            try:
-                thinking_cfg = types.ThinkingConfig(thinking_budget=0)
-            except Exception:
-                thinking_cfg = None
-
         config = types.GenerateContentConfig(
             system_instruction=system_instruction or None,
             temperature=temperature,
-            thinking_config=thinking_cfg,
+            thinking_config=self._minimal_thinking_cfg(types),
         )
         try:
             stream = await self._client.aio.models.generate_content_stream(

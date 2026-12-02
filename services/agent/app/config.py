@@ -45,9 +45,9 @@ class Settings(BaseSettings):
 
     # Gemini API (google-genai — Google AI Studio primary model)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
-    # Thinking level for agentic reasoning (none | minimal | low | medium | high); none/minimal keeps <1s latency
-    gemini_thinking_level: str = "none"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    # Gemini 3.5 Thinking level (minimal | low | medium | high); minimal keeps <1s latency
+    gemini_thinking_level: str = "minimal"
     # Review #5: text-embedding-004 is deprecated; use gemini-embedding-001 with MRL 768 dims.
     gemini_embedding_model: str = "gemini-embedding-001"
     gemini_embedding_dimensions: int = 768

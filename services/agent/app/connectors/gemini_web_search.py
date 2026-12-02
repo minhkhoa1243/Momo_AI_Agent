@@ -179,7 +179,7 @@ class GeminiWebSearchConnector(BaseConnector):
     def __init__(
         self,
         api_key: str = "",
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         enabled: bool = True,
         timeout_seconds: float = 8.0,
         client: Any | None = None,
@@ -277,11 +277,23 @@ class GeminiWebSearchConnector(BaseConnector):
             response_schema=_WebSearchResponse,
             temperature=0.2,
         )
-        return client.models.generate_content(
-            model=self._model,
-            contents=prompt,
-            config=config,
-        )
+        try:
+            return client.models.generate_content(
+                model=self._model,
+                contents=prompt,
+                config=config,
+            )
+        except Exception as exc:
+            msg = str(exc)
+            if ("404" in msg or "NOT_FOUND" in msg) and self._model != "gemini-3.5-flash-lite":
+                resp = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=config,
+                )
+                self._model = "gemini-3.5-flash-lite"
+                return resp
+            raise
 
     def _normalize_response(
         self,

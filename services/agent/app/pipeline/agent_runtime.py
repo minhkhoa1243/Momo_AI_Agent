@@ -1076,8 +1076,16 @@ class MomoAgentRuntime:
             thinking_cfg = None
             if hasattr(types, "ThinkingConfig"):
                 try:
-                    if self._thinking_level in {"medium", "high"}:
-                        level_enum = getattr(types.ThinkingLevel, self._thinking_level.upper(), self._thinking_level)
+                    eff_level = (
+                        self._thinking_level
+                        if self._thinking_level in {"minimal", "low", "medium", "high"}
+                        else "minimal"
+                    )
+                    if model.startswith("gemini-3") and hasattr(types, "ThinkingLevel"):
+                        level_enum = getattr(types.ThinkingLevel, eff_level.upper(), eff_level)
+                        thinking_cfg = types.ThinkingConfig(thinking_level=level_enum)
+                    elif eff_level in {"medium", "high"} and hasattr(types, "ThinkingLevel"):
+                        level_enum = getattr(types.ThinkingLevel, eff_level.upper(), eff_level)
                         thinking_cfg = types.ThinkingConfig(thinking_level=level_enum)
                     else:
                         thinking_cfg = types.ThinkingConfig(thinking_budget=0)
@@ -1100,14 +1108,14 @@ class MomoAgentRuntime:
                     )
                 except Exception as exc:
                     msg = str(exc)
-                    if ("404" in msg or "NOT_FOUND" in msg) and model != "gemini-2.5-flash":
+                    if ("404" in msg or "NOT_FOUND" in msg) and model != "gemini-3.5-flash-lite":
                         resp = client.models.generate_content(
-                            model="gemini-2.5-flash",
+                            model="gemini-3.5-flash-lite",
                             contents=curr_contents,
                             config=curr_config,
                         )
-                        model = "gemini-2.5-flash"
-                        self._gemini_provider._model = "gemini-2.5-flash"
+                        model = "gemini-3.5-flash-lite"
+                        self._gemini_provider._model = "gemini-3.5-flash-lite"
                         return resp
                     raise
 
