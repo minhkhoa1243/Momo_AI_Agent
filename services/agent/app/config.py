@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     google_api_key: str = ""
     google_api_keys: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
-    gemini_fallback_models: str = "gemini-2.5-flash-lite,gemini-2.5-flash"
+    gemini_fallback_models: str = "gemini-3.5-flash,gemini-2.5-flash-lite,gemini-2.5-flash"
     # Gemini 3.5 Thinking level (minimal | low | medium | high); minimal keeps <1s latency
     gemini_thinking_level: str = "minimal"
     # Review #5: text-embedding-004 is deprecated; use gemini-embedding-001 with MRL 768 dims.
@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     openrouter_api_keys: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
+    openrouter_model: str = "openrouter/free"
 
     mistral_api_key: str = ""
     mistral_api_keys: str = ""
@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     sambanova_api_key: str = ""
     sambanova_api_keys: str = ""
     sambanova_base_url: str = "https://api.sambanova.ai/v1"
-    sambanova_model: str = "Meta-Llama-3.3-70B-Instruct"
+    sambanova_model: str = "gemma-4-31B-it"
 
     github_models_api_key: str = ""
     github_models_api_keys: str = ""

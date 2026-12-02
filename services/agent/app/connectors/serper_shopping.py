@@ -38,6 +38,35 @@ def _parse_vnd_price(raw: Any) -> int:
     return int(re.sub(r"\D", "", match.group(1))) if match else 0
 
 
+def _is_google_shopping_offer_link(link: str) -> bool:
+    try:
+        url = urlsplit(link)
+        host = (url.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if host not in {"google.com", "www.google.com", "google.com.vn", "www.google.com.vn"}:
+        return False
+    q = (url.query or "").lower()
+    return url.path.startswith("/search") and ("ibp=oshop" in q or "udm=28" in q or "tbm=shop" in q)
+
+
+def _infer_source_from_link_or_shop(link: str, shop_name: str = "") -> ProductSource | None:
+    if not link:
+        return None
+    if _is_google_shopping_offer_link(link):
+        shop_low = (shop_name or "").strip().lower()
+        if "shopee" in shop_low:
+            return ProductSource.SHOPEE
+        if "tiktok" in shop_low:
+            return ProductSource.TIKTOK_SHOP
+        if "lazada" in shop_low:
+            return ProductSource.LAZADA
+        if "tiki" in shop_low:
+            return ProductSource.TIKI
+        return ProductSource.LOCAL_BRAND
+    return _infer_source_from_link(link)
+
+
 def _infer_source_from_link(link: str) -> ProductSource | None:
     try:
         url = urlsplit(link)
@@ -97,15 +126,15 @@ class SerperShoppingConnector(BaseConnector):
                 break
             title = (raw.get("title") or "").strip()
             link = (raw.get("link") or "").strip()
+            shop = (raw.get("source") or "Online Store").strip()
             price = _parse_vnd_price(raw.get("price"))
             category = classify_fashion_title(title)
-            src = _infer_source_from_link(link)
+            src = _infer_source_from_link_or_shop(link, shop)
             if src is None or (target_source is not None and src != target_source):
                 continue
             if price <= 0 or not category or (category_hint and category != category_hint):
                 continue
 
-            shop = (raw.get("source") or "Online Store").strip()
             ext_id = str(raw.get("productId") or hashlib.sha1(f"{src.value}:{link}".encode()).hexdigest()[:12])
             img = raw.get("imageUrl") or raw.get("thumbnail")
             rating_val = raw.get("rating")

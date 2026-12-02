@@ -11,6 +11,18 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _SPLIT_RE = re.compile(r"[\s,;]+")
+_PLACEHOLDER_KEY_RE = re.compile(
+    r"^(?:aq\.your\w*|sk-\.{2,}|gsk_\.{2,}|csk-\.{2,}|sk-or-v1-\.{2,}|"
+    r"github_pat_\.{2,}|hf_\.{2,}|serper_key_\d+|your[_-].*|change[_-]?me|\.{3,}|<.+>)$",
+    re.IGNORECASE,
+)
+
+
+def is_placeholder_api_key(key: str) -> bool:
+    cleaned = (key or "").strip()
+    if not cleaned:
+        return True
+    return bool(_PLACEHOLDER_KEY_RE.match(cleaned))
 
 
 def parse_api_keys(
@@ -23,7 +35,7 @@ def parse_api_keys(
     - direct string values (single key OR comma/semicolon/newline-separated list),
     - explicit sequences of keys, and
     - numbered environment variables (e.g. `GEMINI_API_KEY_2` .. `GEMINI_API_KEY_10`).
-    Order is preserved; empty/placeholder entries are ignored.
+    Order is preserved; empty and copy-pasted example placeholders (e.g. `AIzaKey1`) are ignored.
     """
     ordered: list[str] = []
     seen: set[str] = set()
@@ -37,7 +49,7 @@ def parse_api_keys(
             parts = [str(x).strip() for x in val if x]
         for part in parts:
             cleaned = part.strip().strip('"').strip("'")
-            if cleaned and cleaned not in seen:
+            if cleaned and not is_placeholder_api_key(cleaned) and cleaned not in seen:
                 seen.add(cleaned)
                 ordered.append(cleaned)
 
@@ -54,20 +66,44 @@ def parse_api_keys(
 
 
 def is_vertex_express_key(api_key: str) -> bool:
-    """Google Vertex AI Express Mode API keys begin with `AQ.` (distinct from AI Studio `AIza...` keys)."""
+    """Google Vertex AI Express Mode (and newer AI Studio) API keys begin with `AQ.`."""
     return (api_key or "").strip().startswith("AQ.")
 
 
-def build_gemini_client(api_key: str) -> Any:
+def should_retry_aq_in_ai_studio(api_key: str, exc: BaseException | str) -> bool:
+    """
+    Google AI Studio now also issues `AQ.` keys alongside Vertex AI Express Mode.
+    When an `AQ.` key sent to `vertexai=True` fails with a Vertex-API-disabled / 403 error,
+    retrying that same key on Google AI Studio (`vertexai=False`) makes it work automatically!
+    """
+    if not is_vertex_express_key(api_key):
+        return False
+    msg = str(exc).upper()
+    return any(
+        tok in msg
+        for tok in (
+            "AIPLATFORM.GOOGLEAPIS.COM",
+            "AGENT PLATFORM API",
+            "PERMISSION_DENIED",
+            "API_KEY_SERVICE_BLOCKED",
+            "403",
+        )
+    )
+
+
+def build_gemini_client(api_key: str, *, vertexai: bool | None = None) -> Any:
     """
     Construct a `google.genai.Client` supporting BOTH:
-    - Google AI Studio / Gemini Developer API keys (`AIza...`)
-    - Google Vertex AI Express Mode keys (`AQ....`, which require `vertexai=True`).
+    - Google AI Studio / Gemini Developer API (`vertexai=False`), which accepts `AIza...` AND newer `AQ....` keys
+    - Google Vertex AI Express Mode (`vertexai=True`), which accepts GCP Vertex `AQ....` keys.
+    When `vertexai` is None, defaults to `True` for `AQ.` keys and `False` for `AIza...` keys;
+    callers automatically retry `AQ.` keys on the opposite mode when 403/402 indicates the other endpoint.
     """
     from google import genai
 
     key = (api_key or "").strip()
-    if is_vertex_express_key(key):
+    use_vertex = is_vertex_express_key(key) if vertexai is None else bool(vertexai)
+    if use_vertex:
         return genai.Client(vertexai=True, api_key=key)
     return genai.Client(api_key=key)
 
@@ -202,6 +238,22 @@ class ApiKeyPool:
             return True, self._timeout_cd, "timeout"
         if any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "RATE_LIMIT", "RATE LIMIT", "TOO MANY REQUESTS")):
             return True, self._rate_limit_cd, "rate_limit"
+        if any(
+            tok in msg
+            for tok in (
+                "402",
+                "PAYMENT_REQUIRED",
+                "PAYMENT REQUIRED",
+                "PAYMENT_METHOD_REQUIRED",
+                "CREDITS ARE DEPLETED",
+                "DEPLETED",
+                "SUBSCRIPTION",
+                "BILLING",
+                "410",
+                "GONE",
+            )
+        ):
+            return True, self._auth_cd, "billing_or_gone"
         if any(
             tok in msg
             for tok in ("401", "403", "UNAUTHENTICATED", "PERMISSION_DENIED", "API_KEY_INVALID", "INVALID_API_KEY", "API KEY NOT VALID")

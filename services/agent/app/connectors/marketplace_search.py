@@ -32,7 +32,7 @@ from app.connectors.normalizers import (
     normalize_product_images,
 )
 from app.connectors.search_query import build_live_product_query
-from app.providers.api_keys import ApiKeyPool, build_gemini_client
+from app.providers.api_keys import ApiKeyPool, build_gemini_client, should_retry_aq_in_ai_studio
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
@@ -296,6 +296,15 @@ class MarketplacePublicSearchConnector(BaseConnector):
                 self._gemini_pool.mark_success(key)
                 return resp
             except Exception as exc:
+                if should_retry_aq_in_ai_studio(key, exc):
+                    try:
+                        ai_client = build_gemini_client(key, vertexai=False)
+                        self._gemini_clients_by_key[key] = ai_client
+                        resp = self._gemini_generate_on_client(ai_client, prompt, config)
+                        self._gemini_pool.mark_success(key)
+                        return resp
+                    except Exception as retry_exc:
+                        exc = retry_exc
                 last_exc = exc
                 rotated, _ = self._gemini_pool.mark_failed(key, exc)
                 if not rotated:
@@ -327,14 +336,43 @@ class MarketplacePublicSearchConnector(BaseConnector):
         candidates = self._serper_pool.iter_candidate_keys()
         if not candidates:
             return []
+        raw_q = intent.raw_query.strip()
+        base_q = raw_q if (raw_q and len(raw_q) <= 64) else (build_live_product_query(intent) or raw_q)
+        target_label = "shopee" if target == ProductSource.SHOPEE else "tiktok shop"
+        shop_payload = {"q": f"{base_q} {target_label}", "gl": "vn", "hl": "vi", "num": min(max(limit * 3, 15), 40)}
         site_q = self._build_site_query(intent, target)
-        payload = {"q": site_q, "gl": "vn", "hl": "vi", "num": min(max(limit, 8), 20)}
+        web_payload = {"q": site_q, "gl": "vn", "hl": "vi", "num": min(max(limit, 8), 20)}
+
+        from app.connectors.serper_shopping import SerperShoppingConnector
+
         last_exc: Exception | None = None
         for key in candidates:
             headers = {"X-API-KEY": key, "Content-Type": "application/json"}
             try:
                 async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 6.0)) as client:
-                    resp = await client.post(self.SERPER_SEARCH_ENDPOINT, json=payload, headers=headers)
+                    # Prefer Serper /shopping (returns live Shopee/TikTok Shop prices, ratings, review counts & images!)
+                    shop_resp = await client.post(
+                        SerperShoppingConnector.ENDPOINT, json=shop_payload, headers=headers
+                    )
+                    shop_resp.raise_for_status()
+                    shop_body = shop_resp.json()
+                    shop_items = SerperShoppingConnector(api_key=key).normalize_shopping_results(
+                        shop_body.get("shopping") or [],
+                        category_hint=intent.category,
+                        gender_hint=intent.gender,
+                        limit=limit,
+                        target_source=target,
+                    )
+                    if intent.price_min is not None:
+                        shop_items = [p for p in shop_items if p.price >= intent.price_min]
+                    if intent.price_max is not None:
+                        shop_items = [p for p in shop_items if p.price <= intent.price_max]
+                    if shop_items:
+                        self._serper_pool.mark_success(key)
+                        return shop_items
+
+                    # Fallback to Serper /search organic site: query
+                    resp = await client.post(self.SERPER_SEARCH_ENDPOINT, json=web_payload, headers=headers)
                     resp.raise_for_status()
                     body = resp.json()
                 self._serper_pool.mark_success(key)

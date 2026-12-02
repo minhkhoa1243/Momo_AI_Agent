@@ -16,7 +16,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.config import Settings
-from app.providers.api_keys import ApiKeyPool, build_gemini_client
+from app.providers.api_keys import ApiKeyPool, build_gemini_client, is_vertex_express_key, should_retry_aq_in_ai_studio
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -331,6 +331,7 @@ class GeminiProvider(LLMProvider):
     ):
         self._key_pool = key_pool if key_pool is not None else ApiKeyPool("gemini", [api_key] if api_key else [])
         self._clients_by_key: dict[str, Any] = {}
+        self._key_vertex_mode: dict[str, bool] = {}
         self._override_client: Any | None = None
         self._model = model
         self._fallback_models = list(
@@ -364,16 +365,31 @@ class GeminiProvider(LLMProvider):
     def _client(self, value: Any) -> None:
         self._override_client = value
 
-    def _client_for_key(self, key: str) -> Any:
+    def _client_for_key(self, key: str, *, force_ai_studio: bool = False) -> Any:
         cache = getattr(self, "_clients_by_key", None)
         if cache is None:
             cache = {}
             self._clients_by_key = cache
+        modes = getattr(self, "_key_vertex_mode", None)
+        if modes is None:
+            modes = {}
+            self._key_vertex_mode = modes
+        if force_ai_studio:
+            modes[key] = False
+            client = build_gemini_client(key, vertexai=False)
+            cache[key] = client
+            return client
         client = cache.get(key)
         if client is None:
-            client = build_gemini_client(key)
+            use_vertex = modes.get(key, is_vertex_express_key(key))
+            modes[key] = use_vertex
+            client = build_gemini_client(key, vertexai=use_vertex) if not use_vertex else build_gemini_client(key)
             cache[key] = client
         return client
+
+    def _can_fallback_aq_to_ai_studio(self, key: str, exc: BaseException) -> bool:
+        modes = getattr(self, "_key_vertex_mode", {})
+        return modes.get(key, is_vertex_express_key(key)) and should_retry_aq_in_ai_studio(key, exc)
 
     def _candidate_models(self) -> list[str]:
         out = [self._model]
@@ -427,6 +443,15 @@ class GeminiProvider(LLMProvider):
                 self.last_error = None
                 return resp
             except Exception as exc:
+                if self._can_fallback_aq_to_ai_studio(key, exc):
+                    try:
+                        ai_client = self._client_for_key(key, force_ai_studio=True)
+                        resp, _ = self._generate_sync_on_client(ai_client, contents, config)
+                        self._key_pool.mark_success(key)
+                        self.last_error = None
+                        return resp
+                    except Exception as retry_exc:
+                        exc = retry_exc
                 last_exc = exc
                 self.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
                 rotated, _ = self._key_pool.mark_failed(key, exc)
@@ -459,6 +484,18 @@ class GeminiProvider(LLMProvider):
                 self.last_error = None
                 return resp, used_model
             except Exception as exc:
+                if self._can_fallback_aq_to_ai_studio(key, exc):
+                    try:
+                        ai_client = self._client_for_key(key, force_ai_studio=True)
+                        resp, used_model = await asyncio.wait_for(
+                            asyncio.to_thread(self._generate_sync_on_client, ai_client, contents, config),
+                            timeout=timeout_seconds,
+                        )
+                        self._key_pool.mark_success(key)
+                        self.last_error = None
+                        return resp, used_model
+                    except Exception as retry_exc:
+                        exc = retry_exc
                 last_exc = exc
                 self.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
                 rotated, _ = self._key_pool.mark_failed(key, exc)
@@ -690,6 +727,18 @@ class GeminiProvider(LLMProvider):
                     self._key_pool.mark_success(key)
                     return resp
                 except Exception as exc:
+                    if self._can_fallback_aq_to_ai_studio(key, exc):
+                        try:
+                            ai_client = self._client_for_key(key, force_ai_studio=True)
+                            resp = ai_client.models.embed_content(
+                                model=self._embedding_model,
+                                contents=text,
+                                config=types.EmbedContentConfig(output_dimensionality=self._embedding_dimensions),
+                            )
+                            self._key_pool.mark_success(key)
+                            return resp
+                        except Exception as retry_exc:
+                            exc = retry_exc
                     last_exc = exc
                     rotated, _ = self._key_pool.mark_failed(key, exc)
                     if not rotated:

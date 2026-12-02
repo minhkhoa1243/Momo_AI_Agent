@@ -23,7 +23,7 @@ from app.connectors.normalizers import (
     is_suspicious_image_url,
     normalize_product_images,
 )
-from app.providers.api_keys import ApiKeyPool, build_gemini_client
+from app.providers.api_keys import ApiKeyPool, build_gemini_client, should_retry_aq_in_ai_studio
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
@@ -299,6 +299,15 @@ class GeminiWebSearchConnector(BaseConnector):
                 self._key_pool.mark_success(key)
                 return resp
             except Exception as exc:
+                if should_retry_aq_in_ai_studio(key, exc):
+                    try:
+                        ai_client = build_gemini_client(key, vertexai=False)
+                        self._clients_by_key[key] = ai_client
+                        resp = self._generate_on_client(ai_client, contents, config)
+                        self._key_pool.mark_success(key)
+                        return resp
+                    except Exception as retry_exc:
+                        exc = retry_exc
                 last_exc = exc
                 rotated, _ = self._key_pool.mark_failed(key, exc)
                 if not rotated:

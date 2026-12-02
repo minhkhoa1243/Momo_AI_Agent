@@ -439,3 +439,69 @@ async def test_proactive_round_robin_rotates_healthy_keys_and_providers_automati
         assert txt and txt.startswith("ok:")
     assert hits == ["gemini", "groq", "cerebras", "gemini"]
 
+
+@pytest.mark.asyncio
+async def test_placeholder_filter_402_cooldown_aq_ai_studio_fallback_and_serper_shopee_source(monkeypatch):
+    # 1. Placeholder keys like your_key / sk-... / gsk_... / serper_key_1 are automatically dropped
+    cleaned = parse_api_keys("your_gemini_key, sk-..., gsk_..., serper_key_1, AQ.RealKeySample12345678")
+    assert cleaned == ["AQ.RealKeySample12345678"]
+
+    # 2. HTTP 402 Payment Required / 410 Gone immediately triggers billing_or_gone cooldown rotation
+    pool_402 = ApiKeyPool("mistral", ["key-zero-credits", "key-good-backup"])
+    rot, kind = pool_402.mark_failed("key-zero-credits", RuntimeError("402 Payment Required: subscription required"))
+    assert rot is True and kind == "billing_or_gone"
+    assert pool_402.get_active_key() == "key-good-backup"
+
+    # 3. Google AI Studio AQ. key rejected on vertexai=True (403 Agent Platform API disabled)
+    #    automatically falls back to vertexai=False (AI Studio) and caches the working mode!
+    calls: list[bool | None] = []
+
+    def fake_build(api_key: str, *, vertexai: bool | None = None) -> Any:
+        use_vx = is_vertex_express_key(api_key) if vertexai is None else vertexai
+        calls.append(use_vx)
+
+        class _Models:
+            def generate_content(self, **kwargs):
+                if use_vx:
+                    raise RuntimeError("403 PERMISSION_DENIED: Agent Platform API has not been used in project")
+                return SimpleNamespace(
+                    text="AI Studio AQ OK",
+                    usage_metadata=SimpleNamespace(prompt_token_count=4, candidates_token_count=3),
+                )
+
+        return SimpleNamespace(models=_Models())
+
+    monkeypatch.setattr("app.providers.llm.build_gemini_client", fake_build)
+    aq_pool = ApiKeyPool("gemini", ["AQ.AiStudioNewStyleKey12345"])
+    gprov = GeminiProvider(model="gemini-3.5-flash-lite", key_pool=aq_pool)
+    text, _ = await gprov.generate_text("Hi")
+    assert text == "AI Studio AQ OK"
+    assert True in calls and False in calls
+    assert aq_pool.snapshot()["available_keys"] == 1
+
+    # 4. Serper /shopping items wrapped in google.com/search?ibp=oshop with source="Shopee" map to SHOPEE!
+    from app.connectors.serper_shopping import SerperShoppingConnector
+
+    serper = SerperShoppingConnector(api_key="fake-serper-key")
+    prods = serper.normalize_shopping_results(
+        [
+            {
+                "title": "Áo Khoác Bomber Nam Đen Form Rộng",
+                "link": "https://www.google.com/search?ibp=oshop&q=bomber",
+                "source": "Shopee",
+                "price": "199.000 ₫",
+                "rating": 4.9,
+                "ratingCount": 42,
+                "imageUrl": "https://encrypted-tbn3.gstatic.com/shopping?q=tbn:123",
+            }
+        ],
+        category_hint="outerwear",
+        target_source=ProductSource.SHOPEE,
+    )
+    assert len(prods) == 1
+    assert prods[0].source == ProductSource.SHOPEE
+    assert prods[0].price == 199_000
+    assert prods[0].rating == 4.9
+    assert prods[0].rating_count == 42
+
+
