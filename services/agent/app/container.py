@@ -113,8 +113,11 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     if gemini_web.is_enabled:
         fallback_connectors.append(gemini_web)
     shopify_enabled = cfg.enable_live_shopify if cfg.enable_live_shopify is not None else is_cloud_runtime
-    if shopify_enabled:
-        fallback_connectors.append(ShopifyStorefrontSearchConnector(timeout_seconds=cfg.source_timeout_seconds))
+    shopify_storefront = (
+        ShopifyStorefrontSearchConnector(timeout_seconds=cfg.source_timeout_seconds) if shopify_enabled else None
+    )
+    if shopify_storefront is not None:
+        fallback_connectors.append(shopify_storefront)
 
     # Legacy Affiliate Connectors — disabled by default unless explicitly opted in
     if cfg.enable_affiliate_connectors:
@@ -173,6 +176,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         total_timeout_seconds=cfg.agent_timeout_seconds,
         intent_parser=intent_parser,
         brand_shops=brand_shops,
+        shopify_storefront=shopify_storefront,
     )
     orchestrator = AgentOrchestrator(
         intent_parser=intent_parser,

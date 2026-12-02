@@ -50,7 +50,7 @@ class IndexedCatalogConnector(BaseConnector):
             except Exception as exc:
                 logger.debug("Catalog query embedding skipped (%s); using lexical search.", exc)
 
-        from app.connectors.gemini_db import is_unrequested_intimate_or_swim
+        from app.connectors.gemini_db import is_placeholder_product, is_unrequested_intimate_or_swim
 
         products = await self._repo.search_products(
             query_terms=terms,
@@ -63,4 +63,9 @@ class IndexedCatalogConnector(BaseConnector):
             limit=limit,
             brand=intent.brand,
         )
-        return [p for p in products if not is_unrequested_intimate_or_swim(p.title, intent.raw_query)]
+        return [
+            p
+            for p in products
+            if not (self._repo.name == "supabase" and is_placeholder_product(p))
+            and not is_unrequested_intimate_or_swim(p.title, intent.raw_query)
+        ]

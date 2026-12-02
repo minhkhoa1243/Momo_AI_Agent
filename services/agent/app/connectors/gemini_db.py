@@ -39,6 +39,16 @@ _CANONICAL_CATEGORIES: frozenset[str] = frozenset(
 )
 
 
+_PLACEHOLDER_IMAGE_HOSTS: tuple[str, ...] = ("placehold.co", "via.placeholder.com", "dummyimage.com")
+
+
+def is_placeholder_product(product: Product) -> bool:
+    """Return True if a product only has synthetic demo placeholder images (e.g. placehold.co)."""
+    if not product.images:
+        return True
+    return all(any(host in str(img).lower() for host in _PLACEHOLDER_IMAGE_HOSTS) for img in product.images)
+
+
 def is_unrequested_intimate_or_swim(title: str, query: str) -> bool:
     """Return True if a product is swimwear/underwear that the user did not ask for."""
     norm_title = f" {re.sub(r'[^a-z0-9]+', ' ', normalize_vi(title)).strip()} "
@@ -285,6 +295,8 @@ class GeminiDatabaseConnector(BaseConnector):
                 logger.debug("Gemini DB sub-query failed: %s", batch)
                 continue
             for prod in batch:
+                if self._repo.name == "supabase" and is_placeholder_product(prod):
+                    continue
                 if is_unrequested_intimate_or_swim(prod.title, intent.raw_query):
                     continue
                 if self._matches_exclude_terms(prod.title, exclude_terms):
@@ -372,7 +384,12 @@ class GeminiDatabaseConnector(BaseConnector):
             sort_by=sort_by,
             limit=limit,
         )
-        return [p for p in items if not is_unrequested_intimate_or_swim(p.title, raw_query)]
+        return [
+            p
+            for p in items
+            if not (self._repo.name == "supabase" and is_placeholder_product(p))
+            and not is_unrequested_intimate_or_swim(p.title, raw_query)
+        ]
 
     async def get_catalog_stats(self, budget_max: int | None = None) -> dict[str, object]:
         """Return live catalog inventory summary (counts, price ranges, top brands)."""

@@ -12,9 +12,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.connectors.agentic_extractor import AgenticWebExtractor
-from app.connectors.gemini_db import GeminiDatabaseConnector, is_unrequested_intimate_or_swim
+from app.connectors.gemini_db import GeminiDatabaseConnector, is_placeholder_product, is_unrequested_intimate_or_swim
 from app.connectors.gemini_web_search import GeminiWebSearchConnector
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
+from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.connectors.tiki import TikiPublicConnector
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.outfit_tools import OutfitToolsService
@@ -446,6 +447,7 @@ class MomoAgentRuntime:
         total_timeout_seconds: float = 22.0,
         intent_parser: IntentParser | None = None,
         brand_shops: ShopifyHaravanConnector | None = None,
+        shopify_storefront: ShopifyStorefrontSearchConnector | None = None,
     ):
         self._llm = llm
         self._gemini_provider = gemini_provider or _resolve_gemini_provider(llm)
@@ -460,6 +462,7 @@ class MomoAgentRuntime:
         self._outfit_tools = outfit_tools
         self._intent_parser = intent_parser or IntentParser(llm)
         self._brand_shops = brand_shops
+        self._shopify_storefront = shopify_storefront
         self._enabled = enabled
         self._max_steps = max(1, min(max_steps, 6))
         self._total_timeout = total_timeout_seconds
@@ -566,7 +569,7 @@ class MomoAgentRuntime:
 
                 raw_items = await self._repo.search_products(
                     query_terms=terms,
-                    category=search_intent.category or category,
+                    category=category or search_intent.category,
                     sources=search_intent.include_sources or None,
                     exclude_sources=search_intent.exclude_sources or None,
                     price_min=price_min,
@@ -575,9 +578,18 @@ class MomoAgentRuntime:
                     limit=limit,
                     brand=tool_brand,
                 )
-                items = [p for p in raw_items if not is_unrequested_intimate_or_swim(p.title, req.message)]
+                items = [
+                    p
+                    for p in raw_items
+                    if not (self._repo.name == "supabase" and is_placeholder_product(p))
+                    and not is_unrequested_intimate_or_swim(p.title, req.message)
+                ]
                 env.register_products(items)
-                obs = _format_products_observation(items)
+                obs = (
+                    _format_products_observation(items)
+                    if items
+                    else "0 real products with photos found in DB. Call search_live_web to find real products online!"
+                )
                 count = len(items)
 
             elif tool_name == "search_live_web":
@@ -591,14 +603,14 @@ class MomoAgentRuntime:
                 )
                 limit = min(max(int(args.get("limit") or 8), 3), 15)
 
+                resolved_cat = (
+                    category
+                    if category in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}
+                    else search_intent.category
+                )
                 web_intent = ParsedIntent(
                     raw_query=query,
-                    category=search_intent.category
-                    or (
-                        category
-                        if category in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}
-                        else None
-                    ),
+                    category=resolved_cat,
                     keywords_vi=[query],
                     gender=gender if gender in {"male", "female", "unisex"} else None,
                     color=color,
@@ -614,8 +626,12 @@ class MomoAgentRuntime:
                     web_tasks.append(("gemini_web_search", self._gemini_web.search(web_intent, limit=limit)))
                 if self._tiki_live is not None and self._tiki_live.is_enabled:
                     web_tasks.append(("tiki_live", self._tiki_live.search(web_intent, limit=limit)))
-                if tool_brand and self._brand_shops is not None and self._brand_shops.is_enabled:
+                if self._brand_shops is not None and self._brand_shops.is_enabled:
                     web_tasks.append((self._brand_shops.name, self._brand_shops.search(web_intent, limit=limit)))
+                if self._shopify_storefront is not None and self._shopify_storefront.is_enabled:
+                    web_tasks.append(
+                        (self._shopify_storefront.name, self._shopify_storefront.search(web_intent, limit=limit))
+                    )
 
                 found: list[Product] = []
                 if not web_tasks:
@@ -965,10 +981,17 @@ class MomoAgentRuntime:
         if not chosen:
             return []
 
-        intent = env.search_intent or ParsedIntent(raw_query=env.request.message, locale=locale)
+        base_intent = env.search_intent or ParsedIntent(raw_query=env.request.message, locale=locale)
+        chosen_cats = {p.category for p in chosen}
+        rank_intent = base_intent.model_copy(update={"category": None}) if len(chosen_cats) > 1 else base_intent
+        real_chosen = [p for p in chosen if not is_placeholder_product(p)]
+        if real_chosen:
+            chosen = real_chosen
         cards: list[ProductCard] = []
         for p in chosen:
-            cards.extend(self._ranking.rank([p], intent, relevance_threshold=0.0001))
+            ranked_one = self._ranking.rank([p], rank_intent, relevance_threshold=0.0001)
+            if ranked_one:
+                cards.extend(ranked_one)
             if len(cards) >= env.request.limit:
                 break
         if len(cards) >= 2:
