@@ -420,30 +420,30 @@ async def test_fast_mode_outfit_shuffle_skips_flatlay_and_enforces_context():
 
 
 @pytest.mark.asyncio
-async def test_gemini_provider_auto_heals_invalid_model_404_to_gemini_2_5_flash():
+async def test_gemini_provider_auto_heals_invalid_model_404_to_gemini_3_5_flash_lite():
     seen_models: list[str] = []
 
     class HealingModels:
         def generate_content(self, **kwargs):
             seen_models.append(kwargs["model"])
-            if kwargs["model"] == "gemini-3.5-flash-lite":
-                raise RuntimeError("404 NOT_FOUND: models/gemini-3.5-flash-lite is not found")
+            if kwargs["model"] == "gemini-2.5-flash":
+                raise RuntimeError("404 NOT_FOUND: models/gemini-2.5-flash is no longer available to new users")
             return SimpleNamespace(
-                text="Xin chào từ Google AI Studio Gemini 2.5 Flash!",
+                text="Xin chào từ Google AI Studio Gemini 3.5 Flash-Lite!",
                 usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=8),
             )
 
     provider = GeminiProvider.__new__(GeminiProvider)
     provider._client = SimpleNamespace(models=HealingModels())
-    provider._model = "gemini-3.5-flash-lite"
+    provider._model = "gemini-2.5-flash"
     provider._embed_cache = {}
     provider._embed_cache_max = 16
 
     text, usage = await provider.generate_text("Chào bạn")
-    assert text == "Xin chào từ Google AI Studio Gemini 2.5 Flash!"
-    assert provider._model == "gemini-2.5-flash"
-    assert usage.model == "gemini-2.5-flash"
-    assert seen_models == ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    assert text == "Xin chào từ Google AI Studio Gemini 3.5 Flash-Lite!"
+    assert provider._model == "gemini-3.5-flash-lite"
+    assert usage.model == "gemini-3.5-flash-lite"
+    assert seen_models == ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
 
     # Enrich batch withLocalHeuristic stays fast & deterministic
     tagged = await enrich_products_with_gemini_batch(

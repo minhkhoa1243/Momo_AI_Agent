@@ -104,7 +104,12 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
     else:
         search = FixtureProductSearch(image_url_for=lambda pid: storage.public_url(f"products/{pid}.png"))
 
+    from app.pipeline.agent_runtime import _resolve_gemini_provider
+
     emit_event = _make_b_event_emitter(b_container.observability) if b_container is not None else None
+    primary_gemini_or_llm = (
+        (_resolve_gemini_provider(b_container.llm) or b_container.llm) if b_container is not None else None
+    )
     bg = build_bg_remover(s)
     flatlay = FlatlayService(loader, storage)
     catalog = {m.id: m for m in build_catalog(storage.public_url)}
@@ -119,7 +124,7 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             loader,
             storage,
             bg,
-            llm=b_container.llm if b_container is not None else None,
+            llm=primary_gemini_or_llm,
             settings=s,
             repo=b_container.repo if b_container is not None else None,
         ),
@@ -129,7 +134,7 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             store,
             s,
             StyleInspiration(
-                b_container.llm if b_container is not None else None,
+                primary_gemini_or_llm,
                 b_container.settings.serper_api_key if b_container is not None else "",
                 image_loader=loader,
             ),
