@@ -34,6 +34,7 @@ from app.pipeline import (
 )
 from app.providers import (
     ApiBudgetGovernor,
+    ApiKeyPool,
     CacheProvider,
     CatalogRepository,
     LLMProvider,
@@ -53,6 +54,7 @@ class AppContainer:
     repo: CatalogRepository
     observability: ObservabilityService
     api_budget: ApiBudgetGovernor
+    key_pools: dict[str, ApiKeyPool]
     connectors: list[BaseConnector]
     extractor: AgenticWebExtractor
     intent_parser: IntentParser
@@ -67,7 +69,22 @@ class AppContainer:
 
 def build_container(settings: Settings | None = None) -> AppContainer:
     cfg = settings or get_settings()
-    llm = build_llm_provider(cfg)
+    key_pools: dict[str, ApiKeyPool] = {}
+    pool_kwargs = {
+        "rate_limit_cooldown_seconds": cfg.api_budget_429_cooldown_seconds,
+        "timeout_cooldown_seconds": cfg.api_key_timeout_cooldown_seconds,
+        "auth_cooldown_seconds": cfg.api_key_auth_cooldown_seconds,
+    }
+    if cfg.uses_gemini:
+        key_pools["gemini"] = ApiKeyPool("gemini", cfg.all_gemini_api_keys, **pool_kwargs)
+    if cfg.uses_openai:
+        key_pools["openai"] = ApiKeyPool("openai", cfg.all_openai_api_keys, **pool_kwargs)
+    if cfg.all_serper_api_keys:
+        key_pools["serper"] = ApiKeyPool("serper", cfg.all_serper_api_keys, **pool_kwargs)
+    if cfg.all_google_cse_api_keys:
+        key_pools["google_cse"] = ApiKeyPool("google_cse", cfg.all_google_cse_api_keys, **pool_kwargs)
+
+    llm = build_llm_provider(cfg, key_pools=key_pools)
     cache = build_cache_provider(cfg)
     repo = build_catalog_repository(cfg)
     obs = ObservabilityService(cfg, repo)
@@ -78,6 +95,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         global_rpm_limit=cfg.api_budget_global_rpm_limit,
         rate_limit_cooldown_seconds=cfg.api_budget_429_cooldown_seconds,
         connector_block_cooldown_seconds=cfg.connector_block_cooldown_seconds,
+        gemini_key_pool=key_pools.get("gemini"),
     )
 
     is_cloud_runtime = cfg.app_env.lower() in {"production", "cloud"}
@@ -98,19 +116,25 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         api_budget=api_budget,
     )
     gemini_web = GeminiWebSearchConnector(
-        api_key=cfg.gemini_api_key,
+        api_key=cfg.all_gemini_api_keys[0] if cfg.uses_gemini else "",
         model=cfg.gemini_model,
         enabled=cfg.enable_gemini_web_search and cfg.uses_gemini,
         timeout_seconds=cfg.gemini_web_search_timeout_seconds,
+        key_pool=key_pools.get("gemini"),
+        fallback_models=cfg.gemini_fallback_model_list,
     )
     marketplace_search = MarketplacePublicSearchConnector(
-        gemini_api_key=cfg.gemini_api_key if cfg.uses_gemini else "",
+        gemini_api_key=cfg.all_gemini_api_keys[0] if cfg.uses_gemini else "",
         gemini_model=cfg.gemini_model,
-        serper_api_key=cfg.serper_api_key,
-        google_cse_api_key=cfg.google_cse_api_key,
+        serper_api_key=cfg.all_serper_api_keys[0] if cfg.all_serper_api_keys else "",
+        google_cse_api_key=cfg.all_google_cse_api_keys[0] if cfg.all_google_cse_api_keys else "",
         google_cse_cx=cfg.google_cse_cx,
         enabled=cfg.enable_non_affiliate_marketplace_search,
         timeout_seconds=cfg.marketplace_search_timeout_seconds,
+        gemini_key_pool=key_pools.get("gemini"),
+        serper_key_pool=key_pools.get("serper"),
+        google_cse_key_pool=key_pools.get("google_cse"),
+        gemini_fallback_models=cfg.gemini_fallback_model_list,
     )
 
     # Non-Affiliate-First Real-Time Connectors:
@@ -132,8 +156,9 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         RVBStoreConnector(enabled=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds),
         HiStoreConnector(enabled=brand_shops_enabled, timeout_seconds=max(cfg.source_timeout_seconds, 9.0)),
         SerperShoppingConnector(
-            api_key=cfg.serper_api_key,
+            api_key=cfg.all_serper_api_keys[0] if cfg.all_serper_api_keys else "",
             timeout_seconds=cfg.source_timeout_seconds,
+            key_pool=key_pools.get("serper"),
         ),
     ]
 
@@ -249,6 +274,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         repo=repo,
         observability=obs,
         api_budget=api_budget,
+        key_pools=key_pools,
         connectors=connectors,
         extractor=extractor,
         intent_parser=intent_parser,

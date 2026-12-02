@@ -127,9 +127,9 @@ class GeminiVision:
     name = "gemini"
 
     def __init__(self, s: OutfitSettings):
-        from google import genai  # extra "cloud"
+        from app.providers.api_keys import build_gemini_client
 
-        self.client = genai.Client(api_key=s.gemini_api_key)
+        self.client = build_gemini_client(s.gemini_api_key)
         self.model = s.effective_vision_model
 
     async def decompose(self, image: Image.Image, gender: Gender | None) -> list[GarmentItem]:

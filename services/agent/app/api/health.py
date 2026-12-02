@@ -57,6 +57,11 @@ async def health(request: Request) -> dict[str, Any]:
         "enabled_connectors": [c.name for c in container.connectors if c.is_enabled],
         "fallback_connectors": fallback_connectors,
         "api_budget": container.api_budget.snapshot() if getattr(container, "api_budget", None) else None,
+        "key_pools": {
+            name: pool.snapshot()
+            for name, pool in getattr(container, "key_pools", {}).items()
+            if pool.total_keys > 0
+        },
         "catalog_count": count,
         "last_trace": container.observability.get_last_trace_summary(),
         "outfit": outfit_container.describe(),

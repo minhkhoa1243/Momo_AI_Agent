@@ -16,6 +16,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.config import Settings
+from app.providers.api_keys import ApiKeyPool, build_gemini_client
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -309,45 +310,162 @@ class OllamaProvider(LLMProvider):
 
 
 class GeminiProvider(LLMProvider):
-    """Official Google GenAI Python SDK (`google-genai`) wrapper with Pydantic Structured & Vision Outputs."""
+    """
+    Official Google GenAI Python SDK (`google-genai`) wrapper with:
+    - Automatic rotation across multiple Google API keys (both AI Studio `AIza...` and Vertex Express `AQ....`)
+    - Per-key cooldown on 429 / quota / timeout / auth / 5xx errors
+    - Automatic model fallback on 404 NOT_FOUND across configured Gemini fallback models
+    """
 
     name = "gemini"
 
     def __init__(
         self,
-        api_key: str,
+        api_key: str = "",
         model: str = "gemini-3.5-flash-lite",
         embedding_model: str = "gemini-embedding-001",
         embedding_dimensions: int = 768,
+        *,
+        key_pool: ApiKeyPool | None = None,
+        fallback_models: list[str] | None = None,
     ):
-        from google import genai
-
-        self._client = genai.Client(api_key=api_key)
+        self._key_pool = key_pool if key_pool is not None else ApiKeyPool("gemini", [api_key] if api_key else [])
+        self._clients_by_key: dict[str, Any] = {}
+        self._override_client: Any | None = None
         self._model = model
+        self._fallback_models = list(
+            fallback_models if fallback_models is not None else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+        )
         self._embedding_model = embedding_model
         self._embedding_dimensions = embedding_dimensions
         self._embed_cache: OrderedDict[str, list[float]] = OrderedDict()
         self._embed_cache_max = 256
+        self.last_error: str | None = None
+        # Warm initial client eagerly when an API key is provided so invalid SDK setup surfaces early.
+        initial_key = self._key_pool.get_active_key(allow_fallback_when_all_cooled=True)
+        if initial_key:
+            self._clients_by_key[initial_key] = build_gemini_client(initial_key)
 
-    def _generate_sync_with_fallback(self, contents: Any, config: Any) -> Any:
-        try:
-            return self._client.models.generate_content(
-                model=self._model,
-                contents=contents,
-                config=config,
-            )
-        except Exception as exc:
-            msg = str(exc)
-            if ("404" in msg or "NOT_FOUND" in msg) and self._model != "gemini-3.5-flash-lite":
-                resp = self._client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
+    @property
+    def key_pool(self) -> ApiKeyPool:
+        return self._key_pool
+
+    @property
+    def _client(self) -> Any:
+        override = getattr(self, "_override_client", None)
+        if override is not None:
+            return override
+        key = self._key_pool.get_active_key(allow_fallback_when_all_cooled=True)
+        if not key:
+            raise RuntimeError("No Gemini/Google API key configured.")
+        return self._client_for_key(key)
+
+    @_client.setter
+    def _client(self, value: Any) -> None:
+        self._override_client = value
+
+    def _client_for_key(self, key: str) -> Any:
+        cache = getattr(self, "_clients_by_key", None)
+        if cache is None:
+            cache = {}
+            self._clients_by_key = cache
+        client = cache.get(key)
+        if client is None:
+            client = build_gemini_client(key)
+            cache[key] = client
+        return client
+
+    def _candidate_models(self) -> list[str]:
+        out = [self._model]
+        fallbacks = getattr(self, "_fallback_models", None)
+        if fallbacks is None:
+            fallbacks = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+        elif "gemini-3.5-flash-lite" not in out and "gemini-3.5-flash-lite" not in fallbacks:
+            fallbacks = ["gemini-3.5-flash-lite", *fallbacks]
+        for m in fallbacks:
+            if m and m not in out:
+                out.append(m)
+        return out
+
+    def _generate_sync_on_client(self, client: Any, contents: Any, config: Any) -> tuple[Any, str]:
+        last_404: Exception | None = None
+        for idx, cand_model in enumerate(self._candidate_models()):
+            try:
+                resp = client.models.generate_content(
+                    model=cand_model,
                     contents=contents,
                     config=config,
                 )
-                logger.info("Auto-healed Gemini model '%s' -> 'gemini-3.5-flash-lite'", self._model)
-                self._model = "gemini-3.5-flash-lite"
+                if idx > 0:
+                    logger.info("Auto-healed Gemini model '%s' -> '%s'", self._model, cand_model)
+                    self._model = cand_model
+                return resp, cand_model
+            except Exception as exc:
+                msg = str(exc)
+                if "404" in msg or "NOT_FOUND" in msg:
+                    last_404 = exc
+                    continue
+                raise
+        assert last_404 is not None
+        raise last_404
+
+    def _generate_sync_with_fallback(self, contents: Any, config: Any) -> Any:
+        override = getattr(self, "_override_client", None)
+        if override is not None:
+            resp, _ = self._generate_sync_on_client(override, contents, config)
+            return resp
+        candidates = self._key_pool.iter_candidate_keys()
+        if not candidates:
+            rem = self._key_pool.soonest_recovery_seconds()
+            raise RuntimeError(f"429 RESOURCE_EXHAUSTED: all {self._key_pool.total_keys} Google API key(s) in cooldown ({rem}s)")
+        last_exc: Exception | None = None
+        for key in candidates:
+            client = self._client_for_key(key)
+            try:
+                resp, _ = self._generate_sync_on_client(client, contents, config)
+                self._key_pool.mark_success(key)
+                self.last_error = None
                 return resp
-            raise
+            except Exception as exc:
+                last_exc = exc
+                self.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        assert last_exc is not None
+        raise last_exc
+
+    async def call_native_fc(self, contents: Any, config: Any, *, timeout_seconds: float = 12.0) -> tuple[Any, str]:
+        """Run native Gemini Function Calling with per-attempt timeout and automatic Google API key rotation."""
+        override = getattr(self, "_override_client", None)
+        if override is not None:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._generate_sync_on_client, override, contents, config),
+                timeout=timeout_seconds,
+            )
+        candidates = self._key_pool.iter_candidate_keys()
+        if not candidates:
+            rem = self._key_pool.soonest_recovery_seconds()
+            raise RuntimeError(f"429 RESOURCE_EXHAUSTED: all {self._key_pool.total_keys} Google API key(s) in cooldown ({rem}s)")
+        last_exc: Exception | None = None
+        for key in candidates:
+            client = self._client_for_key(key)
+            try:
+                resp, used_model = await asyncio.wait_for(
+                    asyncio.to_thread(self._generate_sync_on_client, client, contents, config),
+                    timeout=timeout_seconds,
+                )
+                self._key_pool.mark_success(key)
+                self.last_error = None
+                return resp, used_model
+            except Exception as exc:
+                last_exc = exc
+                self.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        assert last_exc is not None
+        raise last_exc
 
     def _minimal_thinking_cfg(self, types_mod: Any) -> Any:
         if not hasattr(types_mod, "ThinkingConfig"):
@@ -390,9 +508,14 @@ class GeminiProvider(LLMProvider):
             if isinstance(parsed, response_model):
                 return parsed, usage
             if response.text:
-                return response_model.model_validate_json(response.text), usage
+                return response_model.model_validate_json(_extract_json_block(response.text)), usage
             return None, usage
         except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
+            if isinstance(exc, TimeoutError):
+                active = self._key_pool.get_active_key()
+                if active:
+                    self._key_pool.mark_failed(active, exc)
             logger.warning("Gemini structured generation failed, falling back: %s", exc)
             return None, TokenUsage(model=self._model)
 
@@ -439,6 +562,7 @@ class GeminiProvider(LLMProvider):
                 return response_model.model_validate_json(_extract_json_block(response.text)), usage
             return None, usage
         except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
             logger.warning("Gemini vision structured generation failed: %s", exc)
             return None, TokenUsage(model=self._model)
 
@@ -468,6 +592,11 @@ class GeminiProvider(LLMProvider):
             )
             return (response.text or "").strip() or None, usage
         except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {str(exc)[:200]}"
+            if isinstance(exc, TimeoutError):
+                active = self._key_pool.get_active_key()
+                if active:
+                    self._key_pool.mark_failed(active, exc)
             logger.warning("Gemini text generation failed, falling back: %s", exc)
             return None, TokenUsage(model=self._model)
 
@@ -497,6 +626,9 @@ class GeminiProvider(LLMProvider):
                     yield piece
             return
         except Exception as exc:
+            active = self._key_pool.get_active_key()
+            if active:
+                self._key_pool.mark_failed(active, exc)
             logger.debug("Gemini async stream fell back to generate_text: %s", exc)
             text, _ = await self.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
             if text:
@@ -513,15 +645,37 @@ class GeminiProvider(LLMProvider):
 
         from google.genai import types
 
-        def _call():
-            return self._client.models.embed_content(
-                model=self._embedding_model,
-                contents=text,
-                config=types.EmbedContentConfig(output_dimensionality=self._embedding_dimensions),
-            )
+        def _call_embed_with_rotation():
+            if self._override_client is not None:
+                return self._override_client.models.embed_content(
+                    model=self._embedding_model,
+                    contents=text,
+                    config=types.EmbedContentConfig(output_dimensionality=self._embedding_dimensions),
+                )
+            candidates = self._key_pool.iter_candidate_keys()
+            if not candidates:
+                raise RuntimeError("All Google API keys in cooldown for embeddings.")
+            last_exc: Exception | None = None
+            for key in candidates:
+                client = self._client_for_key(key)
+                try:
+                    resp = client.models.embed_content(
+                        model=self._embedding_model,
+                        contents=text,
+                        config=types.EmbedContentConfig(output_dimensionality=self._embedding_dimensions),
+                    )
+                    self._key_pool.mark_success(key)
+                    return resp
+                except Exception as exc:
+                    last_exc = exc
+                    rotated, _ = self._key_pool.mark_failed(key, exc)
+                    if not rotated:
+                        raise
+            assert last_exc is not None
+            raise last_exc
 
         try:
-            response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=3.5)
+            response = await asyncio.wait_for(asyncio.to_thread(_call_embed_with_rotation), timeout=4.0)
             embeddings = getattr(response, "embeddings", None)
             if embeddings and len(embeddings) > 0:
                 vec = list(embeddings[0].values)
@@ -535,32 +689,151 @@ class GeminiProvider(LLMProvider):
             return None
 
 
+_JSON_OBJECT_MODE_HOSTS = (
+    "api.openai.com",
+    "api.groq.com",
+    "api.cerebras.ai",
+    "api.mistral.ai",
+    "api.sambanova.ai",
+    "models.inference.ai.azure.com",
+)
+
+
 class OpenAIProvider(LLMProvider):
-    """OpenAI / ChatGPT REST provider via httpx supporting structured JSON, vision, and embeddings."""
+    """
+    OpenAI-compatible REST provider via httpx with automatic API key pool rotation on 429/timeout/401/5xx.
+    Powers OpenAI AND free-tier OpenAI-compatible AI APIs (Groq, Cerebras, OpenRouter, Mistral, SambaNova,
+    GitHub Models, Hugging Face Inference Router).
+    """
 
     name = "openai"
 
     def __init__(
         self,
-        api_key: str,
+        api_key: str = "",
         model: str = "gpt-4o-mini",
         base_url: str = "https://api.openai.com/v1",
         embedding_model: str = "text-embedding-3-small",
         embedding_dimensions: int = 768,
         timeout_seconds: float = 12.0,
+        *,
+        key_pool: ApiKeyPool | None = None,
+        provider_name: str = "openai",
+        extra_headers: dict[str, str] | None = None,
+        supports_embeddings: bool = True,
     ):
+        self.name = provider_name
+        self._key_pool = key_pool if key_pool is not None else ApiKeyPool(provider_name, [api_key] if api_key else [])
         self._api_key = api_key
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._embedding_model = embedding_model
         self._embedding_dimensions = embedding_dimensions
         self._timeout = timeout_seconds
+        self._extra_headers = dict(extra_headers or {})
+        self._supports_embeddings = supports_embeddings
+        self.last_error: str | None = None
 
-    def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self._api_key}",
+    @property
+    def key_pool(self) -> ApiKeyPool:
+        return self._key_pool
+
+    @property
+    def embedding_backend(self) -> str | None:
+        return self.name if (self._supports_embeddings and self.name == "openai") else None
+
+    def _headers(self, key: str) -> dict[str, str]:
+        hdrs = {
+            "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
         }
+        hdrs.update(self._extra_headers)
+        return hdrs
+
+    def _supports_json_object_format(self) -> bool:
+        return any(host in self._base_url for host in _JSON_OBJECT_MODE_HOSTS)
+
+    async def _chat_once(
+        self,
+        *,
+        key: str,
+        messages: list[dict[str, Any]],
+        temperature: float,
+        json_mode: bool,
+        stream: bool,
+    ) -> tuple[str | None, TokenUsage]:
+        body: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": stream,
+        }
+        if json_mode and self._supports_json_object_format():
+            body["response_format"] = {"type": "json_object"}
+
+        chunks: list[str] = []
+        in_tok = 0
+        out_tok = 0
+        http_timeout = httpx.Timeout(self._timeout, connect=min(5.0, self._timeout))
+        async with httpx.AsyncClient(timeout=http_timeout) as client:
+            if not stream:
+                resp = await client.post(
+                    f"{self._base_url}/chat/completions",
+                    headers=self._headers(key),
+                    json=body,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                choices = data.get("choices") or []
+                content = (((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
+                u = data.get("usage") or {}
+                return content or None, TokenUsage(
+                    input_tokens=int(u.get("prompt_tokens") or 0),
+                    output_tokens=int(u.get("completion_tokens") or 0),
+                    model=self._model,
+                )
+
+            async with client.stream(
+                "POST",
+                f"{self._base_url}/chat/completions",
+                headers=self._headers(key),
+                json=body,
+            ) as resp:
+                resp.raise_for_status()
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if "text/event-stream" in ctype or "stream" in ctype:
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        payload = line[5:].strip()
+                        if not payload or payload == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(payload)
+                        except Exception:
+                            continue
+                        u = obj.get("usage")
+                        if isinstance(u, dict):
+                            in_tok = int(u.get("prompt_tokens") or in_tok)
+                            out_tok = int(u.get("completion_tokens") or out_tok)
+                        choices = obj.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta") or choices[0].get("message") or {}
+                            piece = delta.get("content")
+                            if piece:
+                                chunks.append(str(piece))
+                else:
+                    raw = await resp.aread()
+                    data = json.loads(raw.decode("utf-8"))
+                    choices = data.get("choices") or []
+                    content = (((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
+                    if content:
+                        chunks.append(content)
+                    u = data.get("usage") or {}
+                    in_tok = int(u.get("prompt_tokens") or 0)
+                    out_tok = int(u.get("completion_tokens") or 0)
+        text = "".join(chunks).strip()
+        return text or None, TokenUsage(input_tokens=in_tok, output_tokens=out_tok, model=self._model)
 
     async def _chat(
         self,
@@ -569,74 +842,75 @@ class OpenAIProvider(LLMProvider):
         temperature: float = 0.2,
         json_mode: bool = False,
     ) -> tuple[str | None, TokenUsage]:
-        body: dict[str, Any] = {
-            "model": self._model,
-            "messages": messages,
-            "temperature": temperature,
-            "stream": True,
-        }
-        # Only pass response_format on official OpenAI endpoint; third-party proxies often reject it.
-        if json_mode and "api.openai.com" in self._base_url:
-            body["response_format"] = {"type": "json_object"}
-
-        async def _do_request() -> tuple[str | None, TokenUsage]:
-            chunks: list[str] = []
-            in_tok = 0
-            out_tok = 0
-            http_timeout = httpx.Timeout(self._timeout, connect=min(5.0, self._timeout))
-            async with httpx.AsyncClient(timeout=http_timeout) as client:
-                async with client.stream(
-                    "POST",
-                    f"{self._base_url}/chat/completions",
-                    headers=self._headers(),
-                    json=body,
-                ) as resp:
-                    resp.raise_for_status()
-                    ctype = (resp.headers.get("content-type") or "").lower()
-                    if "text/event-stream" in ctype or "stream" in ctype:
-                        async for line in resp.aiter_lines():
-                            if not line.startswith("data:"):
-                                continue
-                            payload = line[5:].strip()
-                            if not payload or payload == "[DONE]":
-                                break
-                            try:
-                                obj = json.loads(payload)
-                            except Exception:
-                                continue
-                            u = obj.get("usage")
-                            if isinstance(u, dict):
-                                in_tok = int(u.get("prompt_tokens") or in_tok)
-                                out_tok = int(u.get("completion_tokens") or out_tok)
-                            choices = obj.get("choices") or []
-                            if choices:
-                                delta = choices[0].get("delta") or choices[0].get("message") or {}
-                                piece = delta.get("content")
-                                if piece:
-                                    chunks.append(str(piece))
-                    else:
-                        raw = await resp.aread()
-                        data = json.loads(raw.decode("utf-8"))
-                        choices = data.get("choices") or []
-                        content = (((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
-                        if content:
-                            chunks.append(content)
-                        u = data.get("usage") or {}
-                        in_tok = int(u.get("prompt_tokens") or 0)
-                        out_tok = int(u.get("completion_tokens") or 0)
-            text = "".join(chunks).strip()
-            return text or None, TokenUsage(input_tokens=in_tok, output_tokens=out_tok, model=self._model)
-
-        try:
-            return await asyncio.wait_for(_do_request(), timeout=self._timeout)
-        except Exception as exc:
-            logger.warning(
-                "OpenAI chat failed for model=%s (%s: %s); falling back.",
-                self._model,
-                type(exc).__name__,
-                exc,
-            )
+        candidates = self._key_pool.iter_candidate_keys()
+        if not candidates:
+            rem = self._key_pool.soonest_recovery_seconds()
+            self.last_error = f"{self.name}: all API keys in cooldown ({rem}s)"
             return None, TokenUsage(model=self._model)
+
+        for key in candidates:
+            try:
+                text, usage = await asyncio.wait_for(
+                    self._chat_once(
+                        key=key,
+                        messages=messages,
+                        temperature=temperature,
+                        json_mode=json_mode,
+                        stream=True,
+                    ),
+                    timeout=self._timeout,
+                )
+                if text:
+                    self._key_pool.mark_success(key)
+                    self.last_error = None
+                    return text, usage
+                # Retry non-stream once if streamed response yielded empty text
+                text, usage = await asyncio.wait_for(
+                    self._chat_once(
+                        key=key,
+                        messages=messages,
+                        temperature=temperature,
+                        json_mode=json_mode,
+                        stream=False,
+                    ),
+                    timeout=self._timeout,
+                )
+                if text:
+                    self._key_pool.mark_success(key)
+                    self.last_error = None
+                    return text, usage
+            except Exception as exc:
+                self.last_error = f"{self.name}({type(exc).__name__}): {str(exc)[:180]}"
+                logger.warning(
+                    "%s chat failed for model=%s (%s: %s); rotating/falling back.",
+                    self.name,
+                    self._model,
+                    type(exc).__name__,
+                    exc,
+                )
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                if not rotated:
+                    # If JSON mode response_format was rejected (HTTP 400), retry once without json_mode
+                    if json_mode and "400" in str(exc):
+                        try:
+                            text, usage = await asyncio.wait_for(
+                                self._chat_once(
+                                    key=key,
+                                    messages=messages,
+                                    temperature=temperature,
+                                    json_mode=False,
+                                    stream=False,
+                                ),
+                                timeout=self._timeout,
+                            )
+                            if text:
+                                self._key_pool.mark_success(key)
+                                self.last_error = None
+                                return text, usage
+                        except Exception as inner_exc:
+                            self.last_error = f"{self.name}({type(inner_exc).__name__}): {str(inner_exc)[:180]}"
+                    return None, TokenUsage(model=self._model)
+        return None, TokenUsage(model=self._model)
 
     async def generate_structured(
         self,
@@ -659,7 +933,8 @@ class OpenAIProvider(LLMProvider):
         try:
             return response_model.model_validate_json(_extract_json_block(text)), usage
         except Exception as exc:
-            logger.warning("OpenAI structured JSON validation failed: %s", exc)
+            self.last_error = f"{self.name} JSON validation: {str(exc)[:180]}"
+            logger.warning("%s structured JSON validation failed: %s", self.name, exc)
             return None, usage
 
     async def generate_vision_structured(
@@ -692,7 +967,8 @@ class OpenAIProvider(LLMProvider):
         try:
             return response_model.model_validate_json(_extract_json_block(text)), usage
         except Exception as exc:
-            logger.warning("OpenAI vision structured JSON validation failed: %s", exc)
+            self.last_error = f"{self.name} vision JSON validation: {str(exc)[:180]}"
+            logger.warning("%s vision structured JSON validation failed: %s", self.name, exc)
             return None, usage
 
     async def generate_text(
@@ -708,27 +984,35 @@ class OpenAIProvider(LLMProvider):
         return await self._chat(messages=messages, temperature=temperature, json_mode=False)
 
     async def embed_text(self, text: str) -> list[float] | None:
+        if not self._supports_embeddings:
+            return None
         embed_timeout = min(self._timeout, 3.0)
-        try:
-            async with httpx.AsyncClient(timeout=embed_timeout) as client:
-                resp = await client.post(
-                    f"{self._base_url}/embeddings",
-                    headers=self._headers(),
-                    json={
-                        "model": self._embedding_model,
-                        "input": text,
-                        "dimensions": self._embedding_dimensions,
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-            items = data.get("data") or []
-            if items and isinstance(items[0].get("embedding"), list):
-                return [float(x) for x in items[0]["embedding"]]
-            return None
-        except Exception as exc:
-            logger.warning("OpenAI embedding failed: %s", exc)
-            return None
+        candidates = self._key_pool.iter_candidate_keys()
+        for key in candidates:
+            try:
+                async with httpx.AsyncClient(timeout=embed_timeout) as client:
+                    resp = await client.post(
+                        f"{self._base_url}/embeddings",
+                        headers=self._headers(key),
+                        json={
+                            "model": self._embedding_model,
+                            "input": text,
+                            "dimensions": self._embedding_dimensions,
+                        },
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                items = data.get("data") or []
+                if items and isinstance(items[0].get("embedding"), list):
+                    self._key_pool.mark_success(key)
+                    return [float(x) for x in items[0]["embedding"]]
+                return None
+            except Exception as exc:
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                logger.warning("%s embedding failed: %s", self.name, exc)
+                if not rotated:
+                    return None
+        return None
 
 
 class HybridLLMRouter(LLMProvider):
@@ -893,63 +1177,170 @@ class EmbeddingOverrideProvider(LLMProvider):
         return getattr(self.chat, item)
 
 
-def _try_build_openai(settings: Settings) -> OpenAIProvider | None:
+def _pool_from_map(
+    key_pools: dict[str, ApiKeyPool] | None,
+    name: str,
+    keys: list[str],
+    settings: Settings,
+) -> ApiKeyPool:
+    if key_pools is not None and name in key_pools:
+        return key_pools[name]
+    pool = ApiKeyPool(
+        name,
+        keys,
+        rate_limit_cooldown_seconds=settings.api_budget_429_cooldown_seconds,
+        timeout_cooldown_seconds=settings.api_key_timeout_cooldown_seconds,
+        auth_cooldown_seconds=settings.api_key_auth_cooldown_seconds,
+    )
+    if key_pools is not None and keys:
+        key_pools[name] = pool
+    return pool
+
+
+def _try_build_openai(
+    settings: Settings,
+    key_pools: dict[str, ApiKeyPool] | None = None,
+) -> OpenAIProvider | None:
     if not settings.uses_openai:
         return None
+    pool = _pool_from_map(key_pools, "openai", settings.all_openai_api_keys, settings)
     return OpenAIProvider(
-        api_key=settings.openai_api_key,
+        api_key=settings.all_openai_api_keys[0],
         model=settings.openai_model,
         base_url=settings.openai_base_url,
         embedding_model=settings.openai_embedding_model,
         embedding_dimensions=settings.openai_embedding_dimensions,
         timeout_seconds=settings.openai_timeout_seconds,
+        key_pool=pool,
+        provider_name="openai",
+        supports_embeddings=True,
     )
 
 
-def _try_build_gemini(settings: Settings) -> GeminiProvider | None:
+def _try_build_gemini(
+    settings: Settings,
+    key_pools: dict[str, ApiKeyPool] | None = None,
+) -> GeminiProvider | None:
     if not settings.uses_gemini:
         return None
+    keys = settings.all_gemini_api_keys
+    pool = _pool_from_map(key_pools, "gemini", keys, settings)
     try:
         return GeminiProvider(
-            api_key=settings.gemini_api_key,
+            api_key=keys[0],
             model=settings.gemini_model,
             embedding_model=settings.gemini_embedding_model,
             embedding_dimensions=settings.gemini_embedding_dimensions,
+            key_pool=pool,
+            fallback_models=settings.gemini_fallback_model_list,
         )
     except Exception as exc:
         logger.warning("Could not initialize GeminiProvider (%s).", exc)
         return None
 
 
-class FallbackCloudLLMRouter(LLMProvider):
+def _try_build_free_cloud_providers(
+    settings: Settings,
+    key_pools: dict[str, ApiKeyPool] | None = None,
+) -> list[OpenAIProvider]:
+    """Build all configured free-tier OpenAI-compatible AI API providers for automatic rotation."""
+    if settings.normalized_llm_mode == "full_local":
+        return []
+    specs: list[tuple[str, list[str], str, str, dict[str, str] | None]] = [
+        ("groq", settings.all_groq_api_keys, settings.groq_base_url, settings.groq_model, None),
+        ("cerebras", settings.all_cerebras_api_keys, settings.cerebras_base_url, settings.cerebras_model, None),
+        (
+            "openrouter",
+            settings.all_openrouter_api_keys,
+            settings.openrouter_base_url,
+            settings.openrouter_model,
+            {"HTTP-Referer": "https://momo-ai-agent.vercel.app", "X-Title": "MoMo AI Fashion Agent"},
+        ),
+        ("mistral", settings.all_mistral_api_keys, settings.mistral_base_url, settings.mistral_model, None),
+        ("sambanova", settings.all_sambanova_api_keys, settings.sambanova_base_url, settings.sambanova_model, None),
+        (
+            "github_models",
+            settings.all_github_models_api_keys,
+            settings.github_models_base_url,
+            settings.github_models_model,
+            None,
+        ),
+        ("huggingface", settings.all_hf_api_keys, settings.hf_base_url, settings.hf_model, None),
+    ]
+    built: list[OpenAIProvider] = []
+    for pname, keys, base_url, model, extra_headers in specs:
+        if not keys:
+            continue
+        pool = _pool_from_map(key_pools, pname, keys, settings)
+        built.append(
+            OpenAIProvider(
+                api_key=keys[0],
+                model=model,
+                base_url=base_url,
+                timeout_seconds=settings.openai_timeout_seconds,
+                key_pool=pool,
+                provider_name=pname,
+                extra_headers=extra_headers,
+                supports_embeddings=False,
+            )
+        )
+    return built
+
+
+class MultiProviderLLMRouter(LLMProvider):
     """
-    Resilient cloud LLM router (e.g. OpenAI primary -> Gemini fallback) with a short circuit breaker.
-    Prevents AGENT_TIMEOUT when an OpenAI-compatible proxy hangs, rate-limits, or rejects /embeddings.
+    Rotating multi-provider cloud LLM router across Google Gemini/Vertex, OpenAI, and free-tier AI APIs
+    (Groq, Cerebras, OpenRouter, Mistral, SambaNova, GitHub Models, Hugging Face).
+
+    When any provider times out, hits usage/rate limits, or returns None, places that provider in short
+    cooldown and immediately rotates to the next healthy provider within the same request.
     """
 
     def __init__(
         self,
-        primary: LLMProvider,
-        fallback: LLMProvider,
-        cooldown_seconds: float = 300.0,
+        providers: list[LLMProvider],
+        *,
+        cooldown_seconds: float = 90.0,
     ):
-        self.primary = primary
-        self.fallback = fallback
-        self.name = f"{primary.name}+{fallback.name}"
-        self._cooldown = cooldown_seconds
-        self._primary_down_until = 0.0
+        if not providers:
+            raise ValueError("MultiProviderLLMRouter requires at least 1 provider.")
+        self.providers: list[LLMProvider] = list(providers)
+        self.primary: LLMProvider = self.providers[0]
+        self.fallback: LLMProvider = self.providers[1] if len(self.providers) > 1 else self.providers[0]
+        self.name = "+".join(p.name for p in self.providers)
+        self._cooldown = max(10.0, float(cooldown_seconds))
+        self._down_until: dict[str, float] = {}
+        self._cursor = 0
+        self.last_error: str | None = None
 
-    def _primary_healthy(self) -> bool:
-        return time.monotonic() >= self._primary_down_until
+    def _is_healthy(self, prov: LLMProvider) -> bool:
+        pool = getattr(prov, "key_pool", None)
+        if isinstance(pool, ApiKeyPool) and pool.total_keys > 0 and not pool.has_available_key():
+            return False
+        return time.monotonic() >= self._down_until.get(prov.name, 0.0)
 
-    def _trip_primary(self) -> None:
-        self._primary_down_until = time.monotonic() + self._cooldown
+    def _mark_down(self, prov: LLMProvider) -> None:
+        self._down_until[prov.name] = time.monotonic() + self._cooldown
+        idx = self.providers.index(prov)
+        if len(self.providers) > 1:
+            self._cursor = (idx + 1) % len(self.providers)
         logger.warning(
-            "Primary cloud LLM '%s' failed; routing directly to '%s' for %.0fs.",
-            self.primary.name,
-            self.fallback.name,
+            "Cloud LLM provider '%s' unavailable/exhausted; rotating to next provider for %.0fs.",
+            prov.name,
             self._cooldown,
         )
+
+    def _mark_ok(self, prov: LLMProvider) -> None:
+        self._down_until.pop(prov.name, None)
+
+    def _ordered_candidates(self) -> list[LLMProvider]:
+        n = len(self.providers)
+        rotated = [self.providers[(self._cursor + i) % n] for i in range(n)]
+        healthy = [p for p in rotated if self._is_healthy(p)]
+        if healthy:
+            return healthy
+        # If every provider is in cooldown, try the one recovering soonest as last resort
+        return [min(self.providers, key=lambda p: self._down_until.get(p.name, 0.0))]
 
     async def generate_structured(
         self,
@@ -958,16 +1349,23 @@ class FallbackCloudLLMRouter(LLMProvider):
         system_instruction: str = "",
         temperature: float = 0.1,
     ) -> tuple[T | None, TokenUsage]:
-        if self._primary_healthy():
-            res, usage = await self.primary.generate_structured(
+        last_usage = TokenUsage(model=self.name)
+        errors: list[str] = []
+        for prov in self._ordered_candidates():
+            res, usage = await prov.generate_structured(
                 prompt, response_model, system_instruction=system_instruction, temperature=temperature
             )
+            last_usage = usage
             if res is not None:
+                self._mark_ok(prov)
+                self.last_error = None
                 return res, usage
-            self._trip_primary()
-        return await self.fallback.generate_structured(
-            prompt, response_model, system_instruction=system_instruction, temperature=temperature
-        )
+            err = getattr(prov, "last_error", None)
+            if err:
+                errors.append(f"{prov.name}: {err}")
+            self._mark_down(prov)
+        self.last_error = " | ".join(errors) if errors else "all cloud providers returned None"
+        return None, last_usage
 
     async def generate_vision_structured(
         self,
@@ -977,16 +1375,17 @@ class FallbackCloudLLMRouter(LLMProvider):
         system_instruction: str = "",
         temperature: float = 0.1,
     ) -> tuple[T | None, TokenUsage]:
-        if self._primary_healthy():
-            res, usage = await self.primary.generate_vision_structured(
+        last_usage = TokenUsage(model=self.name)
+        for prov in self._ordered_candidates():
+            res, usage = await prov.generate_vision_structured(
                 prompt, images, response_model, system_instruction=system_instruction, temperature=temperature
             )
+            last_usage = usage
             if res is not None:
+                self._mark_ok(prov)
                 return res, usage
-            self._trip_primary()
-        return await self.fallback.generate_vision_structured(
-            prompt, images, response_model, system_instruction=system_instruction, temperature=temperature
-        )
+            self._mark_down(prov)
+        return None, last_usage
 
     async def generate_text(
         self,
@@ -994,14 +1393,17 @@ class FallbackCloudLLMRouter(LLMProvider):
         system_instruction: str = "",
         temperature: float = 0.3,
     ) -> tuple[str | None, TokenUsage]:
-        if self._primary_healthy():
-            res, usage = await self.primary.generate_text(
+        last_usage = TokenUsage(model=self.name)
+        for prov in self._ordered_candidates():
+            res, usage = await prov.generate_text(
                 prompt, system_instruction=system_instruction, temperature=temperature
             )
+            last_usage = usage
             if res is not None:
+                self._mark_ok(prov)
                 return res, usage
-            self._trip_primary()
-        return await self.fallback.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
+            self._mark_down(prov)
+        return None, last_usage
 
     async def generate_text_stream(
         self,
@@ -1009,39 +1411,82 @@ class FallbackCloudLLMRouter(LLMProvider):
         system_instruction: str = "",
         temperature: float = 0.3,
     ) -> AsyncGenerator[str, None]:
-        if self._primary_healthy():
+        for prov in self._ordered_candidates():
             emitted = False
-            async for chunk in self.primary.generate_text_stream(
+            async for chunk in prov.generate_text_stream(
                 prompt, system_instruction=system_instruction, temperature=temperature
             ):
                 emitted = True
                 yield chunk
             if emitted:
+                self._mark_ok(prov)
                 return
-            self._trip_primary()
-        async for chunk in self.fallback.generate_text_stream(
-            prompt, system_instruction=system_instruction, temperature=temperature
-        ):
-            yield chunk
+            self._mark_down(prov)
 
     async def embed_text(self, text: str) -> list[float] | None:
-        if self._primary_healthy():
-            vec = await self.primary.embed_text(text)
+        for prov in self.providers:
+            if prov.embedding_backend is None:
+                continue
+            if not self._is_healthy(prov):
+                continue
+            vec = await prov.embed_text(text)
             if vec is not None:
                 return vec
-        return await self.fallback.embed_text(text)
+        for prov in self.providers:
+            if prov.embedding_backend is not None:
+                vec = await prov.embed_text(text)
+                if vec is not None:
+                    return vec
+        return None
 
     @property
     def embedding_backend(self) -> str | None:
-        return self.primary.embedding_backend or self.fallback.embedding_backend
+        for prov in self.providers:
+            if prov.embedding_backend:
+                return prov.embedding_backend
+        return None
 
 
-def _try_build_cloud_llm(settings: Settings) -> LLMProvider | None:
-    openai = _try_build_openai(settings)
-    gemini = _try_build_gemini(settings)
-    if openai is not None and gemini is not None:
-        return FallbackCloudLLMRouter(primary=openai, fallback=gemini)
-    return openai or gemini
+class FallbackCloudLLMRouter(MultiProviderLLMRouter):
+    """Backward-compatible 2-provider router (`primary` + `fallback`) built on MultiProviderLLMRouter."""
+
+    def __init__(
+        self,
+        primary: LLMProvider,
+        fallback: LLMProvider,
+        cooldown_seconds: float = 300.0,
+    ):
+        super().__init__([primary, fallback], cooldown_seconds=cooldown_seconds)
+        self.primary = primary
+        self.fallback = fallback
+
+
+def _try_build_cloud_llm(
+    settings: Settings,
+    key_pools: dict[str, ApiKeyPool] | None = None,
+) -> LLMProvider | None:
+    providers: list[LLMProvider] = []
+    openai = _try_build_openai(settings, key_pools)
+    gemini = _try_build_gemini(settings, key_pools)
+    if openai is not None:
+        providers.append(openai)
+    if gemini is not None:
+        providers.append(gemini)
+    providers.extend(_try_build_free_cloud_providers(settings, key_pools))
+    if not providers:
+        return None
+    if len(providers) == 1:
+        return providers[0]
+    if len(providers) == 2 and openai is not None and gemini is not None:
+        return FallbackCloudLLMRouter(
+            primary=openai,
+            fallback=gemini,
+            cooldown_seconds=settings.api_budget_429_cooldown_seconds,
+        )
+    return MultiProviderLLMRouter(
+        providers,
+        cooldown_seconds=settings.api_budget_429_cooldown_seconds,
+    )
 
 
 def _build_ollama(settings: Settings) -> OllamaProvider:
@@ -1054,12 +1499,15 @@ def _build_ollama(settings: Settings) -> OllamaProvider:
     )
 
 
-def _build_chat_provider(settings: Settings) -> LLMProvider:
+def _build_chat_provider(
+    settings: Settings,
+    key_pools: dict[str, ApiKeyPool] | None = None,
+) -> LLMProvider:
     mode = settings.normalized_llm_mode
     if mode == "full_local":
         return _build_ollama(settings)
 
-    cloud = _try_build_cloud_llm(settings)
+    cloud = _try_build_cloud_llm(settings, key_pools)
     if mode == "hybrid":
         return HybridLLMRouter(local=_build_ollama(settings), cloud=cloud)
 
@@ -1067,13 +1515,17 @@ def _build_chat_provider(settings: Settings) -> LLMProvider:
     return cloud if cloud is not None else LocalHeuristicProvider()
 
 
-def _build_embedder(settings: Settings, choice: str) -> LLMProvider | None:
+def _build_embedder(
+    settings: Settings,
+    choice: str,
+    key_pools: dict[str, ApiKeyPool] | None = None,
+) -> LLMProvider | None:
     if choice == "none":
         return None
     if choice == "ollama":
         return _build_ollama(settings)
     # Cloud embedders still honour LLM_MODE=full_local and DISABLE_GEMINI_API.
-    embedder = _try_build_gemini(settings) if choice == "gemini" else _try_build_openai(settings)
+    embedder = _try_build_gemini(settings, key_pools) if choice == "gemini" else _try_build_openai(settings, key_pools)
     if embedder is None:
         logger.warning(
             "EMBEDDING_PROVIDER=%s is not usable (missing API key, disabled, or full_local mode); "
@@ -1083,21 +1535,21 @@ def _build_embedder(settings: Settings, choice: str) -> LLMProvider | None:
     return embedder
 
 
-def build_llm_provider(settings: Settings) -> LLMProvider:
+def build_llm_provider(
+    settings: Settings,
+    *,
+    key_pools: dict[str, ApiKeyPool] | None = None,
+) -> LLMProvider:
     """
-    3-mode factory respecting DISABLE_GEMINI_API and OPENAI_API_KEY:
-    - full_local: OllamaProvider only (cloud LLMs disabled)
-    - hybrid: HybridLLMRouter(local=Ollama, cloud=OpenAI/Gemini if enabled)
-    - full_cloud: OpenAIProvider or GeminiProvider if enabled, else LocalHeuristicProvider
-
-    EMBEDDING_PROVIDER (default `auto`) can route `embed_text` to a different backend than chat,
-    e.g. chat via an OpenAI-compatible proxy while embeddings come from Gemini or Ollama.
+    3-mode factory respecting DISABLE_GEMINI_API, Google AI Studio/Vertex Express pools,
+    OpenAI pools, and free-tier OpenAI-compatible AI API pools (Groq, Cerebras, OpenRouter,
+    Mistral, SambaNova, GitHub Models, Hugging Face).
     """
-    chat = _build_chat_provider(settings)
+    chat = _build_chat_provider(settings, key_pools)
     choice = settings.normalized_embedding_provider
     if choice == "auto":
         return chat
-    return EmbeddingOverrideProvider(chat=chat, embedder=_build_embedder(settings, choice))
+    return EmbeddingOverrideProvider(chat=chat, embedder=_build_embedder(settings, choice, key_pools))
 
 
 # Export json helper for tests/debugging
@@ -1108,6 +1560,7 @@ __all__ = [
     "HybridLLMRouter",
     "LLMProvider",
     "LocalHeuristicProvider",
+    "MultiProviderLLMRouter",
     "OllamaProvider",
     "OpenAIProvider",
     "TokenUsage",

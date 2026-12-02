@@ -126,7 +126,7 @@ async def run_prebake(
                         product_id=None,
                         fast_only=not use_ai,
                     ),
-                    timeout=20.0 if use_ai else 8.0,
+                    timeout=25.0 if use_ai else 18.0,
                 )
                 async with db_lock:
                     if outcome.image_url:

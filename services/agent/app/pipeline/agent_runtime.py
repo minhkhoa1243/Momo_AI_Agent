@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.connectors.agentic_extractor import AgenticWebExtractor
 from app.connectors.base import BaseConnector
@@ -35,6 +35,7 @@ from app.providers.llm import (
     GeminiProvider,
     HybridLLMRouter,
     LLMProvider,
+    MultiProviderLLMRouter,
     TokenUsage,
 )
 from app.providers.observability import ObservabilityService
@@ -77,6 +78,35 @@ _INTERACT_ACTION_RE = re.compile(
 )
 
 
+_PREV_PRODUCTS_FOLLOWUP_RE = re.compile(
+    r"\b(?:"
+    r"reviews?|ratings?|stars?|feedback|comments?|pros|cons|quality|legit|worth\s+it|"
+    r"compare|comparison|which\s+(?:one|is\s+best|is\s+better|should\s+i)|best\s+one|cheapest\s+one|"
+    r"danh\s+gia|binh\s+luan|sao|chat\s+luong|co\s+tot\s+khong|co\s+nen\s+mua|so\s+sanh|"
+    r"cai\s+nao\s+(?:tot|on|re|dep|dang\s+mua)|mon\s+nao\s+(?:tot|on|re|dep)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_previous_products_followup(
+    message: str,
+    preview: ParsedIntent,
+    *,
+    has_previous_products: bool = False,
+) -> bool:
+    """
+    Detect follow-up evaluation/review/comparison questions referring to previously shown products
+    (e.g. 'reviews?', 'ratings?', 'which one is best?', 'đánh giá sao?', 'so sánh giá').
+    """
+    if not has_previous_products:
+        return False
+    if preview.category is not None or preview.brand is not None:
+        return False
+    norm = normalize_vi(message)
+    return bool(_PREV_PRODUCTS_FOLLOWUP_RE.search(norm))
+
+
 def classify_turn_mode(
     message: str,
     preview: ParsedIntent,
@@ -95,6 +125,8 @@ def classify_turn_mode(
         return "query_and_interact"
     if has_previous_products and re.search(r"\b(?:outfit|outfits|phoi|style|styling|mix|studio|luu|save)\b", norm):
         return "query_and_interact"
+    if is_previous_products_followup(message, preview, has_previous_products=has_previous_products):
+        return "query_only"
     if preview.is_conversational:
         return "conversational"
     return "query_only"
@@ -123,7 +155,7 @@ CRITICAL RULES:
    - When asked to style a previously shown product or make an outfit, inspect `[Previously shown products]`, call `compose_outfit(anchor_product_id=..., occasion=..., gender=..., budget_max=...)`, call `present_products` with the anchor + complementary items, and explain why the pieces match.
    - When the user asks to open Style Studio, save an outfit, open filtered Search, update their profile, or apply ranking chips, call `trigger_web_action(...)` with verified parameters.
 6. Grounding: NEVER invent prices, ratings, reviews, shops, or URLs. Every number or review highlight must come directly from tool observations.
-7. Clarification: Only call `ask_clarification` for genuinely broad requests (e.g. "đồ đi tiệc") missing item type, gender, and budget — NEVER when styling a previous item or searching a specific product/brand.
+7. Clarification: Only call `ask_clarification` for genuinely broad requests (e.g. "đồ đi tiệc") missing item type, gender, and budget — NEVER when styling or asking about reviews/ratings/comparisons of `[Previously shown products]`, and NEVER when searching a specific product/brand. When `[Previously shown products]` are present and the user asks "reviews?", "ratings?", "compare", or "which is best?", call `evaluate_offers_and_reviews` directly (and optionally `search_live_platforms` if ratings/reviews are missing) without asking clarifying questions.
 """
 
 AGENT_STRUCTURED_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping, review-evaluation & styling agent operating inside a tool environment.
@@ -202,6 +234,28 @@ class ToolCallRequest(BaseModel):
     height_cm: int | None = None
     weight_kg: int | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_llm_json(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        # Flatten nested {"arguments": {...}} or {"args": {...}} commonly returned by OpenAI-compatible models
+        for nested_key in ("arguments", "args", "parameters"):
+            nested = out.pop(nested_key, None)
+            if isinstance(nested, dict):
+                for k, v in nested.items():
+                    if k not in out or out[k] is None:
+                        out[k] = v
+        if isinstance(out.get("tool"), str):
+            out["tool"] = out["tool"].strip()
+        elif isinstance(out.get("name"), str) and not out.get("tool"):
+            out["tool"] = out.pop("name").strip()
+        for list_field in ("product_ids", "slots", "chips"):
+            if out.get(list_field) is None:
+                out[list_field] = []
+        return out
+
     def to_arguments(self) -> dict[str, Any]:
         args: dict[str, Any] = {}
         for key in (
@@ -253,6 +307,31 @@ class AgentDecision(BaseModel):
     )
     clarify: ClarifyQuestion | None = None
     detected_locale: Literal["vi", "en"] = "vi"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_llm_json(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        raw_action = str(out.get("action") or "finish").strip().lower()
+        if raw_action in {"call_tool", "tool_call", "tool_calls", "tools", "use_tools"}:
+            out["action"] = "call_tools"
+        elif raw_action in {"reply", "respond", "answer", "final", "done"}:
+            out["action"] = "finish"
+        elif raw_action in {"ask", "clarification"}:
+            out["action"] = "clarify"
+        if out.get("thought") is None:
+            out["thought"] = ""
+        if out.get("reply") is None:
+            out["reply"] = ""
+        if out.get("tool_calls") is None:
+            out["tool_calls"] = []
+        if out.get("selected_product_ids") is None:
+            out["selected_product_ids"] = []
+        raw_loc = str(out.get("detected_locale") or "vi").strip().lower()
+        out["detected_locale"] = "en" if raw_loc.startswith("en") else "vi"
+        return out
 
 
 @dataclass
@@ -318,6 +397,12 @@ def _resolve_gemini_provider(llm: LLMProvider) -> GeminiProvider | None:
         return llm
     if isinstance(llm, EmbeddingOverrideProvider):
         return _resolve_gemini_provider(llm.chat)
+    if isinstance(llm, MultiProviderLLMRouter):
+        for p in llm.providers:
+            found = _resolve_gemini_provider(p)
+            if found is not None:
+                return found
+        return None
     if isinstance(llm, FallbackCloudLLMRouter):
         return _resolve_gemini_provider(llm.primary) or _resolve_gemini_provider(llm.fallback)
     if isinstance(llm, HybridLLMRouter) and llm.cloud is not None:
@@ -325,17 +410,27 @@ def _resolve_gemini_provider(llm: LLMProvider) -> GeminiProvider | None:
     return None
 
 
-def _resolve_non_gemini_cloud_llm(llm: LLMProvider) -> LLMProvider | None:
-    """Extract a surviving non-Gemini cloud LLM (e.g. OpenAI) for seamless failover when Gemini hits 429."""
+def _resolve_non_gemini_cloud_llms(llm: LLMProvider) -> list[LLMProvider]:
+    """Extract ALL surviving non-Gemini cloud LLMs (OpenAI, Groq, Cerebras, OpenRouter, Mistral, etc.) in rotation order."""
     if isinstance(llm, GeminiProvider) or llm.name == "local-heuristic":
-        return None
+        return []
     if isinstance(llm, EmbeddingOverrideProvider):
-        return _resolve_non_gemini_cloud_llm(llm.chat)
+        return _resolve_non_gemini_cloud_llms(llm.chat)
+    if isinstance(llm, MultiProviderLLMRouter):
+        out: list[LLMProvider] = []
+        for p in llm.providers:
+            out.extend(_resolve_non_gemini_cloud_llms(p))
+        return out
     if isinstance(llm, FallbackCloudLLMRouter):
-        return _resolve_non_gemini_cloud_llm(llm.primary) or _resolve_non_gemini_cloud_llm(llm.fallback)
+        return _resolve_non_gemini_cloud_llms(llm.primary) + _resolve_non_gemini_cloud_llms(llm.fallback)
     if isinstance(llm, HybridLLMRouter) and llm.cloud is not None:
-        return _resolve_non_gemini_cloud_llm(llm.cloud)
-    return llm
+        return _resolve_non_gemini_cloud_llms(llm.cloud)
+    return [llm]
+
+
+def _resolve_non_gemini_cloud_llm(llm: LLMProvider) -> LLMProvider | None:
+    llms = _resolve_non_gemini_cloud_llms(llm)
+    return llms[0] if llms else None
 
 
 def _build_gemini_tool_declarations(turn_mode: TurnMode = "query_and_interact") -> Any:
@@ -1876,34 +1971,42 @@ class MomoAgentRuntime:
             if self._api_budget is not None:
                 self._api_budget.record_api_call(env.session_key, kind="general")
 
-            def _call_model(curr_contents=contents, curr_config=config):
-                nonlocal model
-                try:
-                    return client.models.generate_content(
-                        model=model,
-                        contents=curr_contents,
-                        config=curr_config,
-                    )
-                except Exception as exc:
-                    msg = str(exc)
-                    if ("404" in msg or "NOT_FOUND" in msg) and model != "gemini-3.5-flash-lite":
-                        resp = client.models.generate_content(
-                            model="gemini-3.5-flash-lite",
-                            contents=curr_contents,
-                            config=curr_config,
-                        )
-                        model = "gemini-3.5-flash-lite"
-                        self._gemini_provider._model = "gemini-3.5-flash-lite"
-                        return resp
-                    raise
-
             try:
-                response = await asyncio.wait_for(asyncio.to_thread(_call_model), timeout=12.0)
+                if hasattr(self._gemini_provider, "call_native_fc"):
+                    response, model = await self._gemini_provider.call_native_fc(
+                        contents, config, timeout_seconds=12.0
+                    )
+                else:
+                    def _call_model(curr_contents=contents, curr_config=config):
+                        nonlocal model
+                        try:
+                            return client.models.generate_content(
+                                model=model,
+                                contents=curr_contents,
+                                config=curr_config,
+                            )
+                        except Exception as exc:
+                            msg = str(exc)
+                            if ("404" in msg or "NOT_FOUND" in msg) and model != "gemini-3.5-flash-lite":
+                                resp = client.models.generate_content(
+                                    model="gemini-3.5-flash-lite",
+                                    contents=curr_contents,
+                                    config=curr_config,
+                                )
+                                model = "gemini-3.5-flash-lite"
+                                self._gemini_provider._model = "gemini-3.5-flash-lite"
+                                return resp
+                            raise
+
+                    response = await asyncio.wait_for(asyncio.to_thread(_call_model), timeout=12.0)
             except Exception as exc:
-                if self._api_budget is not None and ApiBudgetGovernor.is_rate_limit_error(exc):
+                if self._api_budget is not None and (
+                    ApiBudgetGovernor.is_rate_limit_error(exc) or isinstance(exc, TimeoutError)
+                ):
                     self._api_budget.record_rate_limit("gemini")
-                    env.api_budget_mode = "db_connectors"
-                    env.api_budget_reason = "gemini_429_rate_limited"
+                    if self._api_budget.is_provider_cooled_down("gemini"):
+                        env.api_budget_mode = "db_connectors"
+                        env.api_budget_reason = "gemini_429_rate_limited"
                 raise
 
             usage_meta = getattr(response, "usage_metadata", None)
@@ -2000,7 +2103,13 @@ class MomoAgentRuntime:
 
             if decision is None:
                 if step_num == 1:
-                    raise RuntimeError("AgentRuntime received no LLM decision on step 1")
+                    detail = getattr(active_llm, "last_error", None)
+                    msg = (
+                        f"AgentRuntime received no LLM decision on step 1 ({active_llm.name}: {detail})"
+                        if detail
+                        else f"AgentRuntime received no LLM decision on step 1 ({active_llm.name})"
+                    )
+                    raise RuntimeError(msg)
                 break
 
             if decision.action == "clarify" and decision.clarify is not None:
@@ -2097,13 +2206,30 @@ class MomoAgentRuntime:
         local_fallback_reason: str | None = None
 
         if self.uses_native_gemini_fc:
-            fallback_cloud = _resolve_non_gemini_cloud_llm(self._llm)
+            fallback_clouds = _resolve_non_gemini_cloud_llms(self._llm)
+
+            async def _run_failover_rotation(reason_prefix: str) -> AsyncGenerator[str, None]:
+                nonlocal active_pipeline_mode, active_llm_provider, local_fallback_reason
+                last_fail_exc: Exception | None = None
+                for cand_llm in fallback_clouds:
+                    try:
+                        active_pipeline_mode = "structured_agent_failover"
+                        active_llm_provider = cand_llm.name
+                        local_fallback_reason = f"{reason_prefix}:{cand_llm.name}"
+                        async for status_ev in self._run_structured_loop(env, t0=t0, llm_override=cand_llm):
+                            yield status_ev
+                        return
+                    except Exception as fail_exc:
+                        last_fail_exc = fail_exc
+                        logger.warning("Failover provider '%s' failed (%s); trying next.", cand_llm.name, fail_exc)
+                        continue
+                if last_fail_exc is not None:
+                    raise last_fail_exc
+                raise RuntimeError("No healthy failover LLM provider available.")
+
             if self._api_budget is not None and self._api_budget.is_provider_cooled_down("gemini"):
-                if fallback_cloud is not None:
-                    active_pipeline_mode = "structured_agent_failover"
-                    active_llm_provider = fallback_cloud.name
-                    local_fallback_reason = f"gemini_cooldown_failover:{fallback_cloud.name}"
-                    async for status_ev in self._run_structured_loop(env, t0=t0, llm_override=fallback_cloud):
+                if fallback_clouds:
+                    async for status_ev in _run_failover_rotation("gemini_cooldown_failover"):
                         yield status_ev
                 else:
                     rem = self._api_budget.provider_cooldown_remaining("gemini")
@@ -2113,12 +2239,16 @@ class MomoAgentRuntime:
                     async for status_ev in self._run_gemini_native_loop(env, t0=t0):
                         yield status_ev
                 except Exception as exc:
-                    if ApiBudgetGovernor.is_rate_limit_error(exc) and fallback_cloud is not None:
-                        logger.warning("Gemini 429 in agent loop; failing over cleanly to %s", fallback_cloud.name)
-                        active_pipeline_mode = "structured_agent_failover"
-                        active_llm_provider = fallback_cloud.name
-                        local_fallback_reason = f"gemini_429_failover:{fallback_cloud.name}"
-                        async for status_ev in self._run_structured_loop(env, t0=t0, llm_override=fallback_cloud):
+                    is_rotatable_fail = ApiBudgetGovernor.is_rate_limit_error(exc) or isinstance(exc, TimeoutError) or (
+                        "TIMEOUT" in str(exc).upper() or "UNAVAILABLE" in str(exc).upper() or "503" in str(exc)
+                    )
+                    if is_rotatable_fail and fallback_clouds:
+                        logger.warning(
+                            "Gemini pool unavailable (%s); rotating across %d backup AI provider(s).",
+                            exc,
+                            len(fallback_clouds),
+                        )
+                        async for status_ev in _run_failover_rotation("gemini_429_failover"):
                             yield status_ev
                     else:
                         raise

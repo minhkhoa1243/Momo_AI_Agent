@@ -23,6 +23,7 @@ from app.connectors.normalizers import (
     is_suspicious_image_url,
     normalize_product_images,
 )
+from app.providers.api_keys import ApiKeyPool, build_gemini_client
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
@@ -214,9 +215,21 @@ class GeminiWebSearchConnector(BaseConnector):
         enabled: bool = True,
         timeout_seconds: float = 8.0,
         client: Any | None = None,
+        *,
+        key_pool: ApiKeyPool | None = None,
+        fallback_models: list[str] | None = None,
     ):
         self._api_key = (api_key or "").strip()
+        self._key_pool = (
+            key_pool
+            if key_pool is not None
+            else ApiKeyPool("gemini", [self._api_key] if self._api_key else [])
+        )
+        self._clients_by_key: dict[str, Any] = {}
         self._model = model
+        self._fallback_models = list(
+            fallback_models if fallback_models is not None else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+        )
         self._enabled = enabled
         self.timeout_seconds = timeout_seconds
         self._client = client
@@ -224,14 +237,74 @@ class GeminiWebSearchConnector(BaseConnector):
 
     @property
     def is_enabled(self) -> bool:
-        return bool(self._enabled and (self._api_key or self._client is not None))
+        return bool(self._enabled and (self._key_pool.total_keys > 0 or self._client is not None))
+
+    def _client_for_key(self, key: str) -> Any:
+        client = self._clients_by_key.get(key)
+        if client is None:
+            client = build_gemini_client(key)
+            self._clients_by_key[key] = client
+        return client
 
     def _get_client(self) -> Any:
-        if self._client is None:
-            from google import genai
+        if self._client is not None:
+            return self._client
+        key = self._key_pool.get_active_key(allow_fallback_when_all_cooled=True)
+        if not key:
+            raise RuntimeError("No Gemini/Google API key configured for web search.")
+        return self._client_for_key(key)
 
-            self._client = genai.Client(api_key=self._api_key)
-        return self._client
+    def _candidate_models(self) -> list[str]:
+        out = [self._model]
+        for m in self._fallback_models:
+            if m and m not in out:
+                out.append(m)
+        return out
+
+    def _generate_on_client(self, client: Any, contents: Any, config: Any) -> Any:
+        last_404: Exception | None = None
+        for idx, cand_model in enumerate(self._candidate_models()):
+            try:
+                resp = client.models.generate_content(
+                    model=cand_model,
+                    contents=contents,
+                    config=config,
+                )
+                if idx > 0:
+                    self._model = cand_model
+                return resp
+            except Exception as exc:
+                msg = str(exc)
+                if "404" in msg or "NOT_FOUND" in msg:
+                    last_404 = exc
+                    continue
+                raise
+        assert last_404 is not None
+        raise last_404
+
+    def _generate_with_rotation(self, contents: Any, config: Any) -> Any:
+        if self._client is not None:
+            return self._generate_on_client(self._client, contents, config)
+        candidates = self._key_pool.iter_candidate_keys()
+        if not candidates:
+            rem = self._key_pool.soonest_recovery_seconds()
+            raise RuntimeError(
+                f"429 RESOURCE_EXHAUSTED: all {self._key_pool.total_keys} Google API key(s) in cooldown ({rem}s)"
+            )
+        last_exc: Exception | None = None
+        for key in candidates:
+            client = self._client_for_key(key)
+            try:
+                resp = self._generate_on_client(client, contents, config)
+                self._key_pool.mark_success(key)
+                return resp
+            except Exception as exc:
+                last_exc = exc
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        assert last_exc is not None
+        raise last_exc
 
     def _build_prompt(self, intent: ParsedIntent, limit: int) -> str:
         constraints: list[str] = []
@@ -307,36 +380,18 @@ class GeminiWebSearchConnector(BaseConnector):
     def _call_gemini_grounded_search(self, prompt: str) -> Any:
         from google.genai import types
 
-        client = self._get_client()
         # Gemini API rejects combining `tools=[GoogleSearch()]` with `response_mime_type="application/json"`
         # (HTTP 400 INVALID_ARGUMENT). Request grounded JSON in text, then structure via pass-2 only if needed.
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],
             temperature=0.2,
         )
-        try:
-            return client.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config=config,
-            )
-        except Exception as exc:
-            msg = str(exc)
-            if ("404" in msg or "NOT_FOUND" in msg) and self._model != "gemini-3.5-flash-lite":
-                resp = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=prompt,
-                    config=config,
-                )
-                self._model = "gemini-3.5-flash-lite"
-                return resp
-            raise
+        return self._generate_with_rotation(prompt, config)
 
     def _structure_grounded_text(self, raw_text: str, grounding_chunks: list[tuple[str, str]]) -> Any:
         """Pass-2 fallback (no tools): convert markdown/prose search results into strict JSON schema."""
         from google.genai import types
 
-        client = self._get_client()
         sources_block = "\n".join(f"- {title}: {uri}" for uri, title in grounding_chunks[:12])
         prompt = (
             "Convert the grounded fashion search findings below into the requested JSON schema.\n"
@@ -349,11 +404,7 @@ class GeminiWebSearchConnector(BaseConnector):
             response_schema=_WebSearchResponse,
             temperature=0.0,
         )
-        return client.models.generate_content(
-            model=self._model,
-            contents=prompt,
-            config=config,
-        )
+        return self._generate_with_rotation(prompt, config)
 
     def _normalize_response(
         self,

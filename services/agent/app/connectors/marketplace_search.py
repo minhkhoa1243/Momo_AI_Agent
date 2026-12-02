@@ -32,6 +32,7 @@ from app.connectors.normalizers import (
     normalize_product_images,
 )
 from app.connectors.search_query import build_live_product_query
+from app.providers.api_keys import ApiKeyPool, build_gemini_client
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
@@ -187,11 +188,34 @@ class MarketplacePublicSearchConnector(BaseConnector):
         enabled: bool = True,
         timeout_seconds: float = 8.0,
         gemini_client: Any | None = None,
+        gemini_key_pool: ApiKeyPool | None = None,
+        serper_key_pool: ApiKeyPool | None = None,
+        google_cse_key_pool: ApiKeyPool | None = None,
+        gemini_fallback_models: list[str] | None = None,
     ):
         self._gemini_api_key = (gemini_api_key or "").strip()
+        self._gemini_pool = (
+            gemini_key_pool
+            if gemini_key_pool is not None
+            else ApiKeyPool("gemini", [self._gemini_api_key] if self._gemini_api_key else [])
+        )
+        self._gemini_clients_by_key: dict[str, Any] = {}
         self._gemini_model = gemini_model
+        self._gemini_fallback_models = list(
+            gemini_fallback_models if gemini_fallback_models is not None else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+        )
         self._serper_api_key = (serper_api_key or "").strip()
+        self._serper_pool = (
+            serper_key_pool
+            if serper_key_pool is not None
+            else ApiKeyPool("serper", [self._serper_api_key] if self._serper_api_key else [])
+        )
         self._google_cse_api_key = (google_cse_api_key or "").strip()
+        self._google_cse_pool = (
+            google_cse_key_pool
+            if google_cse_key_pool is not None
+            else ApiKeyPool("google_cse", [self._google_cse_api_key] if self._google_cse_api_key else [])
+        )
         self._google_cse_cx = (google_cse_cx or "").strip()
         self._enabled = enabled
         self.timeout_seconds = timeout_seconds
@@ -200,11 +224,11 @@ class MarketplacePublicSearchConnector(BaseConnector):
     @property
     def active_backends(self) -> list[str]:
         backends: list[str] = []
-        if self._serper_api_key:
+        if self._serper_pool.total_keys > 0:
             backends.append("serper_web")
-        if self._google_cse_api_key and self._google_cse_cx:
+        if self._google_cse_pool.total_keys > 0 and self._google_cse_cx:
             backends.append("google_cse")
-        if self._gemini_api_key or self._gemini_client is not None:
+        if self._gemini_pool.total_keys > 0 or self._gemini_client is not None:
             backends.append("gemini_grounding")
         return backends
 
@@ -212,12 +236,72 @@ class MarketplacePublicSearchConnector(BaseConnector):
     def is_enabled(self) -> bool:
         return bool(self._enabled and self.active_backends)
 
-    def _get_gemini_client(self) -> Any:
-        if self._gemini_client is None:
-            from google import genai
+    def _gemini_client_for_key(self, key: str) -> Any:
+        client = self._gemini_clients_by_key.get(key)
+        if client is None:
+            client = build_gemini_client(key)
+            self._gemini_clients_by_key[key] = client
+        return client
 
-            self._gemini_client = genai.Client(api_key=self._gemini_api_key)
-        return self._gemini_client
+    def _get_gemini_client(self) -> Any:
+        if self._gemini_client is not None:
+            return self._gemini_client
+        key = self._gemini_pool.get_active_key(allow_fallback_when_all_cooled=True)
+        if not key:
+            raise RuntimeError("No Gemini/Google API key configured.")
+        return self._gemini_client_for_key(key)
+
+    def _gemini_candidate_models(self) -> list[str]:
+        out = [self._gemini_model]
+        for m in self._gemini_fallback_models:
+            if m and m not in out:
+                out.append(m)
+        return out
+
+    def _gemini_generate_on_client(self, client: Any, prompt: str, config: Any) -> Any:
+        last_404: Exception | None = None
+        for idx, cand_model in enumerate(self._gemini_candidate_models()):
+            try:
+                resp = client.models.generate_content(
+                    model=cand_model,
+                    contents=prompt,
+                    config=config,
+                )
+                if idx > 0:
+                    self._gemini_model = cand_model
+                return resp
+            except Exception as exc:
+                msg = str(exc)
+                if "404" in msg or "NOT_FOUND" in msg:
+                    last_404 = exc
+                    continue
+                raise
+        assert last_404 is not None
+        raise last_404
+
+    def _gemini_generate_with_rotation(self, prompt: str, config: Any) -> Any:
+        if self._gemini_client is not None:
+            return self._gemini_generate_on_client(self._gemini_client, prompt, config)
+        candidates = self._gemini_pool.iter_candidate_keys()
+        if not candidates:
+            rem = self._gemini_pool.soonest_recovery_seconds()
+            raise RuntimeError(
+                f"429 RESOURCE_EXHAUSTED: all {self._gemini_pool.total_keys} Google API key(s) in cooldown ({rem}s)"
+            )
+        last_exc: Exception | None = None
+        for key in candidates:
+            client = self._gemini_client_for_key(key)
+            try:
+                resp = self._gemini_generate_on_client(client, prompt, config)
+                self._gemini_pool.mark_success(key)
+                return resp
+            except Exception as exc:
+                last_exc = exc
+                rotated, _ = self._gemini_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        assert last_exc is not None
+        raise last_exc
 
     @staticmethod
     def _target_marketplaces(intent: ParsedIntent) -> list[ProductSource]:
@@ -240,17 +324,29 @@ class MarketplacePublicSearchConnector(BaseConnector):
         target: ProductSource,
         limit: int,
     ) -> list[Product]:
-        if not self._serper_api_key:
+        candidates = self._serper_pool.iter_candidate_keys()
+        if not candidates:
             return []
         site_q = self._build_site_query(intent, target)
-        headers = {"X-API-KEY": self._serper_api_key, "Content-Type": "application/json"}
         payload = {"q": site_q, "gl": "vn", "hl": "vi", "num": min(max(limit, 8), 20)}
-        async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 6.0)) as client:
-            resp = await client.post(self.SERPER_SEARCH_ENDPOINT, json=payload, headers=headers)
-            resp.raise_for_status()
-            body = resp.json()
-
-        return self._normalize_serper_organic(body.get("organic") or [], intent=intent, target=target, limit=limit)
+        last_exc: Exception | None = None
+        for key in candidates:
+            headers = {"X-API-KEY": key, "Content-Type": "application/json"}
+            try:
+                async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 6.0)) as client:
+                    resp = await client.post(self.SERPER_SEARCH_ENDPOINT, json=payload, headers=headers)
+                    resp.raise_for_status()
+                    body = resp.json()
+                self._serper_pool.mark_success(key)
+                return self._normalize_serper_organic(body.get("organic") or [], intent=intent, target=target, limit=limit)
+            except Exception as exc:
+                last_exc = exc
+                rotated, _ = self._serper_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        if last_exc is not None:
+            raise last_exc
+        return []
 
     def _normalize_serper_organic(
         self,
@@ -338,22 +434,33 @@ class MarketplacePublicSearchConnector(BaseConnector):
         target: ProductSource,
         limit: int,
     ) -> list[Product]:
-        if not (self._google_cse_api_key and self._google_cse_cx):
+        candidates = self._google_cse_pool.iter_candidate_keys()
+        if not (candidates and self._google_cse_cx):
             return []
-        params = {
-            "key": self._google_cse_api_key,
+        base_params = {
             "cx": self._google_cse_cx,
             "q": self._build_site_query(intent, target),
             "gl": "vn",
             "hl": "vi",
             "num": min(max(limit, 5), 10),
         }
-        async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 6.0)) as client:
-            resp = await client.get(self.GOOGLE_CSE_ENDPOINT, params=params)
-            resp.raise_for_status()
-            body = resp.json()
-
-        return self._normalize_google_cse(body.get("items") or [], intent=intent, target=target, limit=limit)
+        last_exc: Exception | None = None
+        for key in candidates:
+            try:
+                async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 6.0)) as client:
+                    resp = await client.get(self.GOOGLE_CSE_ENDPOINT, params={"key": key, **base_params})
+                    resp.raise_for_status()
+                    body = resp.json()
+                self._google_cse_pool.mark_success(key)
+                return self._normalize_google_cse(body.get("items") or [], intent=intent, target=target, limit=limit)
+            except Exception as exc:
+                last_exc = exc
+                rotated, _ = self._google_cse_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        if last_exc is not None:
+            raise last_exc
+        return []
 
     def _normalize_google_cse(
         self,
@@ -499,29 +606,12 @@ class MarketplacePublicSearchConnector(BaseConnector):
     def _call_gemini_grounded(self, prompt: str) -> Any:
         from google.genai import types
 
-        client = self._get_gemini_client()
         # Gemini API rejects `response_mime_type="application/json"` when `tools=[GoogleSearch()]` is set (HTTP 400).
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],
             temperature=0.15,
         )
-        try:
-            return client.models.generate_content(
-                model=self._gemini_model,
-                contents=prompt,
-                config=config,
-            )
-        except Exception as exc:
-            msg = str(exc)
-            if ("404" in msg or "NOT_FOUND" in msg) and self._gemini_model != "gemini-3.5-flash-lite":
-                resp = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=prompt,
-                    config=config,
-                )
-                self._gemini_model = "gemini-3.5-flash-lite"
-                return resp
-            raise
+        return self._gemini_generate_with_rotation(prompt, config)
 
     def _structure_grounded_text(
         self,
@@ -532,7 +622,6 @@ class MarketplacePublicSearchConnector(BaseConnector):
         """Pass-2 fallback (no tools): convert prose search results into strict JSON schema."""
         from google.genai import types
 
-        client = self._get_gemini_client()
         platform = "Shopee Vietnam" if target == ProductSource.SHOPEE else "TikTok Shop Vietnam"
         sources_block = "\n".join(f"- {title}: {uri}" for uri, title in grounding_chunks[:12])
         prompt = (
@@ -546,11 +635,7 @@ class MarketplacePublicSearchConnector(BaseConnector):
             response_schema=_MarketplaceSearchResponse,
             temperature=0.0,
         )
-        return client.models.generate_content(
-            model=self._gemini_model,
-            contents=prompt,
-            config=config,
-        )
+        return self._gemini_generate_with_rotation(prompt, config)
 
     def _normalize_gemini_response(
         self,
@@ -723,8 +808,8 @@ class MarketplacePublicSearchConnector(BaseConnector):
         target: ProductSource,
         limit: int,
     ) -> list[Product]:
-        # Tier 1: Fast structured Serper organic web search (when SERPER_API_KEY is configured)
-        if self._serper_api_key:
+        # Tier 1: Fast structured Serper organic web search (when SERPER_API_KEY/KEYS is configured)
+        if self._serper_pool.total_keys > 0:
             try:
                 items = await self._search_serper_web(intent, target, limit)
                 if items:
@@ -732,8 +817,8 @@ class MarketplacePublicSearchConnector(BaseConnector):
             except Exception as exc:
                 logger.warning("Serper marketplace search failed for %s (%s)", target.value, type(exc).__name__)
 
-        # Tier 2: Official Google Custom Search JSON API (when GOOGLE_CSE_API_KEY + CX configured)
-        if self._google_cse_api_key and self._google_cse_cx:
+        # Tier 2: Official Google Custom Search JSON API (when GOOGLE_CSE_API_KEY/KEYS + CX configured)
+        if self._google_cse_pool.total_keys > 0 and self._google_cse_cx:
             try:
                 items = await self._search_google_cse(intent, target, limit)
                 if items:
@@ -741,8 +826,8 @@ class MarketplacePublicSearchConnector(BaseConnector):
             except Exception as exc:
                 logger.warning("Google CSE search failed for %s (%s)", target.value, type(exc).__name__)
 
-        # Tier 3: Gemini Google Search Grounding (zero extra keys — works immediately with GEMINI_API_KEY)
-        if self._gemini_api_key or self._gemini_client is not None:
+        # Tier 3: Gemini Google Search Grounding (rotates across AI Studio & Vertex Express keys)
+        if self._gemini_pool.total_keys > 0 or self._gemini_client is not None:
             prompt = self._build_gemini_marketplace_prompt(intent, target, limit)
             response = await asyncio.wait_for(
                 asyncio.to_thread(self._call_gemini_grounded, prompt),
@@ -775,7 +860,7 @@ class MarketplacePublicSearchConnector(BaseConnector):
                         )
                     except Exception as exc:
                         logger.debug("Marketplace pass-2 structuring skipped for %s: %s", target.value, exc)
-            if items and self._gemini_api_key:
+            if items and self._gemini_pool.total_keys > 0:
                 hydrated = await asyncio.gather(*(verify_or_hydrate_product_image(p) for p in items[:6]))
                 return [*hydrated, *items[6:]]
             if items:

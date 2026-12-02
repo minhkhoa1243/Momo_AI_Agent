@@ -1,4 +1,5 @@
 from app.providers.api_budget import ApiBudgetGovernor
+from app.providers.api_keys import ApiKeyPool, build_gemini_client, is_vertex_express_key, parse_api_keys
 from app.providers.cache import CacheProvider, InMemoryTTLCache, UpstashRedisCache, build_cache_provider
 from app.providers.database import (
     CatalogRepository,
@@ -19,6 +20,10 @@ from app.providers.observability import ObservabilityService
 
 __all__ = [
     "ApiBudgetGovernor",
+    "ApiKeyPool",
+    "build_gemini_client",
+    "is_vertex_express_key",
+    "parse_api_keys",
     "CacheProvider",
     "CatalogRepository",
     "GeminiProvider",

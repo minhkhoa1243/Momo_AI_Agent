@@ -32,8 +32,8 @@ def create_app(
         o_cfg = outfit_settings
     elif settings is not None:
         # Keep explicit Settings(...) overrides isolated in tests (avoid leaking ambient env keys)
-        effective_gemini_key = cfg.gemini_api_key if cfg.uses_gemini else ""
-        effective_openai_key = cfg.openai_api_key if cfg.uses_openai else ""
+        effective_gemini_key = cfg.all_gemini_api_keys[0] if cfg.uses_gemini else ""
+        effective_openai_key = cfg.all_openai_api_keys[0] if cfg.uses_openai else ""
         base_o_cfg = get_outfit_settings()
         o_cfg = base_o_cfg.model_copy(
             update={
@@ -56,9 +56,13 @@ def create_app(
     else:
         o_cfg = get_outfit_settings()
         updates: dict[str, object] = {}
-        if not cfg.uses_gemini:
+        if cfg.uses_gemini and not o_cfg.gemini_api_key:
+            updates["gemini_api_key"] = cfg.all_gemini_api_keys[0]
+        elif not cfg.uses_gemini:
             updates["gemini_api_key"] = ""
-        if not cfg.uses_openai:
+        if cfg.uses_openai and not o_cfg.openai_api_key:
+            updates["openai_api_key"] = cfg.all_openai_api_keys[0]
+        elif not cfg.uses_openai:
             updates["openai_api_key"] = ""
         if not cfg.uses_gemini and not cfg.uses_openai and o_cfg.vision_provider in ("auto", "gemini", "openai"):
             updates["vision_provider"] = "heuristic"

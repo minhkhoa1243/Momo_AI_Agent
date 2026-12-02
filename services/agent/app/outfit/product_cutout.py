@@ -802,9 +802,9 @@ class ProductCutoutService:
 
     def _get_genai_client(self) -> Any:
         if self._genai_client is None:
-            from google import genai
+            from app.providers.api_keys import build_gemini_client
 
-            self._genai_client = genai.Client(api_key=self.settings.gemini_api_key)
+            self._genai_client = build_gemini_client(self.settings.gemini_api_key)
         return self._genai_client
 
     async def _load_best_res(self, url: str) -> Image.Image:

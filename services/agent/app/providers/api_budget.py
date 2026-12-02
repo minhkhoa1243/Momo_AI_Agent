@@ -6,6 +6,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.providers.api_keys import ApiKeyPool
+
 logger = logging.getLogger(__name__)
 
 
@@ -37,6 +39,7 @@ class ApiBudgetGovernor:
         global_rpm_limit: int = 10,
         rate_limit_cooldown_seconds: float = 90.0,
         connector_block_cooldown_seconds: float = 300.0,
+        gemini_key_pool: ApiKeyPool | None = None,
     ):
         self._session_live_limit = max(1, session_live_limit)
         self._session_total_limit = max(2, session_total_limit)
@@ -44,6 +47,7 @@ class ApiBudgetGovernor:
         self._global_rpm_limit = max(2, global_rpm_limit)
         self._rate_limit_cooldown_s = max(10.0, rate_limit_cooldown_seconds)
         self._connector_block_cooldown_s = max(30.0, connector_block_cooldown_seconds)
+        self._gemini_key_pool = gemini_key_pool
 
         self._sessions: dict[str, _SessionLedger] = {}
         self._global_calls: deque[float] = deque()
@@ -82,19 +86,42 @@ class ApiBudgetGovernor:
                 self._sessions.pop(k, None)
         return self._sessions.setdefault(key, _SessionLedger())
 
+    @property
+    def effective_global_rpm_limit(self) -> int:
+        pool_n = self._gemini_key_pool.total_keys if self._gemini_key_pool else 1
+        return self._global_rpm_limit * max(1, pool_n)
+
     def is_provider_cooled_down(self, provider: str = "gemini") -> bool:
+        if provider == "gemini" and self._gemini_key_pool and self._gemini_key_pool.total_keys > 0:
+            if self._gemini_key_pool.has_available_key():
+                return False
+            return True
         until = self._provider_cooldown_until.get(provider, 0.0)
         return time.monotonic() < until
 
     def provider_cooldown_remaining(self, provider: str = "gemini") -> int:
+        if provider == "gemini" and self._gemini_key_pool and self._gemini_key_pool.total_keys > 0:
+            if self._gemini_key_pool.has_available_key():
+                return 0
+            return self._gemini_key_pool.soonest_recovery_seconds()
         until = self._provider_cooldown_until.get(provider, 0.0)
         return max(0, int(round(until - time.monotonic())))
 
     def record_rate_limit(self, provider: str = "gemini", cooldown_seconds: float | None = None) -> None:
+        if provider == "gemini" and self._gemini_key_pool and self._gemini_key_pool.has_available_key():
+            logger.info(
+                "API budget governor: %s key rotated; healthy key(s) remain so live_first stays active.",
+                provider,
+            )
+            return
         dur = cooldown_seconds if cooldown_seconds is not None else self._rate_limit_cooldown_s
         until = time.monotonic() + dur
         self._provider_cooldown_until[provider] = max(self._provider_cooldown_until.get(provider, 0.0), until)
-        logger.warning("API budget governor: %s rate-limited (429); switching live searches to DB connectors for %.0fs.", provider, dur)
+        logger.warning(
+            "API budget governor: %s rate-limited (429); switching live searches to DB connectors for %.0fs.",
+            provider,
+            dur,
+        )
 
     def record_connector_block(self, connector_name: str, reason: str, cooldown_seconds: float | None = None) -> None:
         dur = cooldown_seconds if cooldown_seconds is not None else self._connector_block_cooldown_s
@@ -130,8 +157,8 @@ class ApiBudgetGovernor:
             return False, f"session_live_budget_reached({len(ledger.live_search_timestamps)}/{self._session_live_limit})"
         if len(ledger.total_api_timestamps) >= self._session_total_limit:
             return False, f"session_api_budget_reached({len(ledger.total_api_timestamps)}/{self._session_total_limit})"
-        if len(self._global_calls) >= self._global_rpm_limit:
-            return False, f"global_rpm_limit_reached({len(self._global_calls)}/{self._global_rpm_limit})"
+        if len(self._global_calls) >= self.effective_global_rpm_limit:
+            return False, f"global_rpm_limit_reached({len(self._global_calls)}/{self.effective_global_rpm_limit})"
         return True, "live_first"
 
     def recommended_search_mode(self, session_key: str = "anon") -> tuple[str, str]:
@@ -157,7 +184,7 @@ class ApiBudgetGovernor:
             "recommended_mode": mode,
             "reason": reason,
             "global_calls_last_60s": len(self._global_calls),
-            "global_rpm_limit": self._global_rpm_limit,
+            "global_rpm_limit": self.effective_global_rpm_limit,
             "gemini_cooldown_remaining_s": self.provider_cooldown_remaining("gemini"),
             "session_live_limit": self._session_live_limit,
             "session_total_limit": self._session_total_limit,

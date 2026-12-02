@@ -14,6 +14,7 @@ import httpx
 from app.connectors.base import BaseConnector
 from app.connectors.normalizers import classify_fashion_title, infer_color, infer_gender, infer_material, infer_style
 from app.connectors.search_query import build_live_product_query
+from app.providers.api_keys import ApiKeyPool
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
@@ -69,13 +70,16 @@ class SerperShoppingConnector(BaseConnector):
     name = "serper_shopping"
     ENDPOINT = "https://google.serper.dev/shopping"
 
-    def __init__(self, api_key: str, timeout_seconds: float = 4.5):
-        self._api_key = api_key
+    def __init__(self, api_key: str = "", timeout_seconds: float = 4.5, *, key_pool: ApiKeyPool | None = None):
+        self._api_key = (api_key or "").strip()
+        self._key_pool = (
+            key_pool if key_pool is not None else ApiKeyPool("serper", [self._api_key] if self._api_key else [])
+        )
         self._timeout = timeout_seconds
 
     @property
     def is_enabled(self) -> bool:
-        return bool(self._api_key)
+        return self._key_pool.total_keys > 0
 
     def normalize_shopping_results(
         self,
@@ -145,24 +149,37 @@ class SerperShoppingConnector(BaseConnector):
         *,
         target_source: ProductSource | None = None,
     ) -> list[Product]:
-        if not self.is_enabled:
+        candidates = self._key_pool.iter_candidate_keys()
+        if not candidates:
             return []
-        headers = {
-            "X-API-KEY": self._api_key,
-            "Content-Type": "application/json",
-        }
         payload = {"q": query, "gl": "vn", "hl": "vi", "num": min(limit, 40)}
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            resp = await client.post(self.ENDPOINT, json=payload, headers=headers)
-            resp.raise_for_status()
-            body = resp.json()
-        return self.normalize_shopping_results(
-            body.get("shopping") or [],
-            category_hint=category_hint,
-            gender_hint=gender_hint,
-            limit=limit,
-            target_source=target_source,
-        )
+        last_exc: Exception | None = None
+        for key in candidates:
+            headers = {
+                "X-API-KEY": key,
+                "Content-Type": "application/json",
+            }
+            try:
+                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                    resp = await client.post(self.ENDPOINT, json=payload, headers=headers)
+                    resp.raise_for_status()
+                    body = resp.json()
+                self._key_pool.mark_success(key)
+                return self.normalize_shopping_results(
+                    body.get("shopping") or [],
+                    category_hint=category_hint,
+                    gender_hint=gender_hint,
+                    limit=limit,
+                    target_source=target_source,
+                )
+            except Exception as exc:
+                last_exc = exc
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        if last_exc is not None:
+            raise last_exc
+        return []
 
     async def search(self, intent: ParsedIntent, limit: int = 20) -> list[Product]:
         if not self.is_enabled:

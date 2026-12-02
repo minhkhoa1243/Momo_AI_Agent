@@ -10,7 +10,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.connectors.normalizers import infer_gender, normalize_color, normalize_product_images
-from app.pipeline.agent_runtime import MomoAgentRuntime, classify_turn_mode
+from app.pipeline.agent_runtime import MomoAgentRuntime, classify_turn_mode, is_previous_products_followup
+from app.pipeline.cross_platform_eval import evaluate_cross_platform_offers
 from app.pipeline.image_search import PhotoGarment, identify_photo
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
@@ -651,6 +652,143 @@ class AgentOrchestrator:
             },
         )
 
+    async def _stream_previous_products_review(
+        self,
+        req: ChatStreamRequest,
+        preview_intent: ParsedIntent,
+        trace_id: str,
+        t0: float,
+        routing_decision: str,
+        fallback_reason: str | None,
+    ) -> AsyncGenerator[str, None]:
+        """Evaluate ratings, reviews, sales & prices of previously shown chat products (works offline & on LLM fallback)."""
+        locale = preview_intent.locale
+        en = locale == "en"
+        yield format_sse(
+            "status",
+            {
+                "step": "tool:evaluate_offers_and_reviews",
+                "message": "Evaluating ratings, reviews & prices..." if en else "Đang tổng hợp đánh giá, lượt mua & so sánh giá...",
+            },
+        )
+        prev_products = [pp.to_product() for pp in req.previous_products]
+        eval_report = evaluate_cross_platform_offers(prev_products, intent=preview_intent)
+
+        # Preserve prior search scope so subsequent follow-ups never lose category/gender/budget
+        prev_ctx = req.previous_intent or {}
+        intent_out = preview_intent.model_copy(
+            update={
+                "category": prev_ctx.get("category") or preview_intent.category,
+                "gender": prev_ctx.get("gender") or preview_intent.gender,
+                "brand": prev_ctx.get("brand") or preview_intent.brand,
+                "price_min": prev_ctx.get("price_min") if prev_ctx.get("price_min") is not None else preview_intent.price_min,
+                "price_max": prev_ctx.get("price_max") if prev_ctx.get("price_max") is not None else preview_intent.price_max,
+                "is_conversational": False,
+                "needs_clarification": False,
+                "clarify": None,
+            }
+        )
+        yield format_sse("intent", intent_out.model_dump(mode="json"))
+
+        lines: list[str] = [
+            f"Here is the verified rating & review breakdown for the {len(prev_products)} item(s) shown above:"
+            if en
+            else f"Dưới đây là tổng hợp đánh giá & lượt bán thực tế của {len(prev_products)} sản phẩm vừa hiển thị:"
+        ]
+        rated_count = 0
+        for idx, p in enumerate(prev_products[:8], start=1):
+            price_fmt = f"{p.price:,}đ".replace(",", ".") if p.price else ""
+            src_label = p.source.value.replace("_", " ").title()
+            if p.rating is not None:
+                rated_count += 1
+                rev_txt = (
+                    f"{p.rating:.1f}★ ({p.rating_count:,} reviews)"
+                    if en
+                    else f"{p.rating:.1f}★ ({p.rating_count:,} đánh giá)"
+                )
+            else:
+                rev_txt = "no published store rating yet" if en else "cửa hàng chưa công khai số sao"
+            sold_txt = (
+                (f" · {p.sold_count:,} sold" if en else f" · đã bán {p.sold_count:,}")
+                if p.sold_count > 0
+                else ""
+            )
+            hl_raw = p.attributes.get("review_highlights")
+            hl_txt = (
+                " — " + "; ".join(str(x).strip() for x in hl_raw if str(x).strip())[:140]
+                if isinstance(hl_raw, list) and hl_raw
+                else ""
+            )
+            lines.append(f"{idx}. **{p.title}** ({src_label} · {price_fmt}) — {rev_txt}{sold_txt}{hl_txt}")
+
+        if eval_report.get("best_rated"):
+            br = eval_report["best_rated"]
+            lines.append(
+                f"\nTop rated pick: **{br['title']}** ({br['rating']}★ from {br['rating_count']:,} reviews, {br['price']:,}đ)."
+                if en
+                else f"\nĐánh giá cao nhất: **{br['title']}** ({br['rating']}★ / {br['rating_count']:,} lượt, {br['price']:,}đ)."
+            )
+        if eval_report.get("best_value"):
+            bv = eval_report["best_value"]
+            lines.append(
+                f"Lowest price: **{bv['title']}** ({bv['price']:,}đ on {bv['source']})."
+                if en
+                else f"Giá tốt nhất: **{bv['title']}** ({bv['price']:,}đ trên {bv['source']})."
+            )
+        if rated_count == 0:
+            lines.append(
+                "\nNote: Direct local-brand storefronts often don't publish star ratings in their public feed. "
+                "Ask me to search Shopee/Tiki/TikTok Shop for a specific model name if you'd like marketplace buyer reviews!"
+                if en
+                else "\nLưu ý: Một số website local brand chưa công khai đánh giá sao trên dữ liệu công khai. "
+                "Bạn có thể nhắn tên mẫu cụ thể để mình tìm thêm review trên Shopee/Tiki/TikTok Shop nhé!"
+            )
+
+        summary_text = "\n".join(lines)
+        words = summary_text.split(" ")
+        for idx in range(0, len(words), 6):
+            piece = " ".join(words[idx : idx + 6])
+            if idx + 6 < len(words):
+                piece += " "
+            yield format_sse("token", {"text": piece})
+
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        telemetry = {
+            "trace_id": trace_id,
+            "query": req.message,
+            "locale": locale,
+            "pipeline_mode": "previous_products_eval",
+            "turn_mode": "query_only",
+            "routing_decision": routing_decision,
+            "llm_provider": self._llm.name,
+            "fallback_reason": fallback_reason,
+            "latency_ms": latency_ms,
+            "result_count": len(prev_products),
+            "failed_sources": [],
+            "steps": [
+                {
+                    "step": 1,
+                    "stage": "evaluate_previous_products",
+                    "result_count": len(prev_products),
+                    "latency_ms": latency_ms,
+                    "error": None,
+                }
+            ],
+        }
+        self._obs.record_trace(telemetry)
+        yield format_sse("telemetry", telemetry)
+        yield format_sse(
+            "done",
+            {
+                "trace_id": trace_id,
+                "latency_ms": latency_ms,
+                "estimated_cost_vnd": 0.0,
+                "total_found": len(prev_products),
+                "needs_clarification": False,
+                "telemetry": telemetry,
+            },
+        )
+
     async def stream_chat(self, req: ChatStreamRequest) -> AsyncGenerator[str, None]:
         t0 = time.perf_counter()
         trace_id = self._obs.new_trace_id()
@@ -703,6 +841,22 @@ class AgentOrchestrator:
                 ):
                     yield event
                 return
+
+            if req.previous_products:
+                prev_check_intent = self._intent_parser.parse_deterministic(
+                    req.message, req.locale, req.previous_intent, req.profile
+                )
+                if is_previous_products_followup(req.message, prev_check_intent, has_previous_products=True):
+                    async for event in self._stream_previous_products_review(
+                        req,
+                        prev_check_intent,
+                        trace_id,
+                        t0,
+                        routing_decision=routing_decision,
+                        fallback_reason=fallback_reason,
+                    ):
+                        yield event
+                    return
 
             steps_telemetry: list[dict[str, Any]] = []
             yield format_sse(

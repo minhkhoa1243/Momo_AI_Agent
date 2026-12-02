@@ -95,9 +95,9 @@ class NanoBananaRender:
 
     def _c(self):
         if self._client is None:
-            from google import genai
+            from app.providers.api_keys import build_gemini_client
 
-            self._client = genai.Client(api_key=self.s.gemini_api_key)
+            self._client = build_gemini_client(self.s.gemini_api_key)
         return self._client
 
     async def render(self, mannequin: Image.Image, garments: list[tuple[str, Image.Image]]) -> bytes:

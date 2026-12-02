@@ -1,0 +1,402 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from typing import Any, TypeVar
+
+import pytest
+from pydantic import BaseModel
+
+from app.config import Settings
+from app.connectors.catalog import IndexedCatalogConnector
+from app.connectors.gemini_web_search import GeminiWebSearchConnector
+from app.pipeline.agent_runtime import AgentDecision, MomoAgentRuntime, ToolCallRequest
+from app.pipeline.intent_parser import IntentParser
+from app.pipeline.orchestrator import AgentOrchestrator
+from app.pipeline.parallel_search import ParallelSearchEngine
+from app.pipeline.ranking import RankingEngine
+from app.providers.api_budget import ApiBudgetGovernor
+from app.providers.api_keys import ApiKeyPool, is_vertex_express_key, parse_api_keys
+from app.providers.cache import InMemoryTTLCache
+from app.providers.database import LocalSQLiteCatalogRepo
+from app.providers.llm import (
+    GeminiProvider,
+    LLMProvider,
+    LocalHeuristicProvider,
+    MultiProviderLLMRouter,
+    TokenUsage,
+    build_llm_provider,
+)
+from app.providers.observability import ObservabilityService
+from app.schemas.chat import ChatStreamRequest, PreviousProductContext
+from app.schemas.intent import ParsedIntent
+from app.schemas.product import Product, ProductSource
+
+T = TypeVar("T", bound=BaseModel)
+
+
+def _parse_sse(chunks: list[str]) -> list[tuple[str, dict]]:
+    out: list[tuple[str, dict]] = []
+    for raw in chunks:
+        ev = ""
+        data = ""
+        for line in raw.strip().splitlines():
+            if line.startswith("event:"):
+                ev = line[6:].strip()
+            elif line.startswith("data:"):
+                data = line[5:].strip()
+        if ev and data:
+            out.append((ev, json.loads(data)))
+    return out
+
+
+def test_parse_api_keys_and_pool_rotation_never_leaks_secrets(monkeypatch):
+    monkeypatch.setenv("TEST_KEY_2", "AQ.fakeVertexKeyTwo")
+    keys = parse_api_keys("AIzaFakeOne, AIzaFakeOne\nAIzaFakeThree", env_prefixes=("TEST_KEY",))
+    assert keys == ["AIzaFakeOne", "AIzaFakeThree", "AQ.fakeVertexKeyTwo"]
+    assert is_vertex_express_key("AQ.fakeVertexKeyTwo") is True
+    assert is_vertex_express_key("AIzaFakeOne") is False
+
+    pool = ApiKeyPool("gemini", keys, rate_limit_cooldown_seconds=60, timeout_cooldown_seconds=20)
+    assert pool.get_active_key() == "AIzaFakeOne"
+
+    # 429 on key #1 rotates immediately to key #2
+    rotated, kind = pool.mark_failed("AIzaFakeOne", RuntimeError("429 RESOURCE_EXHAUSTED"))
+    assert rotated is True and kind == "rate_limit"
+    assert pool.get_active_key() == "AIzaFakeThree"
+    assert pool.has_available_key() is True
+
+    # Timeout on key #2 rotates immediately to Vertex Express key #3
+    rotated2, kind2 = pool.mark_failed("AIzaFakeThree", TimeoutError("timed out"))
+    assert rotated2 is True and kind2 == "timeout"
+    assert pool.get_active_key() == "AQ.fakeVertexKeyTwo"
+    assert pool.has_available_key() is True
+
+    # Snapshot must NEVER contain any raw key characters
+    snap = pool.snapshot()
+    snap_json = json.dumps(snap)
+    assert "AIzaFakeOne" not in snap_json
+    assert "AQ.fakeVertexKeyTwo" not in snap_json
+    assert snap["total_keys"] == 3
+    assert snap["available_keys"] == 1
+    assert snap["key_modes"] == ["ai_studio", "ai_studio", "vertex_express"]
+
+
+def test_api_budget_keeps_live_first_while_another_google_key_is_healthy():
+    pool = ApiKeyPool("gemini", ["AIzaOne", "AQ.Two"], rate_limit_cooldown_seconds=90)
+    gov = ApiBudgetGovernor(global_rpm_limit=10, gemini_key_pool=pool)
+
+    # Effective RPM scales with number of Google keys
+    assert gov.effective_global_rpm_limit == 20
+    assert gov.recommended_search_mode("conv:1")[0] == "live_first"
+
+    # Key #1 hits 429 -> Key #2 is still healthy -> stays live_first!
+    pool.mark_failed("AIzaOne", RuntimeError("429 RESOURCE_EXHAUSTED"))
+    gov.record_rate_limit("gemini")
+    assert gov.is_provider_cooled_down("gemini") is False
+    assert gov.recommended_search_mode("conv:1")[0] == "live_first"
+
+    # Once ALL keys are exhausted -> automatically switches to db_connectors
+    pool.mark_failed("AQ.Two", RuntimeError("429 RESOURCE_EXHAUSTED"))
+    gov.record_rate_limit("gemini")
+    assert gov.is_provider_cooled_down("gemini") is True
+    assert gov.recommended_search_mode("conv:1")[0] == "db_connectors"
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_rotates_from_ai_studio_key_to_vertex_express_key(monkeypatch):
+    created_clients: list[tuple[str, bool]] = []
+
+    def fake_build_client(api_key: str) -> Any:
+        is_vx = is_vertex_express_key(api_key)
+        created_clients.append((api_key, is_vx))
+
+        class _FakeModels:
+            def generate_content(self, **kwargs):
+                if api_key == "AIzaRateLimited":
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
+                if api_key == "AQ.VertexKey" and kwargs["model"] == "gemini-3.5-flash-lite":
+                    raise RuntimeError("404 NOT_FOUND: model not found on vertex")
+                return SimpleNamespace(
+                    text="Rotated cleanly to Vertex Express!",
+                    usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=5),
+                )
+
+        return SimpleNamespace(models=_FakeModels())
+
+    monkeypatch.setattr("app.providers.llm.build_gemini_client", fake_build_client)
+    pool = ApiKeyPool("gemini", ["AIzaRateLimited", "AQ.VertexKey"])
+    provider = GeminiProvider(
+        model="gemini-3.5-flash-lite",
+        key_pool=pool,
+        fallback_models=["gemini-2.5-flash-lite"],
+    )
+
+    text, usage = await provider.generate_text("Hello")
+    assert text == "Rotated cleanly to Vertex Express!"
+    assert usage.model == "gemini-2.5-flash-lite"
+    assert ("AIzaRateLimited", False) in created_clients
+    assert ("AQ.VertexKey", True) in created_clients
+    assert pool.snapshot()["cooled_down_keys"] == 1
+    assert pool.snapshot()["available_keys"] == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_web_search_rotates_google_keys_on_429(monkeypatch):
+    def fake_build_client(api_key: str) -> Any:
+        class _FakeModels:
+            def generate_content(self, **kwargs):
+                if api_key == "AIzaKey1":
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED")
+                payload = {
+                    "products": [
+                        {
+                            "title": "Áo Khoác Bomber Nam Đen Coolmate",
+                            "price_vnd": 450000,
+                            "brand": "Coolmate",
+                            "shop_name": "Coolmate Official",
+                            "rating": 4.9,
+                            "rating_count": 210,
+                            "sold_count": 900,
+                            "review_highlights": ["vải dày", "đúng form"],
+                            "url": "https://shopee.vn/ao-khoac-bomber-coolmate-i.1.2",
+                            "category": "outerwear",
+                            "color": "black",
+                            "gender": "male",
+                        }
+                    ]
+                }
+                return SimpleNamespace(text=json.dumps(payload, ensure_ascii=False), candidates=[])
+
+        return SimpleNamespace(models=_FakeModels())
+
+    monkeypatch.setattr("app.connectors.gemini_web_search.build_gemini_client", fake_build_client)
+    pool = ApiKeyPool("gemini", ["AIzaKey1", "AQ.VertexKey2"])
+    conn = GeminiWebSearchConnector(key_pool=pool, enabled=True)
+    items = await conn.search(ParsedIntent(raw_query="áo khoác bomber nam", category="outerwear"), limit=5)
+
+    assert len(items) == 1
+    assert items[0].source == ProductSource.SHOPEE
+    assert items[0].rating == 4.9
+    assert items[0].attributes.get("review_highlights") == ["vải dày", "đúng form"]
+    assert pool.snapshot()["cooled_down_keys"] == 1
+
+
+def test_agent_decision_and_tool_call_coercion_accepts_openai_and_free_llm_quirks():
+    """Models like OpenAI/Groq/OpenRouter often emit nested `arguments` or null lists — validation must succeed."""
+    raw_json = json.dumps(
+        {
+            "thought": None,
+            "action": "call_tool",
+            "tool_calls": [
+                {
+                    "name": "search_live_platforms",
+                    "arguments": {"query": "áo khoác nam", "price_max": 500000, "product_ids": None},
+                }
+            ],
+            "reply": None,
+            "selected_product_ids": None,
+            "detected_locale": "en-US",
+        }
+    )
+    decision = AgentDecision.model_validate_json(raw_json)
+    assert decision.action == "call_tools"
+    assert decision.detected_locale == "en"
+    assert decision.thought == ""
+    assert decision.reply == ""
+    assert decision.selected_product_ids == []
+    assert len(decision.tool_calls) == 1
+    assert decision.tool_calls[0].tool == "search_live_platforms"
+    assert decision.tool_calls[0].query == "áo khoác nam"
+    assert decision.tool_calls[0].price_max == 500000
+    assert decision.tool_calls[0].product_ids == []
+
+
+def test_build_llm_provider_wires_free_ai_apis_into_multi_provider_router():
+    cfg = Settings(
+        _env_file=None,
+        openai_api_key="sk-fake-1",
+        groq_api_key="gsk-fake-1,gsk-fake-2",
+        openrouter_api_key="sk-or-fake-1",
+        cerebras_api_key="csk-fake-1",
+    )
+    pools: dict[str, ApiKeyPool] = {}
+    llm = build_llm_provider(cfg, key_pools=pools)
+    assert isinstance(llm, MultiProviderLLMRouter)
+    assert [p.name for p in llm.providers] == ["openai", "groq", "cerebras", "openrouter"]
+    assert pools["groq"].total_keys == 2
+    assert pools["openrouter"].total_keys == 1
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_rotates_from_gemini_and_failing_openai_to_free_groq_provider(tmp_path):
+    repo = LocalSQLiteCatalogRepo(tmp_path / "free_rot.db")
+    item = Product(
+        id="shopee:j1",
+        source=ProductSource.SHOPEE,
+        external_id="j1",
+        title="Quần Jeans Nam Ống Suông Đen",
+        brand="SWE",
+        category="bottoms",
+        price=690_000,
+        rating=4.9,
+        rating_count=150,
+        sold_count=500,
+        shop_name="SWE Official",
+        url="https://shopee.vn/swe-jeans-1",
+        images=["https://example.test/j1.jpg"],
+        attributes={"gender": "male", "color": "black"},
+    )
+    await repo.upsert_products([item])
+    obs = ObservabilityService(Settings(_env_file=None), repo)
+    gov = ApiBudgetGovernor(rate_limit_cooldown_seconds=90)
+    search = ParallelSearchEngine(
+        connectors=[IndexedCatalogConnector(repo=repo, llm=LocalHeuristicProvider())],
+        cache=InMemoryTTLCache(),
+        api_budget=gov,
+    )
+
+    class _FailingProvider(LLMProvider):
+        name = "openai"
+        last_error = "openai(HTTPStatusError): 429 Too Many Requests"
+
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            return None, TokenUsage(model="gpt-4o-mini")
+
+        async def generate_text(self, prompt, system_instruction="", temperature=0.3):
+            return None, TokenUsage(model="gpt-4o-mini")
+
+        async def embed_text(self, text: str) -> list[float] | None:
+            return None
+
+    class _HealthyGroqProvider(LLMProvider):
+        name = "groq"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            self.calls += 1
+            if self.calls == 1:
+                return (
+                    AgentDecision(
+                        action="call_tools",
+                        tool_calls=[ToolCallRequest(tool="search_live_platforms", query="quần jeans nam đen")],
+                        detected_locale="vi",
+                    ),
+                    TokenUsage(model="llama-3.3-70b-versatile"),
+                )
+            return (
+                AgentDecision(
+                    action="finish",
+                    reply="Quần Jeans Nam SWE đang đạt 4.9★ (150 đánh giá) với giá 690.000đ trên Shopee.",
+                    selected_product_ids=[item.id],
+                    detected_locale="vi",
+                ),
+                TokenUsage(model="llama-3.3-70b-versatile"),
+            )
+
+        async def generate_text(self, prompt, system_instruction="", temperature=0.3):
+            return None, TokenUsage(model="llama-3.3-70b-versatile")
+
+        async def embed_text(self, text: str) -> list[float] | None:
+            return None
+
+    fake_gemini = GeminiProvider.__new__(GeminiProvider)
+    fake_gemini._key_pool = ApiKeyPool("gemini", ["AIzaDead"])
+    fake_gemini._clients_by_key = {}
+    fake_gemini._override_client = SimpleNamespace(
+        models=SimpleNamespace(generate_content=lambda **kw: (_ for _ in ()).throw(RuntimeError("429 RESOURCE_EXHAUSTED")))
+    )
+    fake_gemini._model = "gemini-3.5-flash-lite"
+    fake_gemini._fallback_models = []
+    fake_gemini.last_error = None
+
+    router = MultiProviderLLMRouter([_FailingProvider(), fake_gemini, _HealthyGroqProvider()])
+    runtime = MomoAgentRuntime(
+        llm=router,
+        repo=repo,
+        ranking_engine=RankingEngine(),
+        observability=obs,
+        gemini_provider=fake_gemini,
+        search_engine=search,
+        api_budget=gov,
+    )
+
+    chunks = [c async for c in runtime.run_stream(ChatStreamRequest(message="tìm quần jeans nam đen", locale="vi"), "tr-groq")]
+    events = _parse_sse(chunks)
+    telemetry = next(d for ev, d in events if ev == "telemetry")
+    assert telemetry["pipeline_mode"] == "structured_agent_failover"
+    assert telemetry["llm_provider"] == "groq"
+    products_ev = next(d for ev, d in events if ev == "products")
+    assert [it["id"] for it in products_ev["items"]] == [item.id]
+
+
+@pytest.mark.asyncio
+async def test_previous_products_reviews_followup_never_asks_who_are_you_shopping_for(tmp_path):
+    """Reproduces the exact screenshot bug: asking 'reviews?' after seeing products must evaluate them, not clarify!"""
+    repo = LocalSQLiteCatalogRepo(tmp_path / "reviews_followup.db")
+    obs = ObservabilityService(Settings(_env_file=None), repo)
+    llm = LocalHeuristicProvider()
+    orch = AgentOrchestrator(
+        intent_parser=IntentParser(llm=llm),
+        search_engine=ParallelSearchEngine(
+            connectors=[IndexedCatalogConnector(repo=repo, llm=llm)],
+            cache=InMemoryTTLCache(),
+        ),
+        ranking_engine=RankingEngine(),
+        repo=repo,
+        llm=llm,
+        observability=obs,
+        agent_runtime=None,
+    )
+    prev = [
+        PreviousProductContext(
+            id="tiki:101",
+            source="tiki",
+            title="Quần Âu Nam Công Sở Anton",
+            brand="Anton",
+            category="bottoms",
+            price=368_000,
+            rating=4.8,
+            rating_count=240,
+            sold_count=1100,
+            shop_name="Anton Official",
+            url="https://tiki.vn/p101",
+            images=["https://example.test/101.jpg"],
+            attributes={"gender": "male"},
+        ),
+        PreviousProductContext(
+            id="local_brand:swe-1",
+            source="local_brand",
+            title="SWE DOUBLE WAIST JEANS",
+            brand="SWE",
+            category="bottoms",
+            price=920_000,
+            rating=None,
+            rating_count=0,
+            sold_count=0,
+            shop_name="SWE",
+            url="https://swe.vn/jeans",
+            images=["https://example.test/swe.jpg"],
+            attributes={"gender": "male"},
+        ),
+    ]
+    req = ChatStreamRequest(
+        message="reviews?",
+        locale="en",
+        previous_intent={"category": "bottoms", "gender": "male", "price_max": 2_000_000},
+        previous_products=prev,
+    )
+    chunks = [c async for c in orch.stream_chat(req)]
+    events = _parse_sse(chunks)
+    names = [ev for ev, _ in events]
+
+    assert "clarify" not in names
+    reply = "".join(d["text"] for ev, d in events if ev == "token")
+    assert "Quần Âu Nam Công Sở Anton" in reply
+    assert "4.8★" in reply
+    assert "240 reviews" in reply
+    intent_ev = next(d for ev, d in events if ev == "intent")
+    assert intent_ev["category"] == "bottoms"
+    assert intent_ev["gender"] == "male"

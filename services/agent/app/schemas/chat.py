@@ -18,6 +18,9 @@ class PreviousProductContext(BaseModel):
     price: int = Field(default=0, ge=0)
     original_price: int | None = None
     currency: str = Field(default="VND", max_length=16)
+    rating: float | None = None
+    rating_count: int = Field(default=0, ge=0)
+    sold_count: int = Field(default=0, ge=0)
     shop_name: str = Field(default="Store", max_length=160)
     shop_badge: str | None = None
     url: str = Field(default="", max_length=2048)
@@ -68,6 +71,9 @@ class PreviousProductContext(BaseModel):
             price=max(0, int(self.price)),
             original_price=self.original_price,
             currency=self.currency or "VND",
+            rating=self.rating,
+            rating_count=max(0, int(self.rating_count or 0)),
+            sold_count=max(0, int(self.sold_count or 0)),
             shop_name=self.shop_name or self.brand or src.value,
             shop_badge=self.shop_badge,
             url=self.url or "https://momo-web.onrender.com",

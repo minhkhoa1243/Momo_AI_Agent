@@ -4,6 +4,12 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _parse_api_keys(*values: str, env_prefixes: tuple[str, ...] = ()) -> list[str]:
+    from app.providers.api_keys import parse_api_keys
+
+    return parse_api_keys(*values, env_prefixes=env_prefixes)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -43,9 +49,15 @@ class Settings(BaseSettings):
     browser_max_steps: int = 12
     browser_timeout_ms: int = 20000
 
-    # Gemini API (google-genai — Google AI Studio primary model)
+    # Gemini / Google Vertex Express APIs (supports comma/newline-separated pools + numbered env vars)
     gemini_api_key: str = ""
+    gemini_api_keys: str = ""
+    vertex_api_key: str = ""
+    vertex_api_keys: str = ""
+    google_api_key: str = ""
+    google_api_keys: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_models: str = "gemini-2.5-flash-lite,gemini-2.5-flash"
     # Gemini 3.5 Thinking level (minimal | low | medium | high); minimal keeps <1s latency
     gemini_thinking_level: str = "minimal"
     # Review #5: text-embedding-004 is deprecated; use gemini-embedding-001 with MRL 768 dims.
@@ -54,11 +66,51 @@ class Settings(BaseSettings):
 
     # OpenAI / ChatGPT API (REST via httpx — zero extra SDK dependency)
     openai_api_key: str = ""
+    openai_api_keys: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dimensions: int = 768
     openai_timeout_seconds: float = 12.0
+
+    # Free-tier OpenAI-compatible AI APIs for automatic rotation when primary keys hit quota/timeout
+    groq_api_key: str = ""
+    groq_api_keys: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "llama-3.3-70b-versatile"
+
+    cerebras_api_key: str = ""
+    cerebras_api_keys: str = ""
+    cerebras_base_url: str = "https://api.cerebras.ai/v1"
+    cerebras_model: str = "llama-3.3-70b"
+
+    openrouter_api_key: str = ""
+    openrouter_api_keys: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
+
+    mistral_api_key: str = ""
+    mistral_api_keys: str = ""
+    mistral_base_url: str = "https://api.mistral.ai/v1"
+    mistral_model: str = "mistral-small-latest"
+
+    sambanova_api_key: str = ""
+    sambanova_api_keys: str = ""
+    sambanova_base_url: str = "https://api.sambanova.ai/v1"
+    sambanova_model: str = "Meta-Llama-3.3-70B-Instruct"
+
+    github_models_api_key: str = ""
+    github_models_api_keys: str = ""
+    github_models_base_url: str = "https://models.inference.ai.azure.com"
+    github_models_model: str = "gpt-4o-mini"
+
+    hf_api_key: str = ""
+    hf_api_keys: str = ""
+    hf_base_url: str = "https://router.huggingface.co/v1"
+    hf_model: str = "Qwen/Qwen2.5-72B-Instruct"
+
+    api_key_timeout_cooldown_seconds: int = 35
+    api_key_auth_cooldown_seconds: int = 600
 
     # Text-embedding backend, independent of the chat/vision provider:
     # auto (same provider as chat) | gemini | openai | ollama | none.
@@ -91,6 +143,7 @@ class Settings(BaseSettings):
     enable_non_affiliate_marketplace_search: bool = True
     marketplace_search_timeout_seconds: float = 8.0
     google_cse_api_key: str = ""
+    google_cse_api_keys: str = ""
     google_cse_cx: str = ""
     enable_agent_runtime: bool = True
     agent_max_steps: int = 4
@@ -105,6 +158,7 @@ class Settings(BaseSettings):
     enable_live_shopify: bool | None = None
     enable_live_local_brands: bool | None = None
     serper_api_key: str = ""
+    serper_api_keys: str = ""
     apify_api_token: str = ""
 
     # Agentic Web Extractor
@@ -143,16 +197,85 @@ class Settings(BaseSettings):
         return choice if choice in {"auto", "gemini", "openai", "ollama", "none"} else "auto"
 
     @property
+    def all_gemini_api_keys(self) -> list[str]:
+        return _parse_api_keys(
+            self.gemini_api_key,
+            self.gemini_api_keys,
+            self.vertex_api_key,
+            self.vertex_api_keys,
+            self.google_api_key,
+            self.google_api_keys,
+            env_prefixes=("GEMINI_API_KEY", "VERTEX_API_KEY", "GOOGLE_API_KEY"),
+        )
+
+    @property
+    def gemini_fallback_model_list(self) -> list[str]:
+        models = [m.strip() for m in self.gemini_fallback_models.split(",") if m.strip()]
+        return [m for m in models if m != self.gemini_model]
+
+    @property
+    def all_openai_api_keys(self) -> list[str]:
+        return _parse_api_keys(
+            self.openai_api_key,
+            self.openai_api_keys,
+            env_prefixes=("OPENAI_API_KEY",),
+        )
+
+    @property
+    def all_groq_api_keys(self) -> list[str]:
+        return _parse_api_keys(self.groq_api_key, self.groq_api_keys, env_prefixes=("GROQ_API_KEY",))
+
+    @property
+    def all_cerebras_api_keys(self) -> list[str]:
+        return _parse_api_keys(self.cerebras_api_key, self.cerebras_api_keys, env_prefixes=("CEREBRAS_API_KEY",))
+
+    @property
+    def all_openrouter_api_keys(self) -> list[str]:
+        return _parse_api_keys(self.openrouter_api_key, self.openrouter_api_keys, env_prefixes=("OPENROUTER_API_KEY",))
+
+    @property
+    def all_mistral_api_keys(self) -> list[str]:
+        return _parse_api_keys(self.mistral_api_key, self.mistral_api_keys, env_prefixes=("MISTRAL_API_KEY",))
+
+    @property
+    def all_sambanova_api_keys(self) -> list[str]:
+        return _parse_api_keys(self.sambanova_api_key, self.sambanova_api_keys, env_prefixes=("SAMBANOVA_API_KEY",))
+
+    @property
+    def all_github_models_api_keys(self) -> list[str]:
+        return _parse_api_keys(
+            self.github_models_api_key,
+            self.github_models_api_keys,
+            env_prefixes=("GITHUB_MODELS_API_KEY",),
+        )
+
+    @property
+    def all_hf_api_keys(self) -> list[str]:
+        return _parse_api_keys(self.hf_api_key, self.hf_api_keys, env_prefixes=("HF_API_KEY",))
+
+    @property
+    def all_serper_api_keys(self) -> list[str]:
+        return _parse_api_keys(self.serper_api_key, self.serper_api_keys, env_prefixes=("SERPER_API_KEY",))
+
+    @property
+    def all_google_cse_api_keys(self) -> list[str]:
+        return _parse_api_keys(
+            self.google_cse_api_key,
+            self.google_cse_api_keys,
+            env_prefixes=("GOOGLE_CSE_API_KEY",),
+        )
+
+    @property
     def uses_gemini(self) -> bool:
         if self.disable_gemini_api or self.normalized_llm_mode == "full_local":
             return False
-        return bool(self.gemini_api_key)
+        return bool(self.all_gemini_api_keys)
 
     @property
     def uses_openai(self) -> bool:
         if self.normalized_llm_mode == "full_local":
             return False
-        return bool(self.openai_api_key)
+        return bool(self.all_openai_api_keys)
 
     @property
     def uses_ollama(self) -> bool:
