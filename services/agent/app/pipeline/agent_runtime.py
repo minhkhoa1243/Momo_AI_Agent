@@ -19,8 +19,9 @@ from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.connectors.tiki import TikiPublicConnector
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.outfit_tools import OutfitToolsService
+from app.pipeline.parallel_search import ParallelSearchEngine
 from app.pipeline.price_compare import group_and_compare_prices
-from app.pipeline.ranking import RankingEngine
+from app.pipeline.ranking import RankingEngine, cover_product_sources
 from app.providers.database import CatalogRepository
 from app.providers.llm import (
     EmbeddingOverrideProvider,
@@ -48,8 +49,8 @@ CRITICAL RULES:
 1. Language: ALWAYS reply in the exact language the user writes in. If the user writes Vietnamese (even casually, with slang or typos), reply in natural Vietnamese; if English, reply in English.
 2. Conversational vs Shopping: If the user is just chatting, greeting, acknowledging ("ok", "ok k", "cảm ơn"), expressing frustration/profanity ("má mày"), or asking general fashion/styling advice ("phối màu xanh rêu với màu gì đẹp?") WITHOUT asking to find products, reply directly in text with ZERO tool calls.
 3. Multi-step Shopping & Sets: When the user asks for products or a multi-item set (e.g. "set áo quần tầm 300k"):
-   - Call `search_catalog_db` (you may call it in parallel for `tops` and `bottoms`) or `compose_outfit`.
-   - Inspect the returned items carefully. If the database has fewer than 3 genuinely relevant items or misses part of the set, call `search_live_web` to find real products directly on the web!
+   - Call `search_catalog_db` to search the catalog, brand stores, and connected marketplaces together. You may call it in parallel for `tops` and `bottoms`, or use `compose_outfit`.
+   - Inspect the returned offers. Refine your live search if an item is missing, and include genuinely relevant offers from different sources when available.
    - Before writing your final text answer, call `present_products(product_ids=[...])` with ONLY the verified, genuinely relevant product IDs from your tool results (NEVER include swimwear/bikini/underwear unless explicitly requested, and NEVER invent IDs).
 4. Grounding: NEVER invent prices, ratings, shops, or URLs. Keep your final reply concise, helpful, and strictly grounded in observed tool outputs.
 5. Clarification: Only call `ask_clarification` when the user makes a very broad shopping request (like "đồ đi đám cưới") with no item type, no gender, and no budget.
@@ -241,7 +242,7 @@ def _build_gemini_tool_declarations() -> Any:
         types.FunctionDeclaration(
             name="search_catalog_db",
             description=(
-                "Search the Supabase/SQLite fashion product database using hybrid vector + keyword retrieval. "
+                "Search the fashion catalog, official brand websites, and connected marketplaces together. "
                 "Can be called in parallel for multiple categories (e.g. tops and bottoms)."
             ),
             parameters=types.Schema(
@@ -448,6 +449,7 @@ class MomoAgentRuntime:
         intent_parser: IntentParser | None = None,
         brand_shops: ShopifyHaravanConnector | None = None,
         shopify_storefront: ShopifyStorefrontSearchConnector | None = None,
+        search_engine: ParallelSearchEngine | None = None,
     ):
         self._llm = llm
         self._gemini_provider = gemini_provider or _resolve_gemini_provider(llm)
@@ -463,6 +465,7 @@ class MomoAgentRuntime:
         self._intent_parser = intent_parser or IntentParser(llm)
         self._brand_shops = brand_shops
         self._shopify_storefront = shopify_storefront
+        self._search_engine = search_engine
         self._enabled = enabled
         self._max_steps = max(1, min(max_steps, 6))
         self._total_timeout = total_timeout_seconds
@@ -555,29 +558,50 @@ class MomoAgentRuntime:
                 )
                 limit = min(max(int(args.get("limit") or 15), 5), 40)
 
-                query_embedding: list[float] | None = None
-                try:
-                    query_embedding = await asyncio.wait_for(self._llm.embed_text(query), timeout=2.5)
-                except Exception:
-                    query_embedding = None
+                if self._search_engine is not None:
+                    query_hint = self._intent_parser.parse_deterministic(query, locale=search_intent.locale)
+                    retrieval_intent = search_intent.model_copy(
+                        update={
+                            "raw_query": query,
+                            "category": category or search_intent.category,
+                            "keywords_vi": query_hint.keywords_vi or search_intent.keywords_vi,
+                            "keywords_en": query_hint.keywords_en or search_intent.keywords_en,
+                            "gender": args.get("gender") or search_intent.gender,
+                            "color": args.get("color") or search_intent.color,
+                            "brand": tool_brand,
+                            "price_min": price_min,
+                            "price_max": price_max,
+                        }
+                    )
+                    results = await self._search_engine.search(retrieval_intent, all_sources=True)
+                    env.failed_sources.extend(results.failed_sources)
+                    ranked = self._ranking.rank(results.products, retrieval_intent)
+                    by_id = {p.id: p for p in results.products}
+                    raw_items = [by_id[c.id] for c in cover_product_sources(ranked, limit)]
+                else:
+                    query_embedding: list[float] | None = None
+                    try:
+                        query_embedding = await asyncio.wait_for(self._llm.embed_text(query), timeout=2.5)
+                    except Exception:
+                        query_embedding = None
 
-                terms = [t for t in query.split() if len(t) >= 2]
-                if query and query not in terms:
-                    terms.insert(0, query)
-                if tool_brand:
-                    terms.append(tool_brand)
+                    terms = [t for t in query.split() if len(t) >= 2]
+                    if query and query not in terms:
+                        terms.insert(0, query)
+                    if tool_brand:
+                        terms.append(tool_brand)
 
-                raw_items = await self._repo.search_products(
-                    query_terms=terms,
-                    category=category or search_intent.category,
-                    sources=search_intent.include_sources or None,
-                    exclude_sources=search_intent.exclude_sources or None,
-                    price_min=price_min,
-                    price_max=price_max,
-                    query_embedding=query_embedding,
-                    limit=limit,
-                    brand=tool_brand,
-                )
+                    raw_items = await self._repo.search_products(
+                        query_terms=terms,
+                        category=category or search_intent.category,
+                        sources=search_intent.include_sources or None,
+                        exclude_sources=search_intent.exclude_sources or None,
+                        price_min=price_min,
+                        price_max=price_max,
+                        query_embedding=query_embedding,
+                        limit=limit,
+                        brand=tool_brand,
+                    )
                 items = [
                     p
                     for p in raw_items
@@ -588,7 +612,7 @@ class MomoAgentRuntime:
                 obs = (
                     _format_products_observation(items)
                     if items
-                    else "0 real products with photos found in DB. Call search_live_web to find real products online!"
+                    else "0 matching products found. Try a more specific product query if possible."
                 )
                 count = len(items)
 

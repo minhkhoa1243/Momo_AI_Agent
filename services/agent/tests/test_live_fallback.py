@@ -33,6 +33,7 @@ class _EmptyCatalogConnector(BaseConnector):
 
 class _LiveMockConnector(BaseConnector):
     name = "tiki_live"
+    source = ProductSource.TIKI
 
     def __init__(self) -> None:
         self.calls = 0
@@ -85,6 +86,29 @@ def test_parallel_search_auto_falls_back_when_catalog_empty():
 
     assert live.calls == 1
     assert [p.id for p in res.products] == ["tiki:live-jean-1"]
+
+
+def test_all_sources_searches_the_live_marketplace_even_with_a_full_catalog():
+    live = _LiveMockConnector()
+
+    class FullCatalog(BaseConnector):
+        async def search(self, intent, limit=30):
+            [listing] = await _LiveMockConnector().search(intent)
+            return [
+                listing.model_copy(update={"id": f"local_brand:{idx}", "source": ProductSource.LOCAL_BRAND})
+                for idx in range(5)
+            ]
+
+    engine = ParallelSearchEngine([FullCatalog()], InMemoryTTLCache(), fallback_connectors=[live])
+    intent = ParsedIntent(raw_query="Quần jeans", category="bottoms")
+    catalog_only = asyncio.run(engine.search(intent))
+    result = asyncio.run(engine.search(intent, all_sources=True))
+    assert len(catalog_only.products) == 5
+    assert len(result.products) == 6
+    assert live.calls == 1
+    restricted = intent.model_copy(update={"include_sources": [ProductSource.LOCAL_BRAND]})
+    assert len(asyncio.run(engine.search(restricted, all_sources=True)).products) == 5
+    assert live.calls == 1
 
 
 def test_search_and_chat_keep_budget_when_supplementing_sparse_catalog(tmp_path: Path):

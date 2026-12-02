@@ -5,7 +5,10 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.connectors.normalizers import classify_fashion_title
+from app.connectors.rvb_store import RVBStoreConnector
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
+from app.connectors.woocommerce import WooCommerceStoreConnector
 from app.jobs.seed_demo import get_demo_products
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.ranking import RankingEngine
@@ -24,6 +27,10 @@ from app.schemas.product import ProductSource
         ("áo Hades", "Hades", "tops"),
         ("local brand Devotus", "Devotus", None),
         ("Levents", "Levents", None),
+        ("fnos", "FNOS", None),
+        ("RVB", "RVB", None),
+        ("Ranverbae", "RVB", None),
+        ("giày Adidas", "Adidas", "shoes"),
     ],
 )
 async def test_store_directory_supplies_brand_to_intent_without_llm(query, brand, category):
@@ -94,6 +101,56 @@ async def test_live_official_brand_search_respects_category_availability_and_sou
     assert await connector.search(intent.model_copy(update={"include_sources": [ProductSource.TIKI]})) == []
 
 
+@pytest.mark.asyncio
+async def test_fnos_and_rvb_use_official_catalogs_with_current_vnd_prices(monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.host)
+        if request.url.host == "fnos.vn":
+            assert request.url.path == "/wp-json/wc/store/v1/products"
+            item = {
+                "id": 10,
+                "name": "FNOS &#8211; WASHED BASIC HOODIE",
+                "prices": {
+                    "price": "499000",
+                    "sale_price": "299000",
+                    "regular_price": "499000",
+                    "currency_code": "VND",
+                },
+                "permalink": "https://fnos.vn/product/washed-basic-hoodie/",
+                "is_in_stock": True,
+            }
+            return httpx.Response(200, json=[item, {**item, "id": 11, "is_in_stock": False}])
+        assert request.url.host == "rvb.vn"
+        assert request.url.path == "/vi/shop"
+        return httpx.Response(
+            200,
+            text="""
+              <a class="st" href="/product/ao-test" data-cat="tees">
+                <img class="st__img" src="/assets/shop/ao-test.jpg" />
+                <span class="st__name">Áo Test &amp; Co T-Shirt</span><span class="st__price">450.000 VND</span>
+              </a>
+              <a class="st" href="/product/ao-expensive">
+                <span class="st__name">Áo Expensive T-Shirt</span><span class="st__price">650.000 VND</span>
+              </a>
+            """,
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    fnos_intent = ParsedIntent(raw_query="fnos", brand="FNOS")
+    [fnos] = await WooCommerceStoreConnector(enabled_live=True).search(fnos_intent)
+    assert (fnos.brand, fnos.price, fnos.title) == ("FNOS", 499_000, "FNOS – WASHED BASIC HOODIE")
+    rvb_intent = ParsedIntent(raw_query="áo RVB dưới 500k", brand="RVB", category="tops", price_max=500_000)
+    [rvb] = await RVBStoreConnector(enabled=True, timeout_seconds=2).search(rvb_intent)
+    assert (rvb.brand, rvb.price, rvb.title) == ("RVB", 450_000, "Áo Test & Co T-Shirt")
+    assert rvb.url == "https://rvb.vn/product/ao-test"
+    assert calls == ["fnos.vn", "rvb.vn"]
+
+
 def test_brand_search_rejects_different_labeled_brand_even_if_title_mentions_requested_brand():
     template = get_demo_products()[0]
     branded = template.model_copy(
@@ -102,3 +159,8 @@ def test_brand_search_rejects_different_labeled_brand_even_if_title_mentions_req
     oem = branded.model_copy(update={"id": "tiki:oem", "title": "Áo khoác Devotus", "brand": "OEM"})
     intent = ParsedIntent(raw_query="local brand Devotus", brand="Devotus", keywords_vi=["local brand", "Devotus"])
     assert [p.id for p in RankingEngine().rank([oem, branded], intent)] == [branded.id]
+
+
+def test_brand_search_ignores_complementary_item_when_classifying_product():
+    assert classify_fashion_title("THẢM THỂ DỤC ADIDAS (TẶNG KÈM TÚI ĐỰNG THẢM)") is None
+    assert classify_fashion_title("Áo thun Adidas (tặng kèm túi vải)") == "tops"

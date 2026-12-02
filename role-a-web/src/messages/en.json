@@ -65,6 +65,8 @@
     "viewAll": "View all {total} results",
     "relaxed": "Relaxed filters: {list}",
     "sourcesMissing": "No results yet from: {list}",
+    "searchOtherShops": "Search directly on",
+    "officialStore": "{brand} website",
     "guestNotice": "You're a guest — history is saved in this browser only.",
     "debug": "Debug",
     "agentLabel": "Assistant",

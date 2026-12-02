@@ -14,6 +14,21 @@ BAYESIAN_C = 20.0
 BAYESIAN_M = 4.5
 RELEVANCE_THRESHOLD = 0.35
 
+
+def cover_product_sources(cards: list[ProductCard], limit: int) -> list[ProductCard]:
+    """Give each source with a relevant offer a chance in the first page."""
+    seen = set()
+    first, remaining = [], []
+    for card in cards:
+        sources = {card.source, *(offer.source for offer in card.other_offers or [])}
+        if sources - seen:
+            first.append(card)
+            seen.update(sources)
+        else:
+            remaining.append(card)
+    return [*first, *remaining][:limit]
+
+
 # Color keyword synonyms so Vietnamese product titles match canonical English colors (B + C)
 COLOR_SYNONYMS: dict[str, tuple[str, ...]] = {
     "olive": ("reu", "olive", "xanh reu"),

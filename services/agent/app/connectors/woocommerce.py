@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from html import unescape
 from typing import Any
 
 import httpx
 
 from app.connectors.base import BaseConnector
 from app.connectors.normalizers import infer_category, infer_color, infer_gender, infer_material, infer_style
+from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
@@ -25,6 +28,7 @@ class WooCommerceStoreConfig:
 
 # Live-verified Vietnamese WooCommerce Store API (`/wp-json/wc/store/v1/products`, zero auth required).
 DEFAULT_VN_WOOCOMMERCE_STORES: list[WooCommerceStoreConfig] = [
+    WooCommerceStoreConfig("FNOS", "https://fnos.vn", default_style="street"),
     WooCommerceStoreConfig("LaForce", "https://laforce.vn", default_gender="male", default_style="formal"),
     WooCommerceStoreConfig("Gento", "https://gento.vn", default_gender="male", default_style="smart_casual"),
 ]
@@ -56,7 +60,7 @@ class WooCommerceStoreConnector(BaseConnector):
     ):
         self._stores = stores or DEFAULT_VN_WOOCOMMERCE_STORES
         self._enabled_live = enabled_live
-        self._timeout = timeout_seconds
+        self.timeout_seconds = timeout_seconds
 
     @property
     def is_enabled(self) -> bool:
@@ -73,13 +77,15 @@ class WooCommerceStoreConnector(BaseConnector):
         slug_brand = store.brand_name.lower().replace(" ", "-")
 
         for raw in items[:limit]:
+            if raw.get("is_in_stock") is False or raw.get("is_purchasable") is False:
+                continue
             ext_id = str(raw.get("id") or raw.get("slug") or "")
-            title = (raw.get("name") or "").strip()
+            title = unescape(raw.get("name") or "").strip()
             if not ext_id or not title:
                 continue
 
             prices = raw.get("prices") or {}
-            price = _parse_wc_price(prices, "sale_price") or _parse_wc_price(prices, "price")
+            price = _parse_wc_price(prices, "price")
             if price <= 0:
                 continue
             reg = _parse_wc_price(prices, "regular_price")
@@ -138,7 +144,7 @@ class WooCommerceStoreConnector(BaseConnector):
             "Accept": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=self.timeout_seconds, follow_redirects=True) as client:
                 resp = await client.get(url, params=params, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
@@ -162,8 +168,21 @@ class WooCommerceStoreConnector(BaseConnector):
             return []
         if ProductSource.LOCAL_BRAND in intent.exclude_sources:
             return []
+        stores = [
+            store
+            for store in self._stores
+            if not intent.brand or normalize_vi(store.brand_name) == normalize_vi(intent.brand)
+        ]
         kw = " ".join(intent.keywords_vi[:2]) or intent.raw_query
-        collected: list[Product] = []
-        for store in self._stores:
-            collected.extend(await self.sync_store(store, limit=min(limit, 10), search_query=kw))
-        return collected[:limit]
+        groups = await asyncio.gather(
+            *(
+                self.sync_store(store, limit=min(30, max(12, limit)), search_query=None if intent.brand else kw)
+                for store in stores
+            )
+        )
+        return [
+            product
+            for products in groups
+            for product in products
+            if not intent.category or product.category == intent.category
+        ][:limit]

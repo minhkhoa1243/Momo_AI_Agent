@@ -43,13 +43,16 @@ class ParallelSearchEngine:
         self._cache_ttl = cache_ttl_seconds
 
     @staticmethod
-    def _cache_key(intent: ParsedIntent, limit_per_source: int, supplement_sparse: bool) -> str:
+    def _cache_key(
+        intent: ParsedIntent, limit_per_source: int, supplement_sparse: bool, all_sources: bool = False
+    ) -> str:
         key_payload = {
             "query": intent.raw_query,
             "refinement": intent.is_refinement,
             "material": intent.material,
             "limit": limit_per_source,
             "supplement_sparse": supplement_sparse,
+            "all_sources": all_sources,
             "category": intent.category,
             "keywords_vi": intent.keywords_vi,
             "keywords_en": intent.keywords_en,
@@ -92,8 +95,9 @@ class ParallelSearchEngine:
         use_cache: bool = True,
         *,
         should_supplement: Callable[[list[Product]], bool] | None = None,
+        all_sources: bool = False,
     ) -> ParallelSearchResult:
-        cache_key = self._cache_key(intent, limit_per_source, should_supplement is not None)
+        cache_key = self._cache_key(intent, limit_per_source, should_supplement is not None, all_sources)
         if use_cache:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -103,13 +107,26 @@ class ParallelSearchEngine:
                     cache_hit=True,
                 )
 
-        active = [c for c in self._connectors if c.is_enabled]
+        def applicable(connector: BaseConnector) -> bool:
+            return connector.is_enabled and (
+                connector.source is None
+                or (
+                    connector.source not in intent.exclude_sources
+                    and (not intent.include_sources or connector.source in intent.include_sources)
+                )
+            )
+
+        active = [c for c in self._connectors if applicable(c)]
+        active_names = {c.name for c in active}
+        extra = [c for c in self._fallback_connectors if applicable(c) and c.name not in active_names]
+        if all_sources:
+            active.extend(extra)
+            extra = []
         tasks = [self._run_connector(c, intent, limit_per_source) for c in active]
         outcomes = await asyncio.gather(*tasks)
 
         deduped: dict[str, Product] = {}
         failed_sources: list[str] = []
-        active_names = {c.name for c in active}
         for name, items in outcomes:
             if items is None:
                 failed_sources.append(name)
@@ -118,7 +135,6 @@ class ParallelSearchEngine:
                 if p.id not in deduped or name in {"tiki_live", "gemini_web_search", "local_brand_json"}:
                     deduped[p.id] = p
 
-        extra = [c for c in self._fallback_connectors if c.is_enabled and c.name not in active_names]
         if extra:
             primary_products = list(deduped.values())
             catalog_unavailable = (

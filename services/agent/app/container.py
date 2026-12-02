@@ -18,6 +18,7 @@ from app.connectors import (
     TikiPublicConnector,
     WooCommerceStoreConnector,
 )
+from app.connectors.rvb_store import RVBStoreConnector
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
 from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.harness import HarnessStore, MomoHarness2Engine
@@ -98,9 +99,10 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         brand_shops,
         TikiPublicConnector(enabled=auto_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
         WooCommerceStoreConnector(
-            enabled_live=cfg.enable_live_woocommerce,
-            timeout_seconds=cfg.source_timeout_seconds,
+            enabled_live=cfg.enable_live_woocommerce or brand_shops_enabled,
+            timeout_seconds=max(cfg.source_timeout_seconds, 8.0),
         ),
+        RVBStoreConnector(enabled=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds),
         SerperShoppingConnector(
             api_key=cfg.serper_api_key,
             timeout_seconds=cfg.source_timeout_seconds,
@@ -177,6 +179,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         intent_parser=intent_parser,
         brand_shops=brand_shops,
         shopify_storefront=shopify_storefront,
+        search_engine=search_engine,
     )
     orchestrator = AgentOrchestrator(
         intent_parser=intent_parser,

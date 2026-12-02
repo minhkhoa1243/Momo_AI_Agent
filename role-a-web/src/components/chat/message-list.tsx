@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip, Skeleton } from "@/components/ui/misc";
 import type { ChatMessage } from "@/hooks/use-agent-chat";
-import type { PriceCompare, ProductCard as Card } from "@/lib/contracts/product";
+import type { PriceCompare, ProductCard as Card, Source } from "@/lib/contracts/product";
 import type { MessagePart } from "@/lib/store/types";
 import { ProductCard } from "./product-card";
 
@@ -17,6 +17,62 @@ export function compareFor(card: Card, groups: PriceCompare[]): PriceCompare | u
 
 export function searchHref(part: Extract<MessagePart, { type: "products" }>) {
   return `/search?q=${encodeURIComponent(part.query)}`;
+}
+
+const marketplaceSearch = {
+  shopee: "https://shopee.vn/search?keyword=",
+  lazada: "https://www.lazada.vn/catalog/?q=",
+  tiki: "https://tiki.vn/search?q=",
+  tiktok_shop: "https://www.tiktok.com/search?q=",
+};
+
+const officialStores = new Map([
+  ["adidas", "https://www.adidas.com.vn/vi"],
+  ["fnos", "https://fnos.vn/shop/"],
+  ["rvb", "https://rvb.vn/vi/shop"],
+]);
+
+function StoreSearchLinks({ part }: { part: Extract<MessagePart, { type: "products" }> }) {
+  const t = useTranslations("chat");
+  const ts = useTranslations("sources");
+  const query = part.imageBased
+    ? part.intent?.brand || part.items[0]?.title
+    : part.query.trim();
+  if (!query) return null;
+
+  const permitted = (source: Source) => {
+    const included = part.intent?.include_sources;
+    const excluded = part.intent?.exclude_sources ?? part.intent?.excluded_sources;
+    return !excluded?.includes(source) && (!included?.length || included.includes(source));
+  };
+  const offers = part.items.flatMap((card) => [card, ...(card.other_offers ?? [])]);
+  const shown = new Set(offers.map((offer) => offer.source));
+  const links = (Object.keys(marketplaceSearch) as (keyof typeof marketplaceSearch)[])
+    .filter((source) => permitted(source) && !shown.has(source))
+    .map((source) => ({
+      label: source === "tiktok_shop" ? "TikTok" : ts(source),
+      url: marketplaceSearch[source] + encodeURIComponent(query),
+    }));
+  const brand = part.intent?.brand;
+  const official = brand && officialStores.get(brand.toLowerCase());
+  if (brand && official && permitted("local_brand")) {
+    const officialHost = new URL(official).hostname.replace(/^www\./, "");
+    if (!offers.some((offer) => URL.canParse(offer.url) &&
+      new URL(offer.url).hostname.replace(/^www\./, "") === officialHost)) {
+      links.unshift({ label: t("officialStore", { brand }), url: official });
+    }
+  }
+  if (!links.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <span>{t("searchOtherShops")}</span>
+      {links.map(({ label, url }) => (
+        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="glass-pill rounded-full px-3 py-1.5 font-medium">
+          {label} ↗
+        </a>
+      ))}
+    </div>
+  );
 }
 
 interface Props {
@@ -115,7 +171,6 @@ function AssistantMessage({
       {products && products.items.length > 0 && (
         <div className="flex flex-col gap-2">
           {products.relaxed.length > 0 && <p className="text-xs text-warning">{t("relaxed", { list: products.relaxed.join(", ") })}</p>}
-          {products.sourcesMissing.length > 0 && <p className="text-xs text-warning">{t("sourcesMissing", { list: products.sourcesMissing.join(", ") })}</p>}
           {reordering && (
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Loader2 className="size-3 animate-spin" /> {tc("reordering")}
@@ -133,6 +188,8 @@ function AssistantMessage({
           )}
         </div>
       )}
+
+      {products && <StoreSearchLinks part={products} />}
 
       {error && (
         <div className="glass flex items-start gap-2 rounded-2xl border-destructive/40 px-3.5 py-2.5 text-sm" role="alert">

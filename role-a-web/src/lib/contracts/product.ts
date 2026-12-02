@@ -78,6 +78,8 @@ export const IntentSchema = z.looseObject({
   price_min: z.number().nullish(),
   price_max: z.number().nullish(),
   chips: z.array(z.string()).nullish(),
+  include_sources: z.array(z.string()).nullish(),
+  exclude_sources: z.array(z.string()).nullish(),
   excluded_sources: z.array(z.string()).nullish(),
 });
 export type Intent = z.infer<typeof IntentSchema>;

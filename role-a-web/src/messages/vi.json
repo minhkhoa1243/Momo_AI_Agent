@@ -65,6 +65,8 @@
     "viewAll": "Xem tất cả {total} kết quả",
     "relaxed": "Đã nới tiêu chí: {list}",
     "sourcesMissing": "Chưa lấy được kết quả từ: {list}",
+    "searchOtherShops": "Tìm tiếp tại",
+    "officialStore": "Website {brand}",
     "guestNotice": "Bạn đang dùng chế độ khách — lịch sử chỉ lưu trên trình duyệt này.",
     "debug": "Debug",
     "agentLabel": "Trợ lý",

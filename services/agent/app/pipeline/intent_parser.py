@@ -153,6 +153,8 @@ MATERIAL_MAP: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 BRANDS = (
+    "FNOS",
+    "RVB",
     "Coolmate",
     "Levents",
     "DirtyCoins",
@@ -188,6 +190,7 @@ BRANDS = (
     "Levi's",
     "Marc",
 )
+_BRAND_ALIASES = {"ranverbae": "RVB", "rvb official": "RVB", "fnos official": "FNOS"}
 
 _TYPO_VOCAB = (
     "bomber",
@@ -516,6 +519,7 @@ class IntentParser:
                 or rule_intent.price_max is not None
                 or rule_intent.occasion
                 or rule_intent.is_refinement
+                or (candidate and len(candidate.split()) == 1 and rule_intent.keywords_vi)
             ):
                 intent.locale = rule_intent.locale
                 intent.category = None
@@ -552,7 +556,7 @@ class IntentParser:
 
         if candidate and intent.brand and not intent.is_refinement and not intent.category:
             name = normalize_vi(intent.brand)
-            entered = normalize_vi(candidate)
+            entered = normalize_vi(_BRAND_ALIASES.get(normalize_vi(candidate), candidate))
             if entered.startswith(name) and entered[len(name) :] in {"", " studio", " official", " aesthetic club"}:
                 intent.keywords_vi = [intent.brand]
                 intent.keywords_en = []
@@ -696,6 +700,10 @@ class IntentParser:
 
         # Brand (strict word boundary so 'sweater' never matches 'Swe')
         brand = base.get("brand")
+        for alias, canonical in _BRAND_ALIASES.items():
+            if re.search(rf"\b{re.escape(alias)}\b", norm_raw):
+                brand = canonical
+                break
         for b in self._brands:
             if re.search(rf"\b{re.escape(normalize_vi(b))}\b", norm_raw):
                 brand = b
@@ -959,14 +967,9 @@ class IntentParser:
         is_exact_smalltalk = norm_clean in _CONVERSATIONAL_EXACT or norm_clean.startswith(
             ("cam on", "xin chao", "chao ban", "thank you", "thanks ")
         )
-        is_vague_question = any(w in norm for w in (" nao ", " which ", " gi ", " sao "))
         is_conversational = False
         conversational_reply: str | None = None
-        if not has_shopping_signal and (
-            is_exact_smalltalk
-            or is_profanity
-            or (not is_vague_question and len(norm_clean.split()) <= 2 and len(norm_clean) <= 12)
-        ):
+        if not has_shopping_signal and (is_exact_smalltalk or is_profanity):
             is_conversational = True
             if is_profanity:
                 conversational_reply = (
