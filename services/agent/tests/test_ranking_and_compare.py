@@ -7,12 +7,15 @@ import httpx
 import pytest
 
 from app.connectors.base import BaseConnector
+from app.connectors.normalizers import classify_fashion_title
 from app.connectors.serper_shopping import SerperShoppingConnector
 from app.jobs.seed_demo import get_demo_products
+from app.pipeline.intent_parser import IntentParser
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.ranking import RankingEngine
 from app.providers.cache import InMemoryTTLCache
+from app.providers.llm import LocalHeuristicProvider
 from app.schemas.intent import ChipType, ParsedIntent
 from app.schemas.product import MatchType, Product, ProductSource
 
@@ -83,6 +86,50 @@ def test_search_rejects_non_fashion_titles_even_with_a_fashion_label():
         intent = ParsedIntent(raw_query="red party dress", category=category, keywords_vi=["dress"])
         cards = engine.rank([*polluted_rows, outfit], intent)
         assert [c.id for c in cards] == [outfit.id]
+
+
+@pytest.mark.parametrize(
+    ("title", "category"),
+    [
+        ("Giày Thể Thao Bé Trai Biti's Soul Màu Xanh Dương Đậm BSB012300XDD", "shoes"),
+        ("Chân váy xếp ly xanh đậm", "bottoms"),
+        ("Đầm dự đám cưới màu xanh đậm", "dresses"),
+        ("Váy hoa nữ đi tiệc", "dresses"),
+        ("Oxford dress shoes", "shoes"),
+    ],
+)
+def test_fashion_title_distinguishes_dress_words_from_modifiers(title, category):
+    assert classify_fashion_title(title) == category
+
+
+def test_dress_search_keeps_vay_and_rejects_dark_shoes_with_a_stale_dress_label():
+    parser = IntentParser(LocalHeuristicProvider())
+    intent = parser.parse_deterministic("tôi muốn mua váy đẹp budget dưới 500k")
+    assert intent.category == "dresses"
+    assert intent.price_max == 500_000
+    assert intent.keywords_vi == ["váy"]
+
+    shoe_query = parser.parse_deterministic("vậy tìm giày xanh dương đậm")
+    assert shoe_query.category == "shoes"
+    assert "vậy" not in shoe_query.keywords_vi
+
+    dress = get_demo_products()[0].model_copy(
+        update={"id": "tiki:dress", "title": "Váy hoa xanh dương đậm", "category": "dresses", "price": 469_000}
+    )
+    mislabeled_shoe = dress.model_copy(
+        update={
+            "id": "tiki:shoe",
+            "title": "Giày Thể Thao Bé Trai Biti's Soul Màu Xanh Dương Đậm BSB012300XDD",
+            "price": 495_000,
+        }
+    )
+    expensive_dress = dress.model_copy(update={"id": "tiki:above-budget", "price": 510_000})
+    model_keywords = intent.model_copy(
+        update={"keywords_vi": ["váy", "váy đẹp"], "keywords_en": ["dress", "beautiful dress"]}
+    )
+    for search_intent in (intent, model_keywords):
+        ranked = RankingEngine().rank([mislabeled_shoe, expensive_dress, dress], search_intent)
+        assert [(p.id, p.price) for p in ranked] == [(dress.id, 469_000)]
 
 
 def test_marketplace_results_require_a_matching_fashion_category():

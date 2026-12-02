@@ -29,6 +29,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Codex · Phân loại váy và đầm
+- **Đã làm** Phân biệt “đầm” với “đậm” và “đám” trước khi bỏ dấu, giữ “váy” trong từ khóa và loại giày đã gắn nhãn sai khi xếp hạng.
+- **File** `services/agent/app/connectors/normalizers.py`, `services/agent/app/pipeline/{intent_parser,ranking}.py`, `services/agent/tests/test_ranking_and_compare.py`.
+- **Test** 31 kiểm thử liên quan đạt. Chat local trả váy cho câu trong ảnh. Trang tìm kiếm trả 21 mẫu, giá cao nhất 499.000đ.
+- **Còn dở / tiếp theo** Bản sửa ở `fix/restore-official-brand-search`.
+
 ### 2026-12-02 · Codex · Gemini local và tìm đúng mẫu giày
 - **Đã làm** Khởi động lại MoMo local với key Gemini đã lưu, thêm Hí Store và lọc đúng Samba, Samba OG, Samba Golf. Áp dụng giới hạn ngân sách ngay khi đọc kết quả Google Search.
 - **File** `services/agent/app/connectors/{hi_store,woocommerce,gemini_web_search}.py`, `services/agent/app/{container.py,pipeline/ranking.py}`.

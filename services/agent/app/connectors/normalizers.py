@@ -8,6 +8,7 @@ products plug directly into outfit composition without translation mismatches.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from app.providers.database import normalize_vi
 
@@ -122,6 +123,18 @@ def _pad_ascii(text: str) -> str:
     """Fold accents and replace punctuation with spaces for exact token/phrase boundary matching."""
     cleaned = re.sub(r"[^a-z0-9]+", " ", normalize_vi(text)).strip()
     return f" {cleaned} " if cleaned else " "
+
+
+_DRESS_WORD_VARIANTS = re.compile(r"\b(?:[dđ][aàáảãạăằắẳẵặâầấẩẫậ]m|v[aàáảãạăằắẳẵặâầấẩẫậ]y)\b", re.IGNORECASE)
+_DRESS_WORDS = {"dam", "đầm", "vay", "váy"}
+
+
+def remove_dress_homographs(text: str) -> str:
+    """Keep garment words and remove collisions such as đậm, đám and vậy before accent folding."""
+    return _DRESS_WORD_VARIANTS.sub(
+        lambda match: match[0] if match[0].lower() in _DRESS_WORDS else " ",
+        unicodedata.normalize("NFC", text),
+    )
 
 
 def has_shorts_phrase(text: str) -> bool:
@@ -260,9 +273,10 @@ def infer_style(text: str, default: str = "casual") -> str:
 
 def infer_category(text: str, fallback: str = "tops") -> str:
     """Infer canonical 7-category value shared by Role B and Role C using token-boundary matching."""
-    t = _pad_ascii(text)
+    t = _pad_ascii(remove_dress_homographs(text))
     # Remove known false-positive modifiers before category classification
     t_clean = t.replace(" short sleeve ", " ").replace(" cao cap ", " ").replace(" cap cao ", " ")
+    t_clean = re.sub(r"\bdress (shoes?|shirts?)\b", r"\1", t_clean)
 
     if any(
         k in t_clean
@@ -431,7 +445,7 @@ NON_FASHION_TITLE = re.compile(
 
 def classify_fashion_title(title: str) -> str | None:
     """Require evidence from the product itself before showing it in fashion search."""
-    text = _pad_ascii(title)
+    text = _pad_ascii(remove_dress_homographs(title))
     text = re.split(r"\b(?:tang kem|free gift)\b", text, maxsplit=1)[0].rstrip() + " "
     if NON_FASHION_TITLE.search(text) or text.startswith((" sach ", " book ", " yakult ")):
         return None

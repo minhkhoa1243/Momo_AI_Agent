@@ -156,6 +156,9 @@ _CATEGORY_GENERIC_TOKENS: frozenset[str] = frozenset(
         "so",
         "mua",
         "tim",
+        "budget",
+        "beautiful",
+        "pretty",
     }
 )
 
@@ -311,6 +314,8 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         token_set = {tok for kw in keywords for tok in kw.replace("giay the thao", "sneaker").split() if len(tok) >= 2}
         generic = _CATEGORY_GENERIC_TOKENS | {"brand", "local", "thuong", "hieu", "thoi", "trang"}
         generic |= set(_pad_tokens(intent.brand or "").split())
+        if intent.category != "shoes":
+            generic |= {"dep"}
         specific_tokens = [t for t in token_set if t not in generic]
         if specific_tokens:
             matched = sum(

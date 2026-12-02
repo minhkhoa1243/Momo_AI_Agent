@@ -6,7 +6,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.connectors.normalizers import has_shorts_phrase, infer_color, normalize_color
+from app.connectors.normalizers import has_shorts_phrase, infer_color, normalize_color, remove_dress_homographs
 from app.connectors.shopify_haravan import DEFAULT_VN_LOCAL_BRANDS
 from app.providers.database import normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
@@ -628,8 +628,13 @@ class IntentParser:
         else:
             detected_locale = "vi"
 
-        # "Đám cưới" is an occasion. It must not be classified as "đầm".
-        product_text = norm.replace(" dam cuoi ", " ")
+        # Keep the original accents long enough to distinguish đầm from đậm or đám.
+        garment_text = remove_dress_homographs(message)
+        category_text = normalize_vi(garment_text)
+        category_text = re.sub(r"[^\w\s-]+", " ", category_text)
+        category_text = _normalize_slang_and_typos(" ".join(category_text.split()))
+        product_text = f" {category_text} ".replace(" dam cuoi ", " ")
+        product_text = re.sub(r"\bdress (shoes?|shirts?)\b", r"\1", product_text)
         matched_categories = [
             cat
             for cat, patterns in CATEGORY_PATTERNS
@@ -857,6 +862,7 @@ class IntentParser:
             "hang",
             "chinh",
             "under",
+            "budget",
             "over",
             "shopee",
             "lazada",
@@ -924,7 +930,6 @@ class IntentParser:
             "okay",
             "gi",
             "sao",
-            "vay",
             "nhi",
             "nha",
             "nhe",
@@ -942,13 +947,14 @@ class IntentParser:
             "hey",
             "thanks",
         }
-        raw_tokens = [t for t in re.split(r"[\s,./!?-]+", re.sub(r"['’]s\b", "", message.strip())) if t]
+        raw_tokens = [t for t in re.split(r"[\s,./!?-]+", re.sub(r"['’]s\b", "", garment_text.strip())) if t]
         keywords_vi: list[str] = list(base.get("keywords_vi", [])) if is_refinement else []
         if not is_refinement:
             cleaned = [
                 t
                 for t in raw_tokens
                 if normalize_vi(t).strip("'’-") not in stopwords
+                and (t.lower() != "vay" or category in {"dresses", "bottoms"})
                 and not re.fullmatch(r"\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)(?:\d{1,2})?|\d+", normalize_vi(t))
             ]
             if has_shorts_phrase(message):
