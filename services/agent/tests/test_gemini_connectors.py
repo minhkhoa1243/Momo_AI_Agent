@@ -279,3 +279,43 @@ async def test_agentic_extractor_gemini_url_context_native():
     assert extracted.price == 449000
     assert extracted.brand == "Coolmate"
     assert seen_configs and getattr(seen_configs[0], "tools", None) is not None
+
+
+@pytest.mark.asyncio
+async def test_gemini_db_structured_query_stats_and_update(tmp_path):
+    repo = LocalSQLiteCatalogRepo(tmp_path / "db_ops.db")
+    p_male_top = _make_product("m-top", "Áo Thun Polo Nam Basic", "tops", 115000, "Coolmate")
+    p_male_top.attributes = {"gender": "male", "color": "white"}
+    p_male_top.sold_count = 500
+    p_female_bot = _make_product("f-bot", "Quần Tây Nữ Công Sở", "bottoms", 139000, "Routine")
+    p_female_bot.attributes = {"gender": "female", "color": "black"}
+    p_female_bot.sold_count = 120
+    p_male_bot = _make_product("m-bot", "Quần Short Kaki Nam", "bottoms", 85000, "Coolmate")
+    p_male_bot.attributes = {"gender": "male", "color": "beige"}
+    p_male_bot.sold_count = 300
+    await repo.upsert_products([p_male_top, p_female_bot, p_male_bot])
+
+    llm = FakeGeminiLLM()
+    db_conn = GeminiDatabaseConnector(repo=repo, llm=llm, enabled=True)
+
+    male_bottoms = await db_conn.query_structured(
+        category="bottoms", gender="male", price_max=150000, sort_by="price_asc"
+    )
+    assert [p.id for p in male_bottoms] == ["local_brand:m-bot"]
+
+    stats = await db_conn.get_catalog_stats(budget_max=120000)
+    assert stats["total_products"] == 3
+    assert stats["within_budget_count"] == 2
+    assert stats["by_category"]["tops"]["count"] == 1
+    assert stats["by_category"]["bottoms"]["min_price"] == 85000
+
+    updated = await db_conn.update_product_fields(
+        "local_brand:m-bot",
+        price=79000,
+        attributes_patch={"material": "khaki", "style": "casual"},
+    )
+    assert updated is not None
+    assert updated.price == 79000
+    assert updated.attributes["material"] == "khaki"
+    refetched = await repo.get_product("local_brand:m-bot")
+    assert refetched is not None and refetched.price == 79000

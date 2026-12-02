@@ -80,6 +80,38 @@ class CatalogRepository(ABC):
     async def get_event_summary(self) -> dict[str, Any]:
         """Aggregate event counts and average cost/latency for pitch slide 13.2."""
 
+    async def query_structured(
+        self,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        gender: str | None = None,
+        color: str | None = None,
+        source: ProductSource | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        sort_by: str = "sold_desc",
+        limit: int = 20,
+    ) -> list[Product]:
+        """Direct structured filter & sort query on the products table."""
+        return []
+
+    async def get_catalog_stats(self, budget_max: int | None = None) -> dict[str, Any]:
+        """Return live catalog counts by category/source, price ranges, and top brands."""
+        return {"total_products": await self.count_products()}
+
+    async def update_product_fields(
+        self,
+        product_id: str,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        price: int | None = None,
+        attributes_patch: dict[str, Any] | None = None,
+    ) -> Product | None:
+        """Safely update selected metadata fields and merge attributes for an existing product."""
+        return None
+
 
 class LocalSQLiteCatalogRepo(CatalogRepository):
     """Zero-config local SQLite catalog mirroring the exact Supabase schema (B3)."""
@@ -449,6 +481,133 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
 
         return await asyncio.to_thread(_agg)
 
+    async def query_structured(
+        self,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        gender: str | None = None,
+        color: str | None = None,
+        source: ProductSource | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        sort_by: str = "sold_desc",
+        limit: int = 20,
+    ) -> list[Product]:
+        def _query() -> list[Product]:
+            sql = "SELECT * FROM products WHERE 1=1"
+            params: list[Any] = []
+            if category:
+                sql += " AND lower(category) = ?"
+                params.append(category.lower())
+            if brand:
+                sql += " AND lower(COALESCE(brand, '')) LIKE ?"
+                params.append(f"%{brand.lower()}%")
+            if source:
+                sql += " AND source = ?"
+                params.append(source.value)
+            if price_min is not None:
+                sql += " AND price >= ?"
+                params.append(price_min)
+            if price_max is not None:
+                sql += " AND price <= ?"
+                params.append(price_max)
+            order_map = {
+                "price_asc": "price ASC, sold_count DESC",
+                "price_desc": "price DESC, sold_count DESC",
+                "sold_desc": "sold_count DESC, COALESCE(rating, 0) DESC",
+                "rating_desc": "COALESCE(rating, 0) DESC, rating_count DESC, sold_count DESC",
+                "newest": "fetched_at DESC",
+            }
+            sql += f" ORDER BY {order_map.get(sort_by, order_map['sold_desc'])}"
+            with self._connect() as conn:
+                rows = conn.execute(sql, params).fetchall()
+            items = [self._row_to_product(r) for r in rows]
+            if gender:
+                g = gender.lower()
+                items = [
+                    p
+                    for p in items
+                    if str(p.attributes.get("gender") or "unisex").lower()
+                    in ({g, "unisex"} if g != "unisex" else {"unisex"})
+                ]
+            if color:
+                c = normalize_vi(color)
+                items = [
+                    p
+                    for p in items
+                    if c in normalize_vi(str(p.attributes.get("color") or "")) or c in normalize_vi(p.title)
+                ]
+            return items[:limit]
+
+        return await asyncio.to_thread(_query)
+
+    async def get_catalog_stats(self, budget_max: int | None = None) -> dict[str, Any]:
+        def _stats() -> dict[str, Any]:
+            with self._connect() as conn:
+                rows = conn.execute("SELECT category, source, brand, price FROM products").fetchall()
+            by_category: dict[str, dict[str, int]] = {}
+            by_source: dict[str, int] = {}
+            brand_counts: dict[str, int] = {}
+            within_budget = 0
+            for r in rows:
+                cat = str(r["category"] or "other")
+                price = int(r["price"] or 0)
+                src = str(r["source"] or "unknown")
+                br = str(r["brand"] or "").strip()
+                by_source[src] = by_source.get(src, 0) + 1
+                if br:
+                    brand_counts[br] = brand_counts.get(br, 0) + 1
+                if budget_max is not None and price <= budget_max:
+                    within_budget += 1
+                entry = by_category.setdefault(cat, {"count": 0, "min_price": price, "max_price": price})
+                entry["count"] += 1
+                if price < entry["min_price"]:
+                    entry["min_price"] = price
+                if price > entry["max_price"]:
+                    entry["max_price"] = price
+            top_brands = sorted(brand_counts.items(), key=lambda kv: kv[1], reverse=True)[:15]
+            out: dict[str, Any] = {
+                "total_products": len(rows),
+                "by_category": by_category,
+                "by_source": by_source,
+                "top_brands": [{"brand": b, "count": c} for b, c in top_brands],
+            }
+            if budget_max is not None:
+                out["within_budget_count"] = within_budget
+                out["budget_max"] = budget_max
+            return out
+
+        return await asyncio.to_thread(_stats)
+
+    async def update_product_fields(
+        self,
+        product_id: str,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        price: int | None = None,
+        attributes_patch: dict[str, Any] | None = None,
+    ) -> Product | None:
+        existing = await self.get_product(product_id)
+        if existing is None:
+            return None
+        new_attrs = dict(existing.attributes)
+        if attributes_patch:
+            for k, v in attributes_patch.items():
+                if v is not None:
+                    new_attrs[k] = v
+        updated = existing.model_copy(
+            update={
+                "category": category or existing.category,
+                "brand": brand if brand is not None else existing.brand,
+                "price": price if (price is not None and price >= 0) else existing.price,
+                "attributes": new_attrs,
+            }
+        )
+        await self.upsert_products([updated])
+        return updated
+
 
 class SupabaseCatalogRepo(CatalogRepository):
     """Cloud Postgres + pgvector repository via Supabase Python SDK (B3)."""
@@ -733,6 +892,132 @@ class SupabaseCatalogRepo(CatalogRepository):
             "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
             "avg_cost_vnd": round(sum(costs) / len(costs), 1) if costs else 0.0,
         }
+
+    async def query_structured(
+        self,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        gender: str | None = None,
+        color: str | None = None,
+        source: ProductSource | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        sort_by: str = "sold_desc",
+        limit: int = 20,
+    ) -> list[Product]:
+        def _query():
+            q = self._client.table("products").select("*")
+            if category:
+                q = q.eq("category", category.lower())
+            if brand:
+                q = q.ilike("brand", f"%{brand}%")
+            if source:
+                q = q.eq("source", source.value)
+            if price_min is not None:
+                q = q.gte("price", price_min)
+            if price_max is not None:
+                q = q.lte("price", price_max)
+            if sort_by == "price_asc":
+                q = q.order("price", desc=False)
+            elif sort_by == "price_desc":
+                q = q.order("price", desc=True)
+            elif sort_by == "rating_desc":
+                q = q.order("rating", desc=True)
+            elif sort_by == "newest":
+                q = q.order("fetched_at", desc=True)
+            else:
+                q = q.order("sold_count", desc=True)
+            fetch_cap = limit * 3 if (gender or color) else limit
+            return q.limit(min(fetch_cap, 150)).execute()
+
+        res = await asyncio.to_thread(_query)
+        items = [self._dict_to_product(r) for r in (res.data or [])]
+        if gender:
+            g = gender.lower()
+            items = [
+                p
+                for p in items
+                if str(p.attributes.get("gender") or "unisex").lower()
+                in ({g, "unisex"} if g != "unisex" else {"unisex"})
+            ]
+        if color:
+            c = normalize_vi(color)
+            items = [
+                p
+                for p in items
+                if c in normalize_vi(str(p.attributes.get("color") or "")) or c in normalize_vi(p.title)
+            ]
+        return items[:limit]
+
+    async def get_catalog_stats(self, budget_max: int | None = None) -> dict[str, Any]:
+        def _fetch():
+            return self._client.table("products").select("category,source,brand,price").limit(2000).execute()
+
+        res = await asyncio.to_thread(_fetch)
+        rows = res.data or []
+        by_category: dict[str, dict[str, int]] = {}
+        by_source: dict[str, int] = {}
+        brand_counts: dict[str, int] = {}
+        within_budget = 0
+        for r in rows:
+            cat = str(r.get("category") or "other")
+            price = int(r.get("price") or 0)
+            src = str(r.get("source") or "unknown")
+            br = str(r.get("brand") or "").strip()
+            by_source[src] = by_source.get(src, 0) + 1
+            if br:
+                brand_counts[br] = brand_counts.get(br, 0) + 1
+            if budget_max is not None and price <= budget_max:
+                within_budget += 1
+            entry = by_category.setdefault(cat, {"count": 0, "min_price": price, "max_price": price})
+            entry["count"] += 1
+            if price < entry["min_price"]:
+                entry["min_price"] = price
+            if price > entry["max_price"]:
+                entry["max_price"] = price
+        top_brands = sorted(brand_counts.items(), key=lambda kv: kv[1], reverse=True)[:15]
+        out: dict[str, Any] = {
+            "total_products": len(rows),
+            "by_category": by_category,
+            "by_source": by_source,
+            "top_brands": [{"brand": b, "count": c} for b, c in top_brands],
+        }
+        if budget_max is not None:
+            out["within_budget_count"] = within_budget
+            out["budget_max"] = budget_max
+        return out
+
+    async def update_product_fields(
+        self,
+        product_id: str,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        price: int | None = None,
+        attributes_patch: dict[str, Any] | None = None,
+    ) -> Product | None:
+        existing = await self.get_product(product_id)
+        if existing is None:
+            return None
+        new_attrs = dict(existing.attributes)
+        if attributes_patch:
+            for k, v in attributes_patch.items():
+                if v is not None:
+                    new_attrs[k] = v
+        patch: dict[str, Any] = {"attributes": new_attrs}
+        if category:
+            patch["category"] = category
+        if brand is not None:
+            patch["brand"] = brand
+        if price is not None and price >= 0:
+            patch["price"] = price
+
+        def _update():
+            return self._client.table("products").update(patch).eq("id", product_id).execute()
+
+        await asyncio.to_thread(_update)
+        return existing.model_copy(update=patch)
 
 
 def build_catalog_repository(settings: Settings) -> CatalogRepository:

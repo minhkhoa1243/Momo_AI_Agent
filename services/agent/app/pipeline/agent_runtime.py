@@ -79,6 +79,9 @@ class ToolCallRequest(BaseModel):
 
     tool: Literal[
         "search_catalog_db",
+        "query_db_structured",
+        "get_db_catalog_stats",
+        "update_db_product",
         "search_live_web",
         "inspect_product",
         "extract_product_url",
@@ -90,8 +93,14 @@ class ToolCallRequest(BaseModel):
     gender: str | None = None
     color: str | None = None
     brand: str | None = None
+    source: str | None = None
+    sort_by: str | None = None
     price_min: int | None = None
     price_max: int | None = None
+    price: int | None = None
+    material: str | None = None
+    style: str | None = None
+    fit: str | None = None
     limit: int | None = None
     product_id: str | None = None
     product_ids: list[str] = Field(default_factory=list)
@@ -108,8 +117,14 @@ class ToolCallRequest(BaseModel):
             "gender",
             "color",
             "brand",
+            "source",
+            "sort_by",
             "price_min",
             "price_max",
+            "price",
+            "material",
+            "style",
+            "fit",
             "limit",
             "product_id",
             "url",
@@ -292,6 +307,61 @@ def _build_gemini_tool_declarations() -> Any:
             ),
         ),
         types.FunctionDeclaration(
+            name="query_db_structured",
+            description=(
+                "Directly query, filter, and sort the Supabase/SQLite products table by exact columns "
+                "(category, gender, brand, color, source, price_min/price_max, sort_by). "
+                "Use this for 'cheapest' (price_asc), 'most popular/worn' (sold_desc), 'top rated' (rating_desc), "
+                "or strict gender filtering so men's and women's items are never mixed."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
+                    "gender": _s("Optional strict gender filter: male, female, unisex"),
+                    "brand": _s("Optional brand substring filter"),
+                    "color": _s("Optional color filter"),
+                    "source": _s("Optional source: tiki, local_brand, shopee, lazada, tiktok_shop"),
+                    "price_min": _i("Optional minimum price in VND"),
+                    "price_max": _i("Optional maximum price in VND"),
+                    "sort_by": _s("Sort order: price_asc, price_desc, sold_desc, rating_desc, newest"),
+                    "limit": _i("Max rows to return (5 to 30)"),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="get_db_catalog_stats",
+            description=(
+                "Inspect live database inventory statistics: total product count, counts and min/max prices "
+                "per category, breakdown by source, top brands, and optional count within a budget."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "budget_max": _i("Optional budget ceiling in VND to count matching items"),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="update_db_product",
+            description="Update/fix metadata or fashion attributes (gender, color, material, style, fit, category, price) on an existing DB product.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "product_id": _s("Exact product ID to update"),
+                    "category": _s("Optional corrected category"),
+                    "brand": _s("Optional corrected brand"),
+                    "price": _i("Optional updated price in VND"),
+                    "gender": _s("Optional gender attribute: male, female, unisex"),
+                    "color": _s("Optional canonical color attribute"),
+                    "material": _s("Optional fabric/material attribute"),
+                    "style": _s("Optional style: sporty, street, casual, smart_casual, formal"),
+                    "fit": _s("Optional fit attribute"),
+                },
+                required=["product_id"],
+            ),
+        ),
+        types.FunctionDeclaration(
             name="save_products_to_db",
             description="Embed and save newly discovered web product IDs into the catalog database.",
             parameters=types.Schema(
@@ -402,12 +472,18 @@ class MomoAgentRuntime:
             "inspect_product": "Đang kiểm tra chi tiết sản phẩm...",
             "extract_product_url": "Đang đọc thông tin từ đường link sản phẩm...",
             "compose_outfit": "Đang phối bộ trang phục phù hợp...",
+            "query_db_structured": "Đang lọc và sắp xếp trực tiếp trên database...",
+            "get_db_catalog_stats": "Đang kiểm tra thống kê kho sản phẩm trong database...",
+            "update_db_product": "Đang cập nhật thuộc tính sản phẩm trên database...",
             "save_products_to_db": "Đang lưu sản phẩm mới vào database...",
             "present_products": "Đang chọn lọc các sản phẩm phù hợp nhất...",
             "ask_clarification": "Đang chuẩn bị câu hỏi làm rõ...",
         }
         en_map = {
             "search_catalog_db": "Searching product database...",
+            "query_db_structured": "Filtering and sorting database records...",
+            "get_db_catalog_stats": "Checking live database inventory stats...",
+            "update_db_product": "Updating product metadata in database...",
             "search_live_web": "Searching live web stores...",
             "inspect_product": "Inspecting product details...",
             "extract_product_url": "Extracting product details from URL...",
@@ -659,6 +735,87 @@ class MomoAgentRuntime:
                             )
                         obs = "\n".join(lines)
                         count = len(composed.combos)
+
+            elif tool_name == "query_db_structured":
+                category = str(args.get("category")).strip().lower() if args.get("category") else None
+                if category not in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}:
+                    category = None
+                gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
+                if gender not in {"male", "female", "unisex"}:
+                    gender = None
+                brand = str(args.get("brand")).strip() if args.get("brand") else None
+                color = str(args.get("color")).strip().lower() if args.get("color") else None
+                source = str(args.get("source")).strip().lower() if args.get("source") else None
+                sort_by = str(args.get("sort_by") or "sold_desc").strip().lower()
+                price_min = int(args["price_min"]) if args.get("price_min") is not None else req.price_min
+                price_max = int(args["price_max"]) if args.get("price_max") is not None else req.price_max
+                limit = min(max(int(args.get("limit") or 15), 5), 30)
+
+                if self._gemini_db is not None:
+                    items = await self._gemini_db.query_structured(
+                        category=category,
+                        brand=brand,
+                        gender=gender,
+                        color=color,
+                        source=source,
+                        price_min=price_min,
+                        price_max=price_max,
+                        sort_by=sort_by,
+                        limit=limit,
+                        raw_query=req.message,
+                    )
+                else:
+                    items = await self._repo.query_structured(
+                        category=category,
+                        brand=brand,
+                        gender=gender,
+                        color=color,
+                        price_min=price_min,
+                        price_max=price_max,
+                        sort_by=sort_by,
+                        limit=limit,
+                    )
+                    items = [p for p in items if not is_unrequested_intimate_or_swim(p.title, req.message)]
+                env.register_products(items)
+                obs = _format_products_observation(items)
+                count = len(items)
+
+            elif tool_name == "get_db_catalog_stats":
+                budget_max = int(args["budget_max"]) if args.get("budget_max") is not None else None
+                if self._gemini_db is not None:
+                    stats = await self._gemini_db.get_catalog_stats(budget_max=budget_max)
+                else:
+                    stats = await self._repo.get_catalog_stats(budget_max=budget_max)
+                obs = json.dumps(stats, ensure_ascii=False)
+                count = int(stats.get("total_products") or 0)
+
+            elif tool_name == "update_db_product":
+                pid = str(args.get("product_id") or "").strip()
+                attrs_patch = {
+                    k: args[k] for k in ("gender", "color", "material", "style", "fit") if args.get(k) is not None
+                }
+                cat = str(args["category"]).strip().lower() if args.get("category") else None
+                br = str(args["brand"]).strip() if args.get("brand") is not None else None
+                pr = int(args["price"]) if args.get("price") is not None else None
+                if not pid:
+                    obs = "product_id is required."
+                    count = 0
+                else:
+                    updater = self._gemini_db if self._gemini_db is not None else self._repo
+                    updated = await updater.update_product_fields(
+                        pid,
+                        category=cat,
+                        brand=br,
+                        price=pr,
+                        attributes_patch=attrs_patch or None,
+                    )
+                    if updated is None:
+                        obs = f"Product '{pid}' not found in database."
+                        count = 0
+                    else:
+                        env.register_products([updated])
+                        obs = f"Updated product '{pid}' successfully."
+                        count = 1
 
             elif tool_name == "save_products_to_db":
                 pids = [str(x) for x in (args.get("product_ids") or []) if str(x) in env.collected_products]
@@ -1048,7 +1205,14 @@ class MomoAgentRuntime:
         selected_ids = list(env.selected_product_ids)
         # If the agent searched tools and found items but forgot to call `present_products`, show top collected items.
         search_tools_used = any(
-            t.tool in {"search_catalog_db", "search_live_web", "compose_outfit", "extract_product_url"}
+            t.tool
+            in {
+                "search_catalog_db",
+                "query_db_structured",
+                "search_live_web",
+                "compose_outfit",
+                "extract_product_url",
+            }
             for t in env.trace
         )
         if not selected_ids and search_tools_used and env.collected_products:

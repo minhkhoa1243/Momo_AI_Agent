@@ -335,3 +335,62 @@ class GeminiDatabaseConnector(BaseConnector):
 
         enriched = list(await asyncio.gather(*(_prepare(p) for p in products)))
         return await self._repo.upsert_products(enriched)
+
+    async def query_structured(
+        self,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        gender: str | None = None,
+        color: str | None = None,
+        source: str | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        sort_by: str = "sold_desc",
+        limit: int = 20,
+        raw_query: str = "",
+    ) -> list[Product]:
+        """Execute a direct structured filter & sort query against Supabase/SQLite."""
+        from app.schemas.product import ProductSource
+
+        parsed_source: ProductSource | None = None
+        if source:
+            try:
+                parsed_source = ProductSource(source.strip().lower())
+            except ValueError:
+                parsed_source = None
+
+        items = await self._repo.query_structured(
+            category=category,
+            brand=brand,
+            gender=gender,
+            color=color,
+            source=parsed_source,
+            price_min=price_min,
+            price_max=price_max,
+            sort_by=sort_by,
+            limit=limit,
+        )
+        return [p for p in items if not is_unrequested_intimate_or_swim(p.title, raw_query)]
+
+    async def get_catalog_stats(self, budget_max: int | None = None) -> dict[str, object]:
+        """Return live catalog inventory summary (counts, price ranges, top brands)."""
+        return await self._repo.get_catalog_stats(budget_max=budget_max)
+
+    async def update_product_fields(
+        self,
+        product_id: str,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        price: int | None = None,
+        attributes_patch: dict[str, object] | None = None,
+    ) -> Product | None:
+        """Update metadata/attributes for an existing product in Supabase/SQLite."""
+        return await self._repo.update_product_fields(
+            product_id,
+            category=category,
+            brand=brand,
+            price=price,
+            attributes_patch=attributes_patch,
+        )
