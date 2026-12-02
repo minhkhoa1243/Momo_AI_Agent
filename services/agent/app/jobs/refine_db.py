@@ -271,21 +271,10 @@ async def refine_supabase_catalog(
                         logger.error("Batch %d..%d failed; stopping early.", i, i + len(chunk))
                         break
 
-                    # Parallel PATCH updates to Supabase
-                    sem = asyncio.Semaphore(8)
-
-                    async def _patch_vec(pid: str, v: list[float], limiter: asyncio.Semaphore = sem) -> None:
-                        async with limiter:
-                            await asyncio.to_thread(
-                                lambda prod_id=pid, vec=v: (
-                                    repo._client.table("products")
-                                    .update({"text_embedding": vec})
-                                    .eq("id", prod_id)
-                                    .execute()
-                                )
-                            )
-
-                    await asyncio.gather(*(_patch_vec(p.id, v) for p, v in zip(chunk, vecs, strict=True)))
+                    updated_prods = [
+                        p.model_copy(update={"text_embedding": v}) for p, v in zip(chunk, vecs, strict=True)
+                    ]
+                    await repo.upsert_products(updated_prods)
                     embedded_count += len(chunk)
                     logger.info(
                         "Batch embedding progress: %d/%d updated (failed=%d)",
