@@ -1546,16 +1546,23 @@ def _try_build_cloud_llm(
     providers: list[LLMProvider] = []
     openai = _try_build_openai(settings, key_pools)
     gemini = _try_build_gemini(settings, key_pools)
-    if openai is not None:
-        providers.append(openai)
-    if gemini is not None:
-        providers.append(gemini)
+    google_first = bool(settings.prefer_google_first or settings.all_vertex_api_keys)
+    if google_first:
+        if gemini is not None:
+            providers.append(gemini)
+        if openai is not None:
+            providers.append(openai)
+    else:
+        if openai is not None:
+            providers.append(openai)
+        if gemini is not None:
+            providers.append(gemini)
     providers.extend(_try_build_free_cloud_providers(settings, key_pools))
     if not providers:
         return None
     if len(providers) == 1:
         return providers[0]
-    if len(providers) == 2 and openai is not None and gemini is not None:
+    if len(providers) == 2 and openai is not None and gemini is not None and not google_first:
         return FallbackCloudLLMRouter(
             primary=openai,
             fallback=gemini,

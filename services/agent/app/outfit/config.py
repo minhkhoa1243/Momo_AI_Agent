@@ -33,8 +33,13 @@ class OutfitSettings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     local_data_dir: Path = Path(".data")
 
-    # Gemini (dùng chung GEMINI_API_KEY & fallback GEMINI_MODEL từ cấu hình B)
+    # Gemini & Google Cloud Vertex Express ($300 free credits) — shared with B, supports multi-key rotation
     gemini_api_key: str = ""
+    gemini_api_keys: str = ""
+    vertex_api_key: str = ""
+    vertex_api_keys: str = ""
+    google_api_key: str = ""
+    google_api_keys: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_vision_model: str = ""
     gemini_image_model: str = ""
@@ -78,8 +83,49 @@ class OutfitSettings(BaseSettings):
         return self
 
     @property
+    def all_vertex_api_keys(self) -> list[str]:
+        """Dedicated Google Cloud Vertex AI Express keys ($300 free credits) for premium vision/image features."""
+        from app.providers.api_keys import parse_api_keys
+
+        return parse_api_keys(self.vertex_api_key, self.vertex_api_keys, env_prefixes=("VERTEX_API_KEY",))
+
+    @property
+    def all_google_api_keys(self) -> list[str]:
+        """All Google keys ordered with Vertex ($300 credits) FIRST for vision, try-on render & cutout isolation."""
+        from app.providers.api_keys import parse_api_keys
+
+        return parse_api_keys(
+            self.vertex_api_key,
+            self.vertex_api_keys,
+            self.gemini_api_key,
+            self.gemini_api_keys,
+            self.google_api_key,
+            self.google_api_keys,
+            env_prefixes=("VERTEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        )
+
+    @property
+    def effective_image_model(self) -> str:
+        """Return configured image model, or auto-enable gemini-2.5-flash-image when Vertex credits key is set."""
+        if self.gemini_image_model.strip():
+            return self.gemini_image_model.strip()
+        if self.all_vertex_api_keys and not self.disable_gemini_api:
+            return "gemini-2.5-flash-image"
+        return ""
+
+    @property
     def render_chain(self) -> list[str]:
-        return [p.strip() for p in self.render_providers.split(",") if p.strip()]
+        chain = [p.strip() for p in self.render_providers.split(",") if p.strip()]
+        # When Vertex ($300 GCP credits) is configured and RENDER_PROVIDERS is still default "local",
+        # automatically promote nano_banana (Vertex/Gemini AI Virtual Try-On) ahead of local fallback!
+        if (
+            chain == ["local"]
+            and "render_providers" not in self.model_fields_set
+            and self.all_vertex_api_keys
+            and not self.disable_gemini_api
+        ):
+            return ["nano_banana", "local"]
+        return chain
 
     @property
     def effective_vision_model(self) -> str:
@@ -87,7 +133,7 @@ class OutfitSettings(BaseSettings):
 
     @property
     def gemini_vision_ready(self) -> bool:
-        return bool(self.gemini_api_key and self.effective_vision_model)
+        return bool(self.all_google_api_keys and not self.disable_gemini_api and self.effective_vision_model)
 
     @property
     def effective_openai_vision_model(self) -> str:

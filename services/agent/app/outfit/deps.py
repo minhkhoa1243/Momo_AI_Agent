@@ -63,6 +63,8 @@ class OutfitContainer:
             "job_store": getattr(self.render.store, "name", "?"),
             "bg_remover": self.render.bg_remover.name,
             "image_embedder": self.embedder_name,
+            "image_model": self.settings.effective_image_model or "none",
+            "vertex_credits_wired": str(bool(self.settings.all_vertex_api_keys)).lower(),
             "render_timeout_s": str(self.settings.render_timeout_s),
         }
 
@@ -136,7 +138,9 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             s,
             StyleInspiration(
                 primary_gemini_or_llm,
-                b_container.settings.serper_api_key if b_container is not None else "",
+                (b_container.settings.all_serper_api_keys[0] if b_container.settings.all_serper_api_keys else "")
+                if b_container is not None
+                else "",
                 image_loader=loader,
             ),
         ),

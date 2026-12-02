@@ -111,8 +111,11 @@ class Settings(BaseSettings):
 
     api_key_timeout_cooldown_seconds: int = 35
     api_key_auth_cooldown_seconds: int = 600
-    # Proactively round-robin across all healthy configured cloud AI providers (Google + free AI APIs)
-    llm_auto_rotate_providers: bool = True
+    # False (default): Google keys are prioritized first (round-robining across all Google keys inside the pool)
+    # and free backup AI providers activate automatically on rate-limit/timeout failover.
+    # True: proactively round-robin across every configured cloud AI provider equally.
+    llm_auto_rotate_providers: bool = False
+    prefer_google_first: bool = False
 
     # Text-embedding backend, independent of the chat/vision provider:
     # auto (same provider as chat) | gemini | openai | ollama | none.
@@ -197,6 +200,15 @@ class Settings(BaseSettings):
     def normalized_embedding_provider(self) -> str:
         choice = (self.embedding_provider or "auto").strip().lower()
         return choice if choice in {"auto", "gemini", "openai", "ollama", "none"} else "auto"
+
+    @property
+    def all_vertex_api_keys(self) -> list[str]:
+        """Dedicated Google Cloud Vertex AI Express keys (e.g. $300 GCP free credits pool)."""
+        return _parse_api_keys(
+            self.vertex_api_key,
+            self.vertex_api_keys,
+            env_prefixes=("VERTEX_API_KEY",),
+        )
 
     @property
     def all_gemini_api_keys(self) -> list[str]:

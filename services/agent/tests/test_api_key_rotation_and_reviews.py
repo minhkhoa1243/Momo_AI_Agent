@@ -505,3 +505,43 @@ async def test_placeholder_filter_402_cooldown_aq_ai_studio_fallback_and_serper_
     assert prods[0].rating_count == 42
 
 
+def test_google_keys_prioritized_first_and_vertex_300_credits_wired_to_premium_outfit_features():
+    # 1. When VERTEX_API_KEY ($300 credits) is configured, Google is placed FIRST ahead of OpenAI & OpenRouter
+    cfg = Settings(
+        _env_file=None,
+        openai_api_key="sk-fake-openai",
+        gemini_api_keys="AQ.AiStudioKey1,AQ.AiStudioKey2",
+        vertex_api_key="AQ.VertexCredits300Key",
+        openrouter_api_key="sk-or-fake-1",
+    )
+    pools: dict[str, ApiKeyPool] = {}
+    llm = build_llm_provider(cfg, key_pools=pools)
+    assert isinstance(llm, MultiProviderLLMRouter)
+    assert [p.name for p in llm.providers] == ["gemini", "openai", "openrouter"]
+    assert llm._auto_rotate is False  # Google keys first, backups activate on cooldown!
+    assert pools["gemini"].total_keys == 3
+
+    # 2. OutfitSettings automatically wires VERTEX_API_KEY ($300 credits) to:
+    #    - GeminiVision FIRST (multimodal photo decomposition)
+    #    - NanoBananaRender + StudioGeneration (AI Virtual Try-On & Boutique Mannequin Photo)
+    #    - ProductCutoutService (AI single-garment isolation)
+    from app.outfit.config import OutfitSettings
+    from app.outfit.providers.render import NanoBananaRender, build_render_chain
+    from app.outfit.providers.vision import GeminiVision, build_vision
+
+    o_cfg = OutfitSettings(
+        _env_file=None,
+        openai_api_key="sk-fake-openai",
+        gemini_api_keys="AQ.AiStudioKey1",
+        vertex_api_key="AQ.VertexCredits300Key",
+    )
+    assert o_cfg.all_google_api_keys == ["AQ.VertexCredits300Key", "AQ.AiStudioKey1"]
+    assert o_cfg.effective_image_model == "gemini-2.5-flash-image"
+    assert o_cfg.render_chain == ["nano_banana", "local"]
+    assert isinstance(build_vision(o_cfg), GeminiVision)
+    chain = build_render_chain(o_cfg)
+    assert isinstance(chain[0], NanoBananaRender)
+    assert chain[0].available() is True
+
+
+

@@ -87,17 +87,24 @@ class NanoBananaRender:
     name = "nano_banana"
 
     def __init__(self, s: OutfitSettings):
+        from app.providers.api_keys import ApiKeyPool
+
         self.s = s
         self._client = None
+        self._key_pool = ApiKeyPool("outfit_image", s.all_google_api_keys)
+        self._clients_by_key: dict[str, object] = {}
 
     def available(self) -> bool:
-        return bool(self.s.gemini_api_key and self.s.gemini_image_model)
+        return bool(self._key_pool.total_keys > 0 and self.s.effective_image_model and not self.s.disable_gemini_api)
 
     def _c(self):
         if self._client is None:
             from app.providers.api_keys import build_gemini_client
 
-            self._client = build_gemini_client(self.s.gemini_api_key)
+            key = self._key_pool.get_active_key(allow_fallback_when_all_cooled=True)
+            if not key:
+                raise RuntimeError("No Google/Vertex API key configured for NanoBananaRender.")
+            self._client = build_gemini_client(key)
         return self._client
 
     async def render(self, mannequin: Image.Image, garments: list[tuple[str, Image.Image]]) -> bytes:
@@ -114,15 +121,70 @@ class NanoBananaRender:
     async def generate_image(self, contents: list) -> bytes:
         from google.genai import types
 
-        resp = await self._c().aio.models.generate_content(
-            model=self.s.gemini_image_model,
-            contents=contents,
-            config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-        )
-        for cand in resp.candidates or []:
-            for part in (cand.content.parts if cand.content else []) or []:
-                if part.inline_data and part.inline_data.data:
-                    return part.inline_data.data
+        from app.providers.api_keys import build_gemini_client, should_retry_aq_in_ai_studio
+
+        primary_model = self.s.effective_image_model or "gemini-2.5-flash-image"
+        candidate_models = list(dict.fromkeys([primary_model, "gemini-2.5-flash-image", "gemini-2.5-flash-image-preview"]))
+        cfg = types.GenerateContentConfig(response_modalities=["IMAGE"])
+
+        async def _call_client(client) -> bytes | None:
+            last_404: Exception | None = None
+            for cand_model in candidate_models:
+                try:
+                    resp = await client.aio.models.generate_content(
+                        model=cand_model,
+                        contents=contents,
+                        config=cfg,
+                    )
+                    for cand in resp.candidates or []:
+                        for part in (cand.content.parts if cand.content else []) or []:
+                            if part.inline_data and part.inline_data.data:
+                                return part.inline_data.data
+                    return None
+                except Exception as exc:
+                    if "404" in str(exc) or "NOT_FOUND" in str(exc):
+                        last_404 = exc
+                        continue
+                    raise
+            if last_404 is not None:
+                raise last_404
+            return None
+
+        if self._client is not None:
+            data = await _call_client(self._client)
+            if data:
+                return data
+            raise RuntimeError("Nano Banana không trả ảnh (có thể bị chặn an toàn hoặc hết quota)")
+
+        candidates = self._key_pool.iter_candidate_keys(allow_fallback_when_all_cooled=True)
+        last_exc: Exception | None = None
+        for key in candidates:
+            client = self._clients_by_key.get(key)
+            if client is None:
+                client = build_gemini_client(key)
+                self._clients_by_key[key] = client
+            try:
+                data = await _call_client(client)
+                if data:
+                    self._key_pool.mark_success(key)
+                    return data
+            except Exception as exc:
+                if should_retry_aq_in_ai_studio(key, exc):
+                    try:
+                        ai_client = build_gemini_client(key, vertexai=False)
+                        self._clients_by_key[key] = ai_client
+                        data = await _call_client(ai_client)
+                        if data:
+                            self._key_pool.mark_success(key)
+                            return data
+                    except Exception as retry_exc:
+                        exc = retry_exc
+                last_exc = exc
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        if last_exc is not None:
+            raise last_exc
         raise RuntimeError("Nano Banana không trả ảnh (có thể bị chặn an toàn hoặc hết quota)")
 
 

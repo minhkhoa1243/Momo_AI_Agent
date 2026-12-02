@@ -127,24 +127,77 @@ class GeminiVision:
     name = "gemini"
 
     def __init__(self, s: OutfitSettings):
-        from app.providers.api_keys import build_gemini_client
+        from app.providers.api_keys import ApiKeyPool, build_gemini_client
 
-        self.client = build_gemini_client(s.gemini_api_key)
+        self._key_pool = ApiKeyPool("outfit_vision", s.all_google_api_keys)
+        self._clients_by_key: dict[str, object] = {}
         self.model = s.effective_vision_model
+        self._fallback_models = [m for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash") if m != self.model]
+        # Warm initial client for backward-compat attribute access (`self.client`)
+        init_key = self._key_pool.get_active_key(allow_fallback_when_all_cooled=True)
+        self.client = build_gemini_client(init_key) if init_key else None
+        if init_key and self.client is not None:
+            self._clients_by_key[init_key] = self.client
 
     async def decompose(self, image: Image.Image, gender: Gender | None) -> list[GarmentItem]:
         from google.genai import types
 
+        from app.providers.api_keys import build_gemini_client, should_retry_aq_in_ai_studio
+
         img_part = types.Part.from_bytes(data=to_jpeg_bytes(image), mime_type="image/jpeg")
-        resp = await self.client.aio.models.generate_content(
-            model=self.model,
-            contents=[img_part, PROMPT],
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=_LLMOut,
-                temperature=0.1,
-            ),
+        cfg = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=_LLMOut,
+            temperature=0.1,
         )
+
+        async def _call_client(client) -> object:
+            last_404: Exception | None = None
+            for cand_model in [self.model, *self._fallback_models]:
+                try:
+                    return await client.aio.models.generate_content(
+                        model=cand_model,
+                        contents=[img_part, PROMPT],
+                        config=cfg,
+                    )
+                except Exception as exc:
+                    if "404" in str(exc) or "NOT_FOUND" in str(exc):
+                        last_404 = exc
+                        continue
+                    raise
+            assert last_404 is not None
+            raise last_404
+
+        candidates = self._key_pool.iter_candidate_keys(allow_fallback_when_all_cooled=True)
+        resp = None
+        last_exc: Exception | None = None
+        for key in candidates:
+            client = self._clients_by_key.get(key)
+            if client is None:
+                client = build_gemini_client(key)
+                self._clients_by_key[key] = client
+            try:
+                resp = await _call_client(client)
+                self._key_pool.mark_success(key)
+                break
+            except Exception as exc:
+                if should_retry_aq_in_ai_studio(key, exc):
+                    try:
+                        ai_client = build_gemini_client(key, vertexai=False)
+                        self._clients_by_key[key] = ai_client
+                        resp = await _call_client(ai_client)
+                        self._key_pool.mark_success(key)
+                        break
+                    except Exception as retry_exc:
+                        exc = retry_exc
+                last_exc = exc
+                rotated, _ = self._key_pool.mark_failed(key, exc)
+                if not rotated:
+                    raise
+        if resp is None:
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError("No healthy Google/Vertex API key available for GeminiVision.")
         out: _LLMOut = resp.parsed if isinstance(resp.parsed, _LLMOut) else _LLMOut.model_validate_json(resp.text)
         items: list[GarmentItem] = []
         for i, it in enumerate(out.items):
@@ -273,6 +326,14 @@ def build_vision(s: OutfitSettings):
             raise RuntimeError("VISION_PROVIDER=gemini cần GEMINI_API_KEY và GEMINI_VISION_MODEL/GEMINI_MODEL")
         return GeminiVision(s)
     if s.vision_provider == "auto":
+        # When Vertex ($300 GCP credits) is wired, prioritize GeminiVision FIRST for multimodal photo decomposition!
+        if s.all_vertex_api_keys and s.gemini_vision_ready:
+            try:
+                return GeminiVision(s)
+            except Exception as exc:
+                logging.getLogger("outfit").warning(
+                    "GeminiVision unavailable (%s); trying next vision provider.", exc
+                )
         if s.openai_vision_ready:
             return OpenAIVision(s)
         if s.gemini_vision_ready:

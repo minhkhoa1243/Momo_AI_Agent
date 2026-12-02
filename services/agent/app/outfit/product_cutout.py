@@ -1006,19 +1006,32 @@ class ProductCutoutService:
         self._image_model_unavailable: bool = False
         self._mem_cache: OrderedDict[str, CutoutOutcome] = OrderedDict()
 
+    def _google_image_keys(self) -> list[str]:
+        if self.settings is None:
+            return []
+        keys_prop = getattr(self.settings, "all_google_api_keys", None)
+        if isinstance(keys_prop, list) and keys_prop:
+            return keys_prop
+        single = getattr(self.settings, "gemini_api_key", "")
+        return [single] if single else []
+
     def _gemini_image_ready(self) -> bool:
         if self._image_model_unavailable or self.settings is None:
             return False
         if getattr(self.settings, "disable_gemini_api", False):
             return False
-        return bool(getattr(self.settings, "gemini_api_key", ""))
+        return bool(self._google_image_keys())
 
-    def _get_genai_client(self) -> Any:
-        if self._genai_client is None:
-            from app.providers.api_keys import build_gemini_client
+    def _get_genai_client(self, key: str | None = None, *, vertexai: bool | None = None) -> Any:
+        if key is None and self._genai_client is not None:
+            return self._genai_client
+        from app.providers.api_keys import build_gemini_client
 
-            self._genai_client = build_gemini_client(self.settings.gemini_api_key)
-        return self._genai_client
+        use_key = key or self._google_image_keys()[0]
+        client = build_gemini_client(use_key, vertexai=vertexai)
+        if key is None:
+            self._genai_client = client
+        return client
 
     async def _load_best_res(self, url: str) -> Image.Image:
         upgraded = upgrade_product_image_url(url)
@@ -1078,7 +1091,9 @@ class ProductCutoutService:
         """
         if not self._gemini_image_ready():
             return None
-        configured = getattr(self.settings, "gemini_image_model", "") or ""
+        from app.providers.api_keys import should_retry_aq_in_ai_studio
+
+        configured = getattr(self.settings, "effective_image_model", "") or getattr(self.settings, "gemini_image_model", "") or ""
         candidate_models = list(dict.fromkeys(m for m in (configured, "gemini-2.5-flash-image") if m))
         slot_label = (slot or "garment").replace("_", " ")
         desc_clause = f" ({description})" if description else ""
@@ -1095,31 +1110,52 @@ class ProductCutoutService:
         src_rgb.thumbnail((768, 768))
         part = types.Part.from_bytes(data=to_jpeg_bytes(src_rgb), mime_type="image/jpeg")
 
+        keys_to_try = [None] if self._genai_client is not None else self._google_image_keys()
         not_found_count = 0
-        for model_name in candidate_models:
-            try:
-                resp = await asyncio.wait_for(
-                    self._get_genai_client().aio.models.generate_content(
-                        model=model_name,
-                        contents=[prompt, part],
-                        config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-                    ),
-                    timeout=9.0,
-                )
-                for cand in resp.candidates or []:
-                    for p in (cand.content.parts if cand.content else []) or []:
-                        if p.inline_data and p.inline_data.data:
-                            isolated = Image.open(io.BytesIO(p.inline_data.data)).convert("RGBA")
-                            return cut_out_product(isolated, self.bg_remover, slot=slot)
-            except Exception as exc:
-                msg = str(exc)
-                if any(tok in msg for tok in ("404", "NOT_FOUND", "403", "PERMISSION_DENIED", "401")):
-                    not_found_count += 1
-                log.debug("Gemini single-garment isolation skipped (%s): %s", model_name, exc)
+        for key in keys_to_try:
+            client = self._get_genai_client(key)
+            for model_name in candidate_models:
+                try:
+                    resp = await asyncio.wait_for(
+                        client.aio.models.generate_content(
+                            model=model_name,
+                            contents=[prompt, part],
+                            config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+                        ),
+                        timeout=9.0,
+                    )
+                    for cand in resp.candidates or []:
+                        for p in (cand.content.parts if cand.content else []) or []:
+                            if p.inline_data and p.inline_data.data:
+                                isolated = Image.open(io.BytesIO(p.inline_data.data)).convert("RGBA")
+                                return cut_out_product(isolated, self.bg_remover, slot=slot)
+                except Exception as exc:
+                    if key is not None and should_retry_aq_in_ai_studio(key, exc):
+                        try:
+                            ai_client = self._get_genai_client(key, vertexai=False)
+                            resp = await asyncio.wait_for(
+                                ai_client.aio.models.generate_content(
+                                    model=model_name,
+                                    contents=[prompt, part],
+                                    config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+                                ),
+                                timeout=9.0,
+                            )
+                            for cand in resp.candidates or []:
+                                for p in (cand.content.parts if cand.content else []) or []:
+                                    if p.inline_data and p.inline_data.data:
+                                        isolated = Image.open(io.BytesIO(p.inline_data.data)).convert("RGBA")
+                                        return cut_out_product(isolated, self.bg_remover, slot=slot)
+                        except Exception as retry_exc:
+                            exc = retry_exc
+                    msg = str(exc)
+                    if any(tok in msg for tok in ("404", "NOT_FOUND")):
+                        not_found_count += 1
+                    log.debug("Gemini single-garment isolation skipped (%s): %s", model_name, exc)
 
-        if not_found_count == len(candidate_models):
+        if not_found_count >= len(candidate_models) * max(1, len(keys_to_try)):
             self._image_model_unavailable = True
-            log.info("Disabling Gemini image isolation for this process (image model unavailable on API key).")
+            log.info("Disabling Gemini image isolation for this process (image model unavailable on API keys).")
         return None
 
     async def _persist_product_cutout(
