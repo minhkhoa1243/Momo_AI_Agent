@@ -293,37 +293,43 @@ class AgentOrchestrator:
                 async for event in self._stream_photo_search(req, trace_id, t0):
                     yield event
                 return
-            preview = self._intent_parser.parse_deterministic(req.message, req.locale, req.previous_intent, req.profile)
-            norm = normalize_vi(req.message)
-            shopping_words = bool(re.search(r"\b(?:tim|mua|search|find|buy|san pham)\b", norm))
-            styling_question = bool(re.search(r"\b(?:nao duoc|nen mac|phoi .+ voi|how to style|what .+ wear)\b", norm))
-            direct_search = (
-                not preview.is_conversational
-                and not re.search(r"https?://|\b(?:thong ke|inventory|cap nhat|sua thong tin|update|database)\b", norm)
-                and (shopping_words or not styling_question)
-                and bool(
-                    preview.brand
-                    or preview.category
-                    or preview.is_refinement
-                    or len(norm.split()) <= 3
-                    or shopping_words
+            runtime = self._agent_runtime
+            if runtime is not None and runtime.is_enabled:
+                preview = self._intent_parser.parse_deterministic(
+                    req.message, req.locale, req.previous_intent, req.profile
                 )
-            )
-            if direct_search:
-                fallback_reason = "shopping_search_all_sources"
-            elif self._agent_runtime is not None and self._agent_runtime.is_enabled:
-                emitted_content = False
-                try:
-                    async for event in self._agent_runtime.run_stream(req, trace_id=trace_id):
-                        if not event.startswith("event: status"):
-                            emitted_content = True
-                        yield event
-                    return
-                except Exception as exc:
-                    if emitted_content:
-                        raise
-                    fallback_reason = f"{type(exc).__name__}: {exc}"
-                    logger.warning("AgentRuntime fell back to deterministic pipeline: %s", fallback_reason)
+                norm = normalize_vi(req.message)
+                shopping_words = bool(re.search(r"\b(?:tim|mua|search|find|buy|san pham)\b", norm))
+                styling_question = re.search(r"\b(?:nao duoc|nen mac|phoi .+ voi|how to style|what .+ wear)\b", norm)
+                tool_request = re.search(
+                    r"https?://|\b(?:thong ke|inventory|cap nhat|sua thong tin|update|database)\b", norm
+                )
+                direct_search = (
+                    not (preview.is_conversational or tool_request)
+                    and (shopping_words or not styling_question)
+                    and (
+                        preview.brand
+                        or preview.category
+                        or preview.is_refinement
+                        or len(norm.split()) <= 3
+                        or shopping_words
+                    )
+                )
+                if direct_search:
+                    fallback_reason = "shopping_search_all_sources"
+                else:
+                    emitted_content = False
+                    try:
+                        async for event in runtime.run_stream(req, trace_id=trace_id):
+                            if not event.startswith("event: status"):
+                                emitted_content = True
+                            yield event
+                        return
+                    except Exception as exc:
+                        if emitted_content:
+                            raise
+                        fallback_reason = f"{type(exc).__name__}: {exc}"
+                        logger.warning("AgentRuntime fell back to deterministic pipeline: %s", fallback_reason)
             else:
                 fallback_reason = (
                     "agent_runtime_not_wired"
