@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import difflib
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.connectors.normalizers import has_shorts_phrase, infer_color, normalize_color
+from app.connectors.shopify_haravan import DEFAULT_VN_LOCAL_BRANDS
 from app.providers.database import normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
 from app.schemas.chat import UserProfileContext
@@ -22,9 +25,10 @@ Rules:
    - premium: 'cao cấp', 'xịn', 'hàng hiệu', 'chính hãng', 'premium'
    - top_rated: 'đánh giá cao', 'review tốt', 'uy tín', 'top rated', 'well reviewed', 'well rated', 'highly rated', 'good reviews'
    - best_selling: 'bán chạy', 'nhiều người mua', 'hot', 'best selling'
-5. Set needs_clarification=true ONLY when critical info (gender AND budget) is missing on a broad/vague request like 'đồ đi đám cưới' or 'áo khoác đi Đà Lạt'. Ask at most 1 concise question with 3-4 quick_replies.
+5. A named item, brand or model such as 'sneaker', 'giày Nike' or 'váy midi' can be searched without gender or budget. Ask at most 1 question on a broad styling request such as 'đồ đi đám cưới' when both filters are missing.
 6. Treat a clarification reply ('Men · under 500k', 'Nữ') as updates to the previous search. Keep its product category and keywords unless the user names a new product.
 7. Set is_conversational=true (with category=null and needs_clarification=false) when the user sends greetings, short acknowledgements ('ok', 'ok k', 'thanks', 'haha'), profanity/venting ('má mày', 'wtf'), or general chat that is NOT asking to search or filter fashion products. Write a brief, natural, polite conversational_reply in the user's language (Vietnamese if they write Vietnamese, otherwise English).
+8. An isolated brand name is a brand search. Keep the brand name in brand and keywords; only set category when the user names a product type.
 """
 
 CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
@@ -72,7 +76,7 @@ CATEGORY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
         ),
     ),
     ("dresses", ("vay", "dam", "dress", "dresses", "maxi", "midi")),
-    ("shoes", ("giay", "sneaker", "loafer", "boots", "boot", "sandal", "dep", "shoe", "oxford", "derby")),
+    ("shoes", ("giay", "sneaker", "trainer", "loafer", "boot", "sandal", "dep", "shoe", "heel", "oxford", "derby")),
     (
         "bags",
         ("tui xach", "tui deo", "tui", "tote", "balo", "backpack", "crossbody", "bag", "vi da", "wallet", "clutch"),
@@ -158,6 +162,12 @@ BRANDS = (
     "Uniqlo",
     "Nike",
     "Adidas",
+    "New Balance",
+    "Puma",
+    "Converse",
+    "Vans",
+    "Skechers",
+    "Asics",
     "Ananas",
     "Biti's",
     "Pedro",
@@ -327,6 +337,19 @@ MONEY_PATTERN = (
     r"\s*(million|trieu|nghin|ngan|dong|vnd|tr|k|m|d)\b"
 )
 GENDER_REPLY = r"\b(nam|nu|men|women|male|female|unisex)\b"
+BRAND_PREFIX = re.compile(r"^(?:local brand|brand|thuong hieu)\s+", re.I)
+
+
+def _brand_candidate(message: str) -> tuple[str | None, bool]:
+    """Extract short standalone brand queries without assuming every word is a brand."""
+    cleaned = message.strip()
+    prefix = BRAND_PREFIX.match(normalize_vi(cleaned))
+    if prefix:
+        # The recognized prefix consists of the same number of words after accent folding.
+        cleaned = " ".join(cleaned.split()[len(prefix[0].split()) :])
+    if re.fullmatch(r"[^\W\d][\w .&+'’\-]{1,62}", cleaned) and 1 <= len(cleaned.split()) <= 4:
+        return cleaned, bool(prefix)
+    return None, False
 
 
 def _normalize_money_shorthand(norm_text: str) -> str:
@@ -405,8 +428,29 @@ def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
 class IntentParser:
     """B6: Parses VN/EN natural language shopping queries into ParsedIntent JSON."""
 
-    def __init__(self, llm: LLMProvider):
+    def __init__(self, llm: LLMProvider, find_brand: Callable[[str], Awaitable[str | None]] | None = None):
         self._llm = llm
+        self._find_brand = find_brand
+        names = {*BRANDS, *(shop.brand_name for shop in DEFAULT_VN_LOCAL_BRANDS)}
+        self._brands = sorted(names, key=lambda name: (-len(name), name))
+
+    async def resolve_brand(self, message: str, intent: ParsedIntent) -> str | None:
+        if intent.brand or intent.is_refinement:
+            return intent.brand
+        candidate, explicit = _brand_candidate(message)
+        if not candidate or (not explicit and (intent.category or intent.occasion)):
+            return None
+        norm = normalize_vi(candidate)
+        if not explicit and (norm in _CONVERSATIONAL_EXACT or any(p in f" {norm} " for p in _PROFANITY_OR_VENTING)):
+            return None
+        if self._find_brand:
+            try:
+                brand = await asyncio.wait_for(self._find_brand(candidate), timeout=1.0)
+                if brand:
+                    return brand
+            except Exception:
+                pass
+        return candidate if explicit else None
 
     async def parse(
         self,
@@ -419,20 +463,7 @@ class IntentParser:
         previous_intent: dict[str, Any] | None = None,
         profile: UserProfileContext | None = None,
     ) -> tuple[ParsedIntent, TokenUsage]:
-        # 1. Try LLM Structured Output if Gemini is configured
-        prompt = (
-            f"User message ({locale}): {message}\n"
-            f"Previous intent: {previous_intent}\n"
-            f"User profile: {profile.model_dump() if profile else None}\n"
-        )
-        llm_intent, usage = await self._llm.generate_structured(
-            prompt=prompt,
-            response_model=ParsedIntent,
-            system_instruction=INTENT_SYSTEM_PROMPT,
-            temperature=0.0,
-        )
-
-        # 2. Deterministic rule parser (used in local zero-key mode OR to guard/enrich LLM output)
+        # Preserve exact names and filters supplied by the shopper.
         rule_intent = self.parse_deterministic(
             message=message,
             locale=locale,
@@ -440,12 +471,36 @@ class IntentParser:
             profile=profile,
         )
 
+        candidate, explicit_brand = _brand_candidate(message)
+        brand = await self.resolve_brand(message, rule_intent)
+        if brand and not rule_intent.brand:
+            rule_intent.brand = brand
+            rule_intent.needs_clarification = False
+            rule_intent.clarify = None
+            rule_intent.is_conversational = False
+            rule_intent.conversational_reply = None
+            if explicit_brand or not rule_intent.keywords_vi:
+                rule_intent.keywords_vi = [brand]
+
         # A short clarification reply has a known scope and only updates its stated filters.
         answering_clarification = bool(
             previous_intent and previous_intent.get("needs_clarification") and rule_intent.is_refinement
         )
         requested_sources, excluded_sources = _extract_sources(normalize_vi(message))
         has_source_instruction = bool(requested_sources or excluded_sources)
+        llm_intent, usage = None, TokenUsage()
+        if not (rule_intent.brand or answering_clarification or (has_source_instruction and rule_intent.is_refinement)):
+            prompt = (
+                f"User message ({locale}): {message}\n"
+                f"Previous intent: {previous_intent}\n"
+                f"User profile: {profile.model_dump() if profile else None}\n"
+            )
+            llm_intent, usage = await self._llm.generate_structured(
+                prompt=prompt,
+                response_model=ParsedIntent,
+                system_instruction=INTENT_SYSTEM_PROMPT,
+                temperature=0.0,
+            )
         intent = llm_intent or rule_intent
         if rule_intent.is_conversational:
             reply = llm_intent.conversational_reply if llm_intent and llm_intent.conversational_reply else None
@@ -470,8 +525,10 @@ class IntentParser:
             intent.is_conversational = False
             intent.conversational_reply = None
             intent.category = rule_intent.category or intent.category
-            # Never let the LLM block a clear direct product search (including short queries like 'áo khoác', 'giày', 'bomber')
-            if rule_intent.category and not rule_intent.needs_clarification:
+            has_concrete_item = (
+                (rule_intent.category or rule_intent.brand) and not rule_intent.needs_clarification
+            ) or (intent.category and rule_intent.keywords_vi and not rule_intent.occasion)
+            if has_concrete_item:
                 intent.needs_clarification = False
                 intent.clarify = None
             # Ensure deterministic hard filters (prices, explicit source exclusions) aren't lost
@@ -492,6 +549,20 @@ class IntentParser:
                 intent.material = rule_intent.material
             elif not intent.keywords_vi:
                 intent.keywords_vi = rule_intent.keywords_vi
+
+        if candidate and intent.brand and not intent.is_refinement and not intent.category:
+            name = normalize_vi(intent.brand)
+            entered = normalize_vi(candidate)
+            if entered.startswith(name) and entered[len(name) :] in {"", " studio", " official", " aesthetic club"}:
+                intent.keywords_vi = [intent.brand]
+                intent.keywords_en = []
+
+        # A concrete brand or a short search term can be tried across the available sources immediately.
+        if intent.brand or (
+            candidate and len(candidate.split()) <= 2 and rule_intent.keywords_vi and not rule_intent.occasion
+        ):
+            intent.needs_clarification = False
+            intent.clarify = None
 
         # 3. Apply UI filters without widening a price bound written in the current message.
         if ui_chips:
@@ -555,7 +626,9 @@ class IntentParser:
             if any(re.search(rf"\b{re.escape(p)}s?\b", product_text) for p in patterns)
         ]
         # Multi-item combo queries (e.g. 'áo thun và quần jean') span 2+ categories -> don't force 1
-        is_multi_item = len(matched_categories) >= 2 and bool(re.search(r"\b(?:va|and|voi|kem)\b|\+", product_text))
+        is_multi_item = len(matched_categories) >= 2 and bool(
+            re.search(r"\b(?:va|and|voi|kem|set|combo|ca bo|nguyen bo)\b|\+", product_text)
+        )
         category = None if is_multi_item else (matched_categories[0] if matched_categories else None)
 
         price_min, price_max = _extract_prices(norm_raw)
@@ -623,9 +696,8 @@ class IntentParser:
 
         # Brand (strict word boundary so 'sweater' never matches 'Swe')
         brand = base.get("brand")
-        for b in BRANDS:
-            b_norm = re.escape(normalize_vi(b))
-            if re.search(rf"\b{b_norm}\b", norm):
+        for b in self._brands:
+            if re.search(rf"\b{re.escape(normalize_vi(b))}\b", norm_raw):
                 brand = b
                 break
 
@@ -926,13 +998,40 @@ class IntentParser:
         # Direct short product queries like 'áo khoác', 'giày', 'váy', 'túi', 'quần', 'sweater' search immediately.
         needs_clarification = False
         clarify: ClarifyQuestion | None = None
-        if (
-            not is_conversational
-            and not is_refinement
-            and not gender
-            and price_max is None
-            and ((category is None and not is_multi_item and not brand) or occasion in ("party", "cold_weather"))
-        ):
+        has_specific_item = has_shorts_phrase(message) or any(
+            k in norm
+            for k in (
+                "bomber",
+                "thun",
+                "jean",
+                "midi",
+                "sneaker",
+                "so mi",
+                "quan tay",
+                "hoodie",
+                "tote",
+                "polo",
+                "chan vay",
+                "blazer",
+                "cargo",
+                "loafer",
+                "cardigan",
+                "kinh",
+                "denim",
+                "short",
+                "tui deo",
+                "boots",
+                "that lung",
+                "linen",
+                "balo",
+                "mu luoi trai",
+            )
+        )
+        needs_filters = (
+            not is_conversational and not is_refinement and not gender and price_min is None and price_max is None
+        )
+        broad_occasion = (not category and not is_multi_item) or occasion in ("party", "cold_weather")
+        if needs_filters and broad_occasion and not has_specific_item and not brand:
             needs_clarification = True
             if detected_locale == "en":
                 clarify = ClarifyQuestion(

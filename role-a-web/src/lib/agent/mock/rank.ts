@@ -26,6 +26,7 @@ const M = 4.5;
 
 export function relevance(p: MockProduct, intent: Intent): number {
   if (intent.category && p._category !== intent.category) return 0;
+  if (intent.brand && fold(p.brand ?? "") !== fold(intent.brand)) return 0;
   if (intent.gender && intent.gender !== "unisex" && p._gender !== "unisex" && p._gender !== intent.gender) return 0;
   if (intent.color && p._color !== intent.color) return 0.3;
   // Thưởng nhỏ cho từ khóa mô tả (kiểu dáng, chất liệu…). Bỏ từ chỉ giới tính/danh mục/giá — mọi món

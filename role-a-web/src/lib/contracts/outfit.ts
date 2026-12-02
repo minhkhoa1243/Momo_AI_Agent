@@ -72,12 +72,26 @@ export interface ComposeRequest {
   gender?: Gender | null;
   num_combos?: number;
   seed?: number | null;
+  style_query?: string | null;
+  locale?: "vi" | "en";
+}
+
+export interface OutfitReference { title: string; url: string }
+
+export interface OutfitPhotoReference extends OutfitReference {
+  image_url: string;
+  provider: "google_images" | "editorial";
+  query: string;
 }
 
 export interface ComposeResponse {
   combos: Combo[];
   relaxed_constraints: string[];
   latency_ms: number;
+  references?: OutfitReference[];
+  reference_photo?: OutfitPhotoReference | null;
+  reference_status?: "used" | "unavailable" | null;
+  style_summary?: string | null;
 }
 
 export interface Mannequin {

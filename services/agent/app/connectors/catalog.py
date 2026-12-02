@@ -61,5 +61,6 @@ class IndexedCatalogConnector(BaseConnector):
             price_max=intent.price_max,
             query_embedding=query_embedding,
             limit=limit,
+            brand=intent.brand,
         )
         return [p for p in products if not is_unrequested_intimate_or_swim(p.title, intent.raw_query)]

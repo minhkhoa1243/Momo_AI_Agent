@@ -13,7 +13,7 @@ const CATEGORY_RULES: [Category, RegExp][] = [
   ["outerwear", /\b(ao khoac|bomber|jacket|blazer|trench|coat|hoodie)\b/],
   ["bottoms", /\b(quan|jeans?|chino|jogger|chan vay|skirt|pants|trousers|shorts)\b/],
   ["dresses", /\b(dam|vay|dress)\b/],
-  ["shoes", /\b(giay|sneakers?|shoes|dep|boots?|cao got|heels)\b/],
+  ["shoes", /\b(giay|sneakers?|trainers?|shoes?|dep|boots?|cao got|heels?)\b/],
   ["bags", /\b(tui|balo|bags?|backpack|tote)\b/],
   ["accessories", /\b(mu|non|cap|hat|phu kien)\b/],
   ["tops", /\b(ao thun|ao phong|tee|t-shirt|polo|so mi|shirt|blouse|croptop|ao len|ao)\b/],
@@ -92,7 +92,7 @@ export interface ParseResult {
   refined: boolean;
 }
 
-const GENDERED: Category[] = ["tops", "bottoms", "outerwear", "shoes"];
+const FOOTWEAR_BRAND = /\b(nike|adidas|new balance|puma|converse|vans|skechers|asics|ananas)\b/;
 
 export function parseIntent(
   message: string,
@@ -101,6 +101,7 @@ export function parseIntent(
 ): ParseResult {
   const t = fold(message);
   const category = CATEGORY_RULES.find(([, re]) => re.test(t))?.[0] ?? null;
+  const brand = FOOTWEAR_BRAND.exec(t)?.[0];
   const gender = /\b(nam|men|male|boy|con trai)\b/.test(t) ? "male" : /\b(nu|women|female|girl|con gai)\b/.test(t) ? "female" : /\bunisex\b/.test(t) ? "unisex" : null;
   const color = COLOR_RULES.find(([, re]) => re.test(t))?.[0] ?? null;
   const chips = CHIP_RULES.filter(([, re]) => re.test(t)).map(([c]) => c);
@@ -108,11 +109,12 @@ export function parseIntent(
   const sources = /\b(chi|only)\b/.test(t) ? SOURCE_RULES.filter(([, re]) => re.test(t)).map(([s]) => s) : [];
 
   // Tinh chỉnh: câu ngắn không nêu danh mục mới → kế thừa ý định cũ, chỉ sửa trường thay đổi (B6)
-  const refined = !!previous && !category;
+  const refined = !!previous && !category && !brand;
   const base: Intent = refined ? { ...previous } : { keywords: [] };
   const intent: Intent = {
     ...base,
     category: category ?? base.category ?? null,
+    brand: brand ?? base.brand ?? null,
     gender: gender ?? base.gender ?? opts.profileGender ?? null,
     color: color ?? base.color ?? null,
     price_min: price.min ?? base.price_min ?? null,
@@ -132,14 +134,10 @@ export function parseIntent(
 
   const en = opts.locale === "en";
   let clarify: ParseResult["clarify"] = null;
-  if (!intent.category) {
+  if (!intent.category && !intent.brand) {
     clarify = en
       ? { question: "What kind of item are you looking for?", quickReplies: ["Jacket", "T-shirt", "Pants", "Shoes"] }
       : { question: "Bạn đang tìm món gì?", quickReplies: ["Áo khoác", "Áo thun", "Quần", "Giày"] };
-  } else if (!intent.gender && GENDERED.includes(intent.category as Category)) {
-    clarify = en
-      ? { question: "Is this for men or women?", quickReplies: ["Men", "Women", "Unisex"] }
-      : { question: "Bạn tìm đồ nam hay nữ?", quickReplies: ["Nam", "Nữ", "Unisex"] };
   }
   return { intent, clarify, refined };
 }

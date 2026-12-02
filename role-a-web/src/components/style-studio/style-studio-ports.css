@@ -125,6 +125,43 @@
 .momo-style-studio .studio-assistant__note.is-error {
   color: #b84935;
 }
+
+.momo-style-studio .studio-assistant__references {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 1.1em;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.momo-style-studio .studio-assistant__references a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.momo-style-studio .studio-assistant__photo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+.momo-style-studio .studio-assistant__photo:hover strong {
+  text-decoration: underline;
+}
+.momo-style-studio .studio-assistant__photo img {
+  width: 54px;
+  height: 66px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.momo-style-studio .studio-assistant__photo small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.68rem;
+}
 .momo-style-studio .studio-assistant__login {
   margin-left: 8px;
   font-weight: 700;

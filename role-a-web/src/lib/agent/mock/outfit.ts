@@ -117,6 +117,9 @@ export class MockOutfitClient implements OutfitClient {
       case "decompose":
         return { status: 200, body: { source_image_url: (body as { image_url?: string })?.image_url ?? "", ...decompose(), provider: "mock", latency_ms: 30 } };
       case "compose":
+        if ((body as ComposeRequest).style_query) {
+          return { status: 200, body: { combos: [], relaxed_constraints: [], latency_ms: 0, reference_status: "unavailable" } };
+        }
         return { status: 200, body: compose(body as ComposeRequest) };
       case "render":
         return startRender(body as { combo_id?: string; combo?: Combo; mannequin_id: string });

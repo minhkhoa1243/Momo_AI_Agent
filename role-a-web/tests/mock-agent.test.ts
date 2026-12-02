@@ -38,9 +38,10 @@ describe("hiểu ý định (mock)", () => {
     expect(parsePrice("duoi 1 trieu")).toMatchObject({ max: 1_000_000 });
   });
 
-  it("thiếu giới tính với đồ có phân giới → hỏi lại đúng 1 câu kèm chip", () => {
-    const { clarify } = parseIntent("áo khoác bomber", null, { locale: "vi" });
-    expect(clarify?.quickReplies).toEqual(["Nam", "Nữ", "Unisex"]);
+  it("sản phẩm cụ thể được tìm ngay cả khi chưa chọn giới tính và ngân sách", () => {
+    const { intent, clarify } = parseIntent("giày Nike", null, { locale: "vi" });
+    expect(intent).toMatchObject({ category: "shoes", brand: "nike" });
+    expect(clarify).toBeNull();
   });
 
   it("hồ sơ có giới tính → không hỏi lại", () => {
@@ -115,7 +116,7 @@ describe("MockAgentClient.chat — đúng chuỗi event như B", () => {
   });
 
   it("thiếu thông tin: clarify rồi done, không có products", async () => {
-    const types = (await collect({ text: "tìm cho mình cái áo khoác" })).map((e) => e.type);
+    const types = (await collect({ text: "tìm cho mình một bộ đồ đi chơi" })).map((e) => e.type);
     expect(types).toEqual(["status", "intent", "clarify", "done"]);
   });
 
