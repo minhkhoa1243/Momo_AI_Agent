@@ -13,7 +13,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import random
+import re
 from itertools import islice, product
+
+from app.connectors.context_enrichment import check_context_compatibility, is_multipack_title
+from app.connectors.normalizers import classify_fashion_title, infer_color, infer_gender, normalize_color
+from app.providers.database import normalize_vi
 
 from .rules import score_combo
 from .schemas import (
@@ -24,8 +29,10 @@ from .schemas import (
     ComposeRequest,
     ComposeResponse,
     GarmentItem,
+    Gender,
     Style,
 )
+from .style_inspiration import StyleRecommendation, StyleSlot
 from .trace import Tracer
 
 CANDIDATES_PER_SLOT = 12  # số ứng viên lấy từ search cho mỗi slot
@@ -43,6 +50,105 @@ OCCASION_STYLE: dict[str, Style] = {
     "work": "smart_casual",
     "party": "formal",
 }
+
+_SLEEVE_LENGTHS = {
+    "long": ("dai tay", "tay dai", "long sleeve", "long sleeves"),
+    "short": ("coc tay", "tay coc", "ngan tay", "tay ngan", "short sleeve", "short sleeves"),
+    "sleeveless": ("sat nach", "khong tay", "ba lo", "sleeveless"),
+}
+_VISUAL_DETAILS = (
+    ("ong rong", "wide leg", "wide legs", "palazzo"),
+    ("ong suong", "straight leg", "straight fit"),
+    ("linen", "vai lanh", "vai dui"),
+    ("nhung gan", "corduroy"),
+    ("da lon", "suede"),
+    ("mui vuong", "square toe"),
+)
+_LIGHT_NEUTRALS = {"white", "cream", "beige"}
+_DARK_NEUTRALS = {"black", "navy"}
+_CHILDRENSWEAR = re.compile(
+    r"\b(?:tre em|tre nho|be gai|be trai|cho be|quan ao be|so sinh|thieu nhi|hoc sinh tieu hoc|"
+    r"baby|babies|toddler[s]?|kid[s]?|child(?:ren)?|infant[s]?|junior[s]?|youth|grade school|"
+    r"little (?:boys?|girls?)|boys|girls)\b"
+)
+_GARMENT_TYPES = {
+    "shoes": (
+        ("giay chay bo", "running", "giay tap gym", "training"),
+        ("giay bong ro", "basketball", "giay da bong", "football", "soccer"),
+        ("loafer", "loafers", "giay luoi", "giay moi"),
+        ("oxford", "derby", "giay tay"),
+        ("sneaker", "sneakers", "trainer", "trainers", "giay the thao"),
+        ("cao got", "heels", "heel", "pump", "pumps"),
+        ("bup be", "ballet flat", "ballet flats", "flat shoes"),
+        ("sandal", "sandals"),
+        ("dep suc", "giay suc", "mule", "mules", "clog", "clogs"),
+        ("boot", "boots", "bot"),
+    ),
+    "tops": (
+        ("ao polo", "polo"),
+        ("ao thun", "ao phong", "t shirt", "tee"),
+        ("ao blouse", "blouse"),
+        ("ao so mi", "so mi", "button down", "shirt"),
+    ),
+    "bottoms": (
+        ("quan short", "quan dui", "quan ngan", "shorts"),
+        ("quan jean", "quan jeans", "jean", "jeans", "quan bo"),
+        ("quan tay", "quan au", "trousers"),
+        ("chan vay", "skirt"),
+        ("jogger", "joggers"),
+    ),
+}
+
+
+def _padded_title(value: str) -> str:
+    return f" {' '.join(re.findall(r'[a-z0-9]+', normalize_vi(value)))} "
+
+
+def _matches_style(product: CandidateProduct, gender: Gender | None, guidance: StyleSlot | None) -> bool:
+    title = _padded_title(product.title)
+    age = _padded_title(str(product.attributes.get("age_group") or ""))
+    if _CHILDRENSWEAR.search(title + age) or (product.category == "shoes" and " gs " in title):
+        return False
+    if gender in {"male", "female"}:
+        title_gender = infer_gender(product.title)
+        if title_gender not in {gender, "unisex"} or product.gender not in {None, gender, "unisex"}:
+            return False
+    if guidance:
+        keyword = _padded_title(guidance.keyword)
+        types = _GARMENT_TYPES.get(product.category, ())
+        target = next((terms for terms in types if any(f" {term} " in keyword for term in terms)), ())
+        if target:
+            actual = next((terms for terms in types if any(f" {term} " in title for term in terms)), ())
+            return target == actual
+    return True
+
+
+def _sleeve_length(value: str) -> str | None:
+    for length, terms in _SLEEVE_LENGTHS.items():
+        if any(f" {term} " in value for term in terms):
+            return length
+    return None
+
+
+def _visual_match(product: CandidateProduct, slot: StyleSlot) -> float:
+    title = _padded_title(product.title)
+    reference = _padded_title(slot.keyword)
+    reference_sleeve = _sleeve_length(reference)
+    product_sleeve = _sleeve_length(title)
+    if reference_sleeve and product_sleeve and product_sleeve != reference_sleeve:
+        return -1
+    reference_color = normalize_color(slot.color)
+    product_color = normalize_color(product.attributes.get("color")) or infer_color(product.title)
+    if (reference_color in _LIGHT_NEUTRALS and product_color in _DARK_NEUTRALS) or (
+        reference_color in _DARK_NEUTRALS and product_color in _LIGHT_NEUTRALS
+    ):
+        return -1
+    dimensions = (*_VISUAL_DETAILS, *_SLEEVE_LENGTHS.values())
+    matches = sum(
+        any(f" {term} " in reference for term in terms) and any(f" {term} " in title for term in terms)
+        for terms in dimensions
+    )
+    return matches + 0.75 * bool(reference_color and reference_color == product_color)
 
 
 def combo_id(items: list[ComboItem]) -> str:
@@ -63,28 +169,123 @@ def sample_candidates(cands: list[CandidateProduct], rng: random.Random) -> list
 
 
 class ComposeService:
-    def __init__(self, search, flatlay, store, settings):
+    def __init__(self, search, flatlay, store, settings, inspiration=None):
         self.search = search
         self.flatlay = flatlay
         self.store = store
         self.settings = settings
+        self.inspiration = inspiration
 
-    async def _find(self, it: GarmentItem, req: ComposeRequest, gender, relax: bool) -> list[CandidateProduct]:
+    @staticmethod
+    def _infer_context_from_request(req: ComposeRequest) -> tuple[str | None, str | None]:
+        """Infer effective (occasion, climate) from explicit constraints + free-text style_query."""
+        occ: str | None = req.constraints.occasion
+        clim: str | None = req.constraints.climate
+        if req.style_query:
+            norm = f" {re.sub(r'[^a-z0-9]+', ' ', normalize_vi(req.style_query)).strip()} "
+            if not occ:
+                if any(k in norm for k in (" cong so ", " di lam ", " office ", " work ", " phong van ")):
+                    occ = "work"
+                elif any(k in norm for k in (" du tiec ", " di tiec ", " dam cuoi ", " party ", " wedding ")):
+                    occ = "party"
+                elif any(k in norm for k in (" hen ho ", " date ")):
+                    occ = "date"
+                elif any(k in norm for k in (" the thao ", " gym ", " chay bo ", " sport ")):
+                    occ = "sport"
+                elif any(k in norm for k in (" di bien ", " beach ")):
+                    occ = "beach"
+            if not clim:
+                if any(k in norm for k in (" di bien ", " mua he ", " troi nong ", " sai gon ", " summer ", " hot ")):
+                    clim = "hot"
+                elif any(
+                    k in norm for k in (" da lat ", " mua dong ", " thu dong ", " troi lanh ", " winter ", " cold ")
+                ):
+                    clim = "cold"
+        return occ, clim
+
+    async def _find(
+        self,
+        it: GarmentItem,
+        req: ComposeRequest,
+        gender,
+        relax: bool,
+        guidance: StyleSlot | None = None,
+        *,
+        unlocked_count: int = 1,
+    ) -> list[CandidateProduct]:
+        eff_occ, eff_clim = self._infer_context_from_request(req)
         occ = req.constraints.occasion
+        category = it.category
+        if category == "tops" and guidance and classify_fashion_title(guidance.keyword) == "outerwear":
+            category = "outerwear"
+
+        slot_price_max = None if relax else req.constraints.budget
+        if slot_price_max is not None and req.fast_mode and unlocked_count >= 2:
+            # Avoid filling slot pools with single items consuming >80% of the entire multi-slot outfit budget
+            slot_price_max = max(50_000, int(slot_price_max * 0.78))
+
         q = CandidateQuery(
-            category=it.category,
+            category=category,
             gender=gender,
-            style=None if relax else (OCCASION_STYLE[occ] if occ else it.style),
-            price_max=None if relax else req.constraints.budget,
+            keyword=guidance.keyword if guidance else None,
+            style=guidance.style
+            if guidance and guidance.style
+            else (None if relax else (OCCASION_STYLE[occ] if occ else it.style)),
+            occasion=None if relax else eff_occ,
+            climate=None if relax else eff_clim,
+            forbid_multipack=True,
+            require_studio_ready=req.fast_mode,
+            fast_mode=req.fast_mode,
+            price_max=slot_price_max,
             limit=CANDIDATES_PER_SLOT,
         )
-        return await self.search.search(q)
+        products = await self.search.search(q)
+
+        def _accept(p: CandidateProduct, strict_guidance: StyleSlot | None) -> bool:
+            if p.category != category:
+                return False
+            if it.category == "shoes" and classify_fashion_title(p.title) != "shoes":
+                return False
+            if not _matches_style(p, gender, strict_guidance):
+                return False
+            if is_multipack_title(p.title) or bool(p.attributes.get("is_multipack")):
+                return False
+            if not relax and (eff_occ or eff_clim) and not strict_guidance:
+                ok_ctx, _ = check_context_compatibility(
+                    p,
+                    occasion=eff_occ,
+                    climate=eff_clim,
+                    forbid_multipack=True,
+                )
+                if not ok_ctx:
+                    return False
+            return True
+
+        filtered = [p for p in products if _accept(p, guidance)]
+        if not filtered and req.fast_mode and guidance is not None:
+            # In fast_mode (uncited archetype/Gemini shuffle), allow other context-valid subtypes (e.g. dress shirt vs polo)
+            filtered = [p for p in products if _accept(p, None)]
+        return filtered
 
     async def run(self, req: ComposeRequest, request_id: str | None = None) -> ComposeResponse:
         tr = Tracer("compose", request_id)
         rng = random.Random(req.seed if req.seed is not None else 0)
         relaxed: list[str] = []
+        unavailable_slots: list[str] = []
+        reused_existing = False
         gender = req.gender or next((i.gender for i in req.items if i.gender), None)
+        wants_reference = bool(req.style_query and req.style_query.strip())
+        recommendation = StyleRecommendation()
+        if wants_reference and self.inspiration:
+            async with tr.step("find_style_references") as step:
+                recommendation = await self.inspiration.recommend(req)
+                step["references"] = len(recommendation.references)
+                if recommendation.photo:
+                    step["photo_provider"] = recommendation.photo.provider
+        plan = recommendation.plan
+        if wants_reference and not plan:
+            return ComposeResponse(combos=[], reference_status="unavailable", latency_ms=tr.elapsed_ms)
+        guidance = {slot.category: slot for slot in plan.slots} if plan else {}
 
         with tr.sync_step("plan_slots") as s:
             locked = [i for i in req.items if i.locked]
@@ -92,21 +293,53 @@ class ComposeService:
             s["locked"] = ",".join(i.category for i in locked)
             s["unlocked"] = ",".join(i.category for i in unlocked)
 
+        visual_fit: dict[tuple[str, str], float] = {}
         async with tr.step("search_candidates", provider=self.search.name) as s:
+            searchable = [item for item in unlocked if not plan or item.category in guidance]
             results = await asyncio.gather(
-                *(self._find(i, req, gender, False) for i in unlocked), return_exceptions=True
+                *(
+                    self._find(
+                        i,
+                        req,
+                        gender,
+                        False,
+                        guidance.get(i.category),
+                        unlocked_count=len(unlocked),
+                    )
+                    for i in searchable
+                ),
+                return_exceptions=True,
             )
-            pools: dict[str, list[CandidateProduct]] = {}
-            for it, res in zip(unlocked, results, strict=True):
+            pools: dict[str, list[CandidateProduct]] = {item.id: [] for item in unlocked}
+            for it, res in zip(searchable, results, strict=True):
                 if isinstance(res, BaseException):
                     tr.fail("search_slot", f"{type(res).__name__}: {res}", slot=it.category)
                     res = []
+                if recommendation.photo and (slot := guidance.get(it.category)):
+                    close = [(fit, candidate) for candidate in res if (fit := _visual_match(candidate, slot)) >= 0]
+                    res = [candidate for _, candidate in sorted(close, key=lambda pair: -pair[0])]
+                    visual_fit.update({(it.category, candidate.id): fit for fit, candidate in close})
                 pools[it.id] = res
             s["sizes"] = ",".join(f"{i.category}={len(pools[i.id])}" for i in unlocked)
 
         # Slot rỗng → bỏ ràng buộc giá/style; vẫn rỗng → giữ nguyên món gốc (coi như khóa)
         for it in list(unlocked):
             if pools[it.id]:
+                continue
+            if plan:
+                unlocked.remove(it)
+                slot = guidance.get(it.category)
+                compatible = it.product and _matches_style(it.product, gender, slot)
+                if compatible and (not recommendation.photo or not slot or _visual_match(it.product, slot) >= 0):
+                    relaxed.append(f"Giữ món {it.category} hiện tại vì chưa tìm được món thay phù hợp")
+                    locked.append(it.model_copy(update={"locked": True}))
+                    reused_existing = True
+                elif it.product:
+                    unavailable_slots.append(it.id)
+                    relaxed.append(f"Chưa tìm được món {it.category} phù hợp")
+                else:
+                    locked.append(it.model_copy(update={"locked": True}))
+                    relaxed.append(f"Chưa tìm được món {it.category} phù hợp")
                 continue
             async with tr.step("relax", slot=it.category) as s:
                 try:
@@ -122,10 +355,18 @@ class ComposeService:
                 s["n"] = len(pools[it.id])
 
         # Món khóa có thể là ảnh cắt từ ảnh mẫu (không giá) hoặc sản phẩm thật từ thẻ "Phối đồ với món này"
-        locked_items = [ComboItem(slot=i.category, locked=True, source_item=i, product=i.product) for i in locked]
+        locked_items = []
+        for item in locked:
+            if item.product and plan and not _matches_style(item.product, gender, None):
+                unavailable_slots.append(item.id)
+                relaxed.append(f"Không dùng món {item.category} vì không phù hợp đối tượng")
+                continue
+            if item.category == "shoes" and item.product and classify_fashion_title(item.product.title) != "shoes":
+                item = item.model_copy(update={"product": None, "image_url": None})
+            locked_items.append(ComboItem(slot=item.category, locked=True, source_item=item, product=item.product))
 
         with tr.sync_step("enumerate") as s:
-            sampled = [sample_candidates(pools[i.id], rng) for i in unlocked]
+            sampled = [pools[i.id][:SAMPLE_PER_SLOT] if plan else sample_candidates(pools[i.id], rng) for i in unlocked]
             space = list(islice(product(*sampled), MAX_ENUM)) if unlocked else [()]
             s["n"] = len(space)
 
@@ -145,12 +386,27 @@ class ComposeService:
                     reason=reason,
                 )
                 combo.within_budget = budget is None or combo.total_price <= budget
-                scored.append((br.total + rng.uniform(0, JITTER), combo))
+                if plan:
+                    match = sum(
+                        (
+                            visual_fit.get((item.slot, item.product.id), 0)
+                            if recommendation.photo and item.product
+                            else bool((color := normalize_color(slot.color)) and color == normalize_color(item.color))
+                        )
+                        + bool(slot.style and slot.style == item.style)
+                        for item in new_items
+                        if (slot := guidance.get(item.slot))
+                    )
+                    scored.append((br.total + (0.17 if recommendation.photo else 0.07) * match, combo))
+                else:
+                    scored.append((br.total + rng.uniform(0, JITTER), combo))
             s["n"] = len(scored)
 
         with tr.sync_step("budget_filter") as s:
             ok = [x for x in scored if x[1].within_budget]
-            if not ok and scored:
+            if plan and not unlocked and not reused_existing:
+                ok = []
+            if not ok and scored and not plan:
                 relaxed.append("Không có combo nào trong ngân sách — hiển thị combo gần nhất")
                 ok = sorted(scored, key=lambda x: x[1].total_price)[: max(20, req.num_combos)]
             s["in_budget"] = len(ok)
@@ -159,11 +415,12 @@ class ComposeService:
             chosen = self._select(ok, req.num_combos)
             s["n"] = len(chosen)
 
-        async with tr.step("flatlay") as s:
-            urls = await asyncio.gather(*(self.flatlay.build(c) for c in chosen), return_exceptions=True)
-            for c, u in zip(chosen, urls, strict=True):
-                c.flatlay_url = None if isinstance(u, BaseException) else u
-            s["ok"] = sum(1 for c in chosen if c.flatlay_url)
+        if req.include_flatlay:
+            async with tr.step("flatlay") as s:
+                urls = await asyncio.gather(*(self.flatlay.build(c) for c in chosen), return_exceptions=True)
+                for c, u in zip(chosen, urls, strict=True):
+                    c.flatlay_url = None if isinstance(u, BaseException) else u
+                s["ok"] = sum(1 for c in chosen if c.flatlay_url)
 
         async with tr.step("save_combos"):
             for c in chosen:
@@ -174,6 +431,11 @@ class ComposeService:
             relaxed_constraints=relaxed,
             latency_ms=tr.elapsed_ms,
             trace=tr.steps if self.settings.debug_trace else None,
+            references=recommendation.references,
+            unavailable_slot_ids=unavailable_slots,
+            reference_photo=recommendation.photo,
+            reference_status="used" if plan else None,
+            style_summary=plan.summary if plan else None,
         )
 
     @staticmethod

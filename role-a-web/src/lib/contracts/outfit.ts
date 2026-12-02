@@ -46,6 +46,8 @@ export interface DecomposeResponse {
 
 export interface ProductCutoutResponse {
   image_url: string | null;
+  render_as_pair?: boolean | null;
+  quality?: string | null;
 }
 
 export interface ComboItem {
@@ -68,16 +70,33 @@ export interface Combo {
 
 export interface ComposeRequest {
   items: GarmentItem[];
-  constraints: { budget?: number | null; occasion?: Occasion | null; prefer_wardrobe?: boolean };
+  constraints: { budget?: number | null; occasion?: Occasion | null; climate?: string | null; prefer_wardrobe?: boolean };
   gender?: Gender | null;
   num_combos?: number;
   seed?: number | null;
+  style_query?: string | null;
+  locale?: "vi" | "en";
+  include_flatlay?: boolean;
+  fast_mode?: boolean;
+}
+
+export interface OutfitReference { title: string; url: string }
+
+export interface OutfitPhotoReference extends OutfitReference {
+  image_url: string;
+  provider: "google_images" | "editorial";
+  query: string;
 }
 
 export interface ComposeResponse {
   combos: Combo[];
   relaxed_constraints: string[];
+  unavailable_slot_ids?: string[];
   latency_ms: number;
+  references?: OutfitReference[];
+  reference_photo?: OutfitPhotoReference | null;
+  reference_status?: "used" | "unavailable" | null;
+  style_summary?: string | null;
 }
 
 export interface Mannequin {

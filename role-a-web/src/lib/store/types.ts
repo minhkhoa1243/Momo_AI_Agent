@@ -20,6 +20,7 @@ export type MessagePart =
       sourcesMissing: string[];
       query: string;
       intent: Intent | null;
+      imageBased?: boolean;
     }
   | { type: "clarify"; question: string; quickReplies: string[] }
   | { type: "error"; code: string; message: string };

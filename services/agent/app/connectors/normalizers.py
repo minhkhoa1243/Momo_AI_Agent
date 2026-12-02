@@ -324,6 +324,8 @@ def infer_category(text: str, fallback: str = "tops") -> str:
             " giay ",
             " sneaker ",
             " sneakers ",
+            " trainer ",
+            " trainers ",
             " loafer ",
             " loafers ",
             " boot ",
@@ -420,13 +422,17 @@ def infer_category(text: str, fallback: str = "tops") -> str:
 NON_FASHION_TITLE = re.compile(
     r"\b(?:sua rua mat|sua uong|sua tuoi|len men|nuoc hoa|my pham|kem duong|dung dich ve sinh|"
     r"dau goi|prozyme|men tieu hoa|thuc an cho ca|dien thoai|op lung|"
-    r"face wash|cleanser|shampoo|fish food|phone case)\b"
+    r"face wash|cleanser|shampoo|perfume|fragrance|fish food|phone case|tu truyen|hoi ky|tieu thuyet|"
+    r"khan giay|khan uot|giay uot|giay lau giay|khan lau giay|khan ve sinh giay|bo ve sinh giay|"
+    r"ve sinh (?:giay|sneakers?)|bot giat giay|tham (?:tap|yoga|the duc|gym)|yoga mat|exercise mat|"
+    r"paper towels?|wet wipes?|cleaning wipes?|tissues?|shoe cleaner|shoe cleaning|shoe wipes|sneaker wipes)\b"
 )
 
 
 def classify_fashion_title(title: str) -> str | None:
     """Require evidence from the product itself before showing it in fashion search."""
     text = _pad_ascii(title)
+    text = re.split(r"\b(?:tang kem|free gift)\b", text, maxsplit=1)[0].rstrip() + " "
     if NON_FASHION_TITLE.search(text) or text.startswith((" sach ", " book ", " yakult ")):
         return None
     # Words describing appearance and products can fold to the same Vietnamese token.
@@ -434,7 +440,10 @@ def classify_fashion_title(title: str) -> str | None:
         text = text.replace(" dep ", " ")
     if re.search(r"\b(?:so mi|shirts?)\b", text):
         text = text.replace(" oxford ", " ").replace(" dress shirt ", " shirt ")
-    return infer_category(text, fallback="") or None
+    category = infer_category(text, fallback="")
+    if not category and " jean " in text:
+        return "bottoms"
+    return category or None
 
 
 def infer_gender(text: str, default: str = "unisex") -> str:

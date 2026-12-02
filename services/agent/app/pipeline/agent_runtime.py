@@ -1,0 +1,1432 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from app.connectors.agentic_extractor import AgenticWebExtractor
+from app.connectors.gemini_db import GeminiDatabaseConnector, is_placeholder_product, is_unrequested_intimate_or_swim
+from app.connectors.gemini_web_search import GeminiWebSearchConnector
+from app.connectors.shopify_haravan import ShopifyHaravanConnector
+from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
+from app.connectors.tiki import TikiPublicConnector
+from app.pipeline.intent_parser import IntentParser
+from app.pipeline.outfit_tools import OutfitToolsService
+from app.pipeline.parallel_search import ParallelSearchEngine
+from app.pipeline.price_compare import group_and_compare_prices
+from app.pipeline.ranking import RankingEngine, cover_product_sources
+from app.providers.database import CatalogRepository
+from app.providers.llm import (
+    EmbeddingOverrideProvider,
+    FallbackCloudLLMRouter,
+    GeminiProvider,
+    HybridLLMRouter,
+    LLMProvider,
+    TokenUsage,
+)
+from app.providers.observability import ObservabilityService
+from app.schemas.chat import ChatStreamRequest
+from app.schemas.intent import ClarifyQuestion, ParsedIntent
+from app.schemas.outfit import ComposeOutfitsRequest, FindAlternativesRequest
+from app.schemas.product import Product, ProductCard
+
+logger = logging.getLogger(__name__)
+
+_VI_DIACRITIC_RE = re.compile(r"[àáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]", re.IGNORECASE)
+
+GEMINI_NATIVE_AGENT_PROMPT = """You are MoMo AI Fashion Agent — an autonomous Vietnamese/English shopping & styling agent operating inside a live tool environment powered by Gemini API.
+
+You have direct access to tools to query the fashion database (Supabase/SQLite), search the live web (Google Search grounding + Tiki), inspect product details, extract pasted product URLs, compose complete outfits, save discovered products to the database, curate product cards, or ask a clarifying question.
+
+CRITICAL RULES:
+1. Language: ALWAYS reply in the exact language the user writes in. If the user writes Vietnamese (even casually, with slang or typos), reply in natural Vietnamese; if English, reply in English.
+2. Conversational vs Shopping: If the user is just chatting, greeting, acknowledging ("ok", "ok k", "cảm ơn"), expressing frustration/profanity ("má mày"), or asking general fashion/styling advice ("phối màu xanh rêu với màu gì đẹp?") WITHOUT asking to find products, reply directly in text with ZERO tool calls.
+3. Multi-step Shopping & Sets: When the user asks for products or a multi-item set (e.g. "set áo quần tầm 300k"):
+   - Call `search_catalog_db` to search the catalog, brand stores, and connected marketplaces together. You may call it in parallel for `tops` and `bottoms`, or use `compose_outfit`.
+   - Inspect the returned offers. Refine your live search if an item is missing, and include genuinely relevant offers from different sources when available.
+   - Before writing your final text answer, call `present_products(product_ids=[...])` with ONLY the verified, genuinely relevant product IDs from your tool results (NEVER include swimwear/bikini/underwear unless explicitly requested, and NEVER invent IDs).
+4. Grounding: NEVER invent prices, ratings, shops, or URLs. Keep your final reply concise, helpful, and strictly grounded in observed tool outputs.
+5. Clarification: Only call `ask_clarification` when the user makes a very broad shopping request (like "đồ đi đám cưới") with no item type, no gender, and no budget.
+"""
+
+AGENT_STRUCTURED_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping & styling agent operating inside a tool environment.
+
+At each step, inspect the conversation history, user message, and previous tool observations, then choose ONE action:
+1. "call_tools": Invoke 1 to 3 tools in parallel.
+2. "clarify": Ask at most 1 concise clarifying question (with 3-4 quick_replies) ONLY for broad requests missing gender & budget.
+3. "finish": Reply directly to the user and optionally select verified product IDs from tool observations to display as cards.
+
+Available tools:
+- search_catalog_db(query, category?, gender?, color?, brand?, price_min?, price_max?, limit?)
+- search_live_web(query, category?, gender?, color?, brand?, price_max?, limit?)
+- inspect_product(product_id)
+- extract_product_url(url)
+- compose_outfit(slots, occasion?, gender?, budget_max?)
+- save_products_to_db(product_ids)
+
+RULES:
+- Match the user's language (Vietnamese if user writes Vietnamese, else English).
+- For greetings, acknowledgements ("ok", "ok k"), profanity/venting ("má mày"), or general styling Q&A, immediately choose action="finish" with selected_product_ids=[] and NO tool calls.
+- NEVER select irrelevant items (no swimwear/bikini/underwear unless requested) or invent IDs/prices/URLs.
+"""
+
+
+class ToolCallRequest(BaseModel):
+    """Typed tool call schema (zero free-form dict[str, Any] so Gemini structured output always validates)."""
+
+    tool: Literal[
+        "search_catalog_db",
+        "query_db_structured",
+        "get_db_catalog_stats",
+        "update_db_product",
+        "search_live_web",
+        "inspect_product",
+        "extract_product_url",
+        "compose_outfit",
+        "save_products_to_db",
+    ]
+    query: str | None = None
+    category: str | None = None
+    gender: str | None = None
+    color: str | None = None
+    brand: str | None = None
+    source: str | None = None
+    sort_by: str | None = None
+    price_min: int | None = None
+    price_max: int | None = None
+    price: int | None = None
+    material: str | None = None
+    style: str | None = None
+    fit: str | None = None
+    limit: int | None = None
+    product_id: str | None = None
+    product_ids: list[str] = Field(default_factory=list)
+    url: str | None = None
+    slots: list[str] = Field(default_factory=list)
+    occasion: str | None = None
+    budget_max: int | None = None
+
+    def to_arguments(self) -> dict[str, Any]:
+        args: dict[str, Any] = {}
+        for key in (
+            "query",
+            "category",
+            "gender",
+            "color",
+            "brand",
+            "source",
+            "sort_by",
+            "price_min",
+            "price_max",
+            "price",
+            "material",
+            "style",
+            "fit",
+            "limit",
+            "product_id",
+            "url",
+            "occasion",
+            "budget_max",
+        ):
+            val = getattr(self, key)
+            if val is not None:
+                args[key] = val
+        if self.product_ids:
+            args["product_ids"] = list(self.product_ids)
+        if self.slots:
+            args["slots"] = list(self.slots)
+        return args
+
+
+class AgentDecision(BaseModel):
+    thought: str = Field(default="", description="Brief internal reasoning on the next action")
+    action: Literal["call_tools", "clarify", "finish"]
+    tool_calls: list[ToolCallRequest] = Field(default_factory=list)
+    reply: str = Field(default="", description="Natural response in the user's language when action='finish'")
+    selected_product_ids: list[str] = Field(
+        default_factory=list,
+        description="Verified product IDs from tool observations to display as UI cards",
+    )
+    clarify: ClarifyQuestion | None = None
+    detected_locale: Literal["vi", "en"] = "vi"
+
+
+@dataclass
+class AgentTraceStep:
+    step: int
+    tool: str
+    arguments: dict[str, Any]
+    observation: str
+    result_count: int = 0
+    latency_ms: int = 0
+    error: str | None = None
+
+
+@dataclass
+class AgentEnvironment:
+    """Per-turn stateful workspace where the LLM collects verified products and tool observations."""
+
+    request: ChatStreamRequest
+    search_intent: ParsedIntent | None = None
+    collected_products: dict[str, Product] = field(default_factory=dict)
+    selected_product_ids: list[str] = field(default_factory=list)
+    discovered_web_products: list[Product] = field(default_factory=list)
+    failed_sources: list[str] = field(default_factory=list)
+    trace: list[AgentTraceStep] = field(default_factory=list)
+    clarify_request: ClarifyQuestion | None = None
+    total_usage: TokenUsage = field(default_factory=lambda: TokenUsage(model="agent"))
+
+    def register_products(self, products: list[Product], *, from_web: bool = False) -> None:
+        for p in products:
+            existing = self.collected_products.get(p.id)
+            if existing is None or (p.semantic_score or 0.0) > (existing.semantic_score or 0.0):
+                self.collected_products[p.id] = p
+            if from_web and all(wp.id != p.id for wp in self.discovered_web_products):
+                self.discovered_web_products.append(p)
+
+    def add_usage(self, usage: TokenUsage) -> None:
+        self.total_usage.input_tokens += usage.input_tokens
+        self.total_usage.output_tokens += usage.output_tokens
+        if usage.model and usage.model != "local-heuristic":
+            self.total_usage.model = usage.model
+
+
+def _format_sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+def _detect_locale(text: str, default_locale: str = "vi") -> str:
+    if _VI_DIACRITIC_RE.search(text):
+        return "vi"
+    return "en" if default_locale == "en" else "vi"
+
+
+def _resolve_gemini_provider(llm: LLMProvider) -> GeminiProvider | None:
+    """Extract the underlying GeminiProvider when running on Gemini API (even behind routers/wrappers)."""
+    if isinstance(llm, GeminiProvider):
+        return llm
+    if isinstance(llm, EmbeddingOverrideProvider):
+        return _resolve_gemini_provider(llm.chat)
+    if isinstance(llm, FallbackCloudLLMRouter):
+        return _resolve_gemini_provider(llm.primary) or _resolve_gemini_provider(llm.fallback)
+    if isinstance(llm, HybridLLMRouter) and llm.cloud is not None:
+        return _resolve_gemini_provider(llm.cloud)
+    return None
+
+
+def _build_gemini_tool_declarations() -> Any:
+    """Build native google-genai FunctionDeclaration Tool bundle for Gemini API."""
+    from google.genai import types
+
+    def _s(desc: str) -> Any:
+        return types.Schema(type=types.Type.STRING, description=desc)
+
+    def _i(desc: str) -> Any:
+        return types.Schema(type=types.Type.INTEGER, description=desc)
+
+    def _arr_s(desc: str) -> Any:
+        return types.Schema(
+            type=types.Type.ARRAY,
+            items=types.Schema(type=types.Type.STRING),
+            description=desc,
+        )
+
+    declarations = [
+        types.FunctionDeclaration(
+            name="search_catalog_db",
+            description=(
+                "Search the fashion catalog, official brand websites, and connected marketplaces together. "
+                "Can be called in parallel for multiple categories (e.g. tops and bottoms)."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": _s("Natural Vietnamese/English search query for the database"),
+                    "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
+                    "gender": _s("Optional gender: male, female, unisex"),
+                    "color": _s("Optional canonical color in English (black, white, olive, beige, navy, etc.)"),
+                    "brand": _s("Optional brand name"),
+                    "price_min": _i("Optional minimum price in VND"),
+                    "price_max": _i("Optional maximum price in VND"),
+                    "limit": _i("Max items to return (5 to 30)"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="search_live_web",
+            description=(
+                "Search real Vietnamese & global fashion stores directly on the live web (Google Search grounding + Tiki). "
+                "Call this whenever search_catalog_db returns fewer than 3 relevant matches or misses part of a set."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": _s("Specific fashion product search query"),
+                    "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
+                    "gender": _s("Optional gender: male, female, unisex"),
+                    "color": _s("Optional color"),
+                    "brand": _s("Optional exact brand name requested by the user"),
+                    "price_max": _i("Optional maximum budget in VND"),
+                    "limit": _i("Max items to return (3 to 12)"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="inspect_product",
+            description="Inspect full details (material, color, style, sizes, rating, shop, URL) of a product by ID.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={"product_id": _s("Exact product ID from previous results")},
+                required=["product_id"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="extract_product_url",
+            description="Extract live title, price, brand, and fashion attributes from a product URL pasted by the user.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={"url": _s("Public HTTP(S) product URL")},
+                required=["url"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="compose_outfit",
+            description="Find candidates across multiple garment slots (e.g. ['tops', 'bottoms']) and compose harmonious combos within budget.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "slots": _arr_s("Garment slots from: tops, bottoms, outerwear, dresses, shoes, bags"),
+                    "occasion": _s("Occasion: casual, work, date, party, sport"),
+                    "gender": _s("Optional gender: male, female, unisex"),
+                    "budget_max": _i("Optional total outfit budget in VND"),
+                },
+                required=["slots"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="query_db_structured",
+            description=(
+                "Directly query, filter, and sort the Supabase/SQLite products table by exact columns "
+                "(category, gender, brand, color, source, price_min/price_max, sort_by). "
+                "Use this for 'cheapest' (price_asc), 'most popular/worn' (sold_desc), 'top rated' (rating_desc), "
+                "or strict gender filtering so men's and women's items are never mixed."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
+                    "gender": _s("Optional strict gender filter: male, female, unisex"),
+                    "brand": _s("Optional brand substring filter"),
+                    "color": _s("Optional color filter"),
+                    "source": _s("Optional source: tiki, local_brand, shopee, lazada, tiktok_shop"),
+                    "price_min": _i("Optional minimum price in VND"),
+                    "price_max": _i("Optional maximum price in VND"),
+                    "sort_by": _s("Sort order: price_asc, price_desc, sold_desc, rating_desc, newest"),
+                    "limit": _i("Max rows to return (5 to 30)"),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="get_db_catalog_stats",
+            description=(
+                "Inspect live database inventory statistics: total product count, counts and min/max prices "
+                "per category, breakdown by source, top brands, and optional count within a budget."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "budget_max": _i("Optional budget ceiling in VND to count matching items"),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="update_db_product",
+            description="Update/fix metadata or fashion attributes (gender, color, material, style, fit, category, price) on an existing DB product.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "product_id": _s("Exact product ID to update"),
+                    "category": _s("Optional corrected category"),
+                    "brand": _s("Optional corrected brand"),
+                    "price": _i("Optional updated price in VND"),
+                    "gender": _s("Optional gender attribute: male, female, unisex"),
+                    "color": _s("Optional canonical color attribute"),
+                    "material": _s("Optional fabric/material attribute"),
+                    "style": _s("Optional style: sporty, street, casual, smart_casual, formal"),
+                    "fit": _s("Optional fit attribute"),
+                },
+                required=["product_id"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="save_products_to_db",
+            description="Embed and save newly discovered web product IDs into the catalog database.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={"product_ids": _arr_s("List of verified product IDs to persist")},
+                required=["product_ids"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="present_products",
+            description=(
+                "Select the final ordered list of verified product IDs from tool observations to display as UI cards. "
+                "Call this before writing your final reply whenever you want to show product cards."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "product_ids": _arr_s("Ordered list of verified product IDs to display to the user"),
+                },
+                required=["product_ids"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="ask_clarification",
+            description="Ask 1 concise clarifying question with quick-reply chips when a shopping request is too broad.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "question": _s("Concise clarifying question in the user's language"),
+                    "reason": _s("Short reason key, e.g. missing_gender_and_budget"),
+                    "quick_replies": _arr_s("3 to 4 short quick-reply options"),
+                },
+                required=["question", "quick_replies"],
+            ),
+        ),
+    ]
+    return types.Tool(function_declarations=declarations)
+
+
+def _format_products_observation(products: list[Product], max_items: int = 12) -> str:
+    if not products:
+        return "0 matching products found."
+    lines = [f"Found {len(products)} products (showing top {min(len(products), max_items)}):"]
+    for p in products[:max_items]:
+        color = p.attributes.get("color") or "-"
+        gender = p.attributes.get("gender") or "-"
+        rating_str = f"{p.rating:.1f}★({p.rating_count})" if p.rating else "no-rating"
+        lines.append(
+            f"- id={p.id} | cat={p.category} | {p.title} | {p.price:,}đ | "
+            f"brand={p.brand or p.shop_name} | color={color} | gender={gender} | {rating_str} | src={p.source.value}"
+        )
+    return "\n".join(lines)
+
+
+class MomoAgentRuntime:
+    """
+    Tool-calling agent environment for MOMO AI Agent.
+    - Uses native Gemini API Function Calling (`google-genai` FunctionDeclaration + Part.from_function_response)
+      whenever Gemini API is active.
+    - Supports a typed structured-output ReAct loop for non-Gemini providers (OpenAI/Ollama/tests).
+    """
+
+    def __init__(
+        self,
+        llm: LLMProvider,
+        repo: CatalogRepository,
+        ranking_engine: RankingEngine,
+        observability: ObservabilityService,
+        gemini_db: GeminiDatabaseConnector | None = None,
+        gemini_web: GeminiWebSearchConnector | None = None,
+        tiki_live: TikiPublicConnector | None = None,
+        extractor: AgenticWebExtractor | None = None,
+        outfit_tools: OutfitToolsService | None = None,
+        gemini_provider: GeminiProvider | None = None,
+        thinking_level: str = "low",
+        enabled: bool = True,
+        max_steps: int = 4,
+        total_timeout_seconds: float = 22.0,
+        intent_parser: IntentParser | None = None,
+        brand_shops: ShopifyHaravanConnector | None = None,
+        shopify_storefront: ShopifyStorefrontSearchConnector | None = None,
+        search_engine: ParallelSearchEngine | None = None,
+    ):
+        self._llm = llm
+        self._gemini_provider = gemini_provider or _resolve_gemini_provider(llm)
+        self._thinking_level = (thinking_level or "low").strip().lower()
+        self._repo = repo
+        self._ranking = ranking_engine
+        self._obs = observability
+        self._gemini_db = gemini_db
+        self._gemini_web = gemini_web
+        self._tiki_live = tiki_live
+        self._extractor = extractor
+        self._outfit_tools = outfit_tools
+        self._intent_parser = intent_parser or IntentParser(llm)
+        self._brand_shops = brand_shops
+        self._shopify_storefront = shopify_storefront
+        self._search_engine = search_engine
+        self._enabled = enabled
+        self._max_steps = max(1, min(max_steps, 6))
+        self._total_timeout = total_timeout_seconds
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+
+    @property
+    def is_enabled(self) -> bool:
+        return bool(self._enabled and (self._gemini_provider is not None or self._llm.name != "local-heuristic"))
+
+    @property
+    def uses_native_gemini_fc(self) -> bool:
+        return self._gemini_provider is not None
+
+    def _tool_status_label(self, tool_name: str, locale: str) -> str:
+        vi_map = {
+            "search_catalog_db": "Đang tra cứu kho sản phẩm trong database...",
+            "search_live_web": "Đang tìm kiếm trực tiếp trên web...",
+            "inspect_product": "Đang kiểm tra chi tiết sản phẩm...",
+            "extract_product_url": "Đang đọc thông tin từ đường link sản phẩm...",
+            "compose_outfit": "Đang phối bộ trang phục phù hợp...",
+            "query_db_structured": "Đang lọc và sắp xếp trực tiếp trên database...",
+            "get_db_catalog_stats": "Đang kiểm tra thống kê kho sản phẩm trong database...",
+            "update_db_product": "Đang cập nhật thuộc tính sản phẩm trên database...",
+            "save_products_to_db": "Đang lưu sản phẩm mới vào database...",
+            "present_products": "Đang chọn lọc các sản phẩm phù hợp nhất...",
+            "ask_clarification": "Đang chuẩn bị câu hỏi làm rõ...",
+        }
+        en_map = {
+            "search_catalog_db": "Searching product database...",
+            "query_db_structured": "Filtering and sorting database records...",
+            "get_db_catalog_stats": "Checking live database inventory stats...",
+            "update_db_product": "Updating product metadata in database...",
+            "search_live_web": "Searching live web stores...",
+            "inspect_product": "Inspecting product details...",
+            "extract_product_url": "Extracting product details from URL...",
+            "compose_outfit": "Composing outfit combinations...",
+            "save_products_to_db": "Saving discovered products to database...",
+            "present_products": "Selecting the best matching products...",
+            "ask_clarification": "Preparing a clarifying question...",
+        }
+        return (en_map if locale == "en" else vi_map).get(tool_name, "Processing...")
+
+    async def _execute_tool(
+        self,
+        env: AgentEnvironment,
+        tool_name: str,
+        args: dict[str, Any],
+        step_num: int,
+    ) -> AgentTraceStep:
+        t0 = time.perf_counter()
+        req = env.request
+        search_intent = env.search_intent or ParsedIntent(
+            raw_query=req.message, price_min=req.price_min, price_max=req.price_max, include_sources=list(req.sources)
+        )
+        tool_brand = search_intent.brand or str(args.get("brand") or "").strip() or None
+
+        try:
+            if tool_name == "present_products":
+                raw_ids = args.get("product_ids") or []
+                valid_ids = [str(pid) for pid in raw_ids if str(pid) in env.collected_products]
+                env.selected_product_ids = valid_ids
+                obs = f"Selected {len(valid_ids)} verified product(s) to display: {valid_ids}."
+                count = len(valid_ids)
+
+            elif tool_name == "ask_clarification":
+                question = str(args.get("question") or "").strip()
+                quick_replies = [str(x) for x in (args.get("quick_replies") or []) if str(x).strip()][:4]
+                reason = str(args.get("reason") or "needs_clarification").strip()
+                if question:
+                    env.clarify_request = ClarifyQuestion(
+                        question=question,
+                        reason=reason,
+                        quick_replies=quick_replies,
+                    )
+                obs = "Clarification queued."
+                count = 1 if env.clarify_request else 0
+
+            elif tool_name == "search_catalog_db":
+                query = str(args.get("query") or req.message).strip()
+                category = str(args.get("category")).strip().lower() if args.get("category") else None
+                if category not in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}:
+                    category = None
+                price_min = max(
+                    (int(value) for value in (args.get("price_min"), search_intent.price_min) if value is not None),
+                    default=None,
+                )
+                price_max = min(
+                    (int(value) for value in (args.get("price_max"), search_intent.price_max) if value is not None),
+                    default=None,
+                )
+                limit = min(max(int(args.get("limit") or 15), 5), 40)
+
+                if self._search_engine is not None:
+                    query_hint = self._intent_parser.parse_deterministic(query, locale=search_intent.locale)
+                    retrieval_intent = search_intent.model_copy(
+                        update={
+                            "raw_query": query,
+                            "category": category or search_intent.category,
+                            "keywords_vi": query_hint.keywords_vi or search_intent.keywords_vi,
+                            "keywords_en": query_hint.keywords_en or search_intent.keywords_en,
+                            "gender": args.get("gender") or search_intent.gender,
+                            "color": args.get("color") or search_intent.color,
+                            "brand": tool_brand,
+                            "price_min": price_min,
+                            "price_max": price_max,
+                        }
+                    )
+                    results = await self._search_engine.search(retrieval_intent, all_sources=True)
+                    env.failed_sources.extend(results.failed_sources)
+                    ranked = self._ranking.rank(results.products, retrieval_intent)
+                    by_id = {p.id: p for p in results.products}
+                    raw_items = [by_id[c.id] for c in cover_product_sources(ranked, limit)]
+                else:
+                    query_embedding: list[float] | None = None
+                    try:
+                        query_embedding = await asyncio.wait_for(self._llm.embed_text(query), timeout=2.5)
+                    except Exception:
+                        query_embedding = None
+
+                    terms = [t for t in query.split() if len(t) >= 2]
+                    if query and query not in terms:
+                        terms.insert(0, query)
+                    if tool_brand:
+                        terms.append(tool_brand)
+
+                    from app.connectors.context_enrichment import (
+                        OCCASION_FORBIDDEN_SUBCATEGORIES,
+                        canonical_occasion,
+                    )
+
+                    arg_gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
+                    eff_gender = arg_gender if arg_gender in {"male", "female", "unisex"} else search_intent.gender
+                    occ = canonical_occasion(search_intent.occasion)
+                    excl_subcats = list(search_intent.exclude_subcategories)
+                    if occ and not search_intent.keywords_vi:
+                        excl_subcats.extend(OCCASION_FORBIDDEN_SUBCATEGORIES.get(occ, ()))
+
+                    raw_items = await self._repo.search_products(
+                        query_terms=terms,
+                        category=category or search_intent.category,
+                        sources=search_intent.include_sources or None,
+                        exclude_sources=search_intent.exclude_sources or None,
+                        price_min=price_min,
+                        price_max=price_max,
+                        query_embedding=query_embedding,
+                        limit=limit,
+                        brand=tool_brand,
+                        gender=eff_gender,
+                        occasions=[occ] if occ else None,
+                        climate=search_intent.climate,
+                        style=search_intent.style,
+                        exclude_subcategories=excl_subcats or None,
+                    )
+                items = [
+                    p
+                    for p in raw_items
+                    if not (self._repo.name == "supabase" and is_placeholder_product(p))
+                    and not is_unrequested_intimate_or_swim(p.title, req.message)
+                ]
+                env.register_products(items)
+                obs = (
+                    _format_products_observation(items)
+                    if items
+                    else "0 matching products found. Try a more specific product query if possible."
+                )
+                count = len(items)
+
+            elif tool_name == "search_live_web":
+                query = str(args.get("query") or req.message).strip()
+                category = str(args.get("category")).strip().lower() if args.get("category") else None
+                gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
+                color = str(args.get("color")).strip().lower() if args.get("color") else None
+                price_max = min(
+                    (int(value) for value in (args.get("price_max"), search_intent.price_max) if value is not None),
+                    default=None,
+                )
+                limit = min(max(int(args.get("limit") or 8), 3), 15)
+
+                resolved_cat = (
+                    category
+                    if category in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}
+                    else search_intent.category
+                )
+                web_intent = ParsedIntent(
+                    raw_query=query,
+                    category=resolved_cat,
+                    keywords_vi=[query],
+                    gender=gender if gender in {"male", "female", "unisex"} else None,
+                    color=color,
+                    brand=tool_brand,
+                    price_min=search_intent.price_min,
+                    price_max=price_max,
+                    include_sources=search_intent.include_sources,
+                    exclude_sources=search_intent.exclude_sources,
+                )
+
+                web_tasks: list[tuple[str, Any]] = []
+                if self._gemini_web is not None and self._gemini_web.is_enabled:
+                    web_tasks.append(("gemini_web_search", self._gemini_web.search(web_intent, limit=limit)))
+                if self._tiki_live is not None and self._tiki_live.is_enabled:
+                    web_tasks.append(("tiki_live", self._tiki_live.search(web_intent, limit=limit)))
+                if self._brand_shops is not None and self._brand_shops.is_enabled:
+                    web_tasks.append((self._brand_shops.name, self._brand_shops.search(web_intent, limit=limit)))
+                if self._shopify_storefront is not None and self._shopify_storefront.is_enabled:
+                    web_tasks.append(
+                        (self._shopify_storefront.name, self._shopify_storefront.search(web_intent, limit=limit))
+                    )
+
+                found: list[Product] = []
+                if not web_tasks:
+                    obs = "Live web search connectors are not configured in this environment."
+                    count = 0
+                else:
+                    results = await asyncio.gather(*(coro for _, coro in web_tasks), return_exceptions=True)
+                    for (src_name, _), res in zip(web_tasks, results, strict=False):
+                        if isinstance(res, BaseException):
+                            env.failed_sources.append(src_name)
+                            continue
+                        for p in res:
+                            if not is_unrequested_intimate_or_swim(p.title, req.message):
+                                found.append(p)
+                    env.register_products(found, from_web=True)
+                    obs = _format_products_observation(found)
+                    count = len(found)
+
+            elif tool_name == "inspect_product":
+                pid = str(args.get("product_id") or "").strip()
+                prod = env.collected_products.get(pid)
+                if prod is None and pid:
+                    fetched = await self._repo.get_products_by_ids([pid])
+                    if fetched:
+                        prod = fetched[0]
+                        env.register_products([prod])
+                if prod is None:
+                    obs = f"Product '{pid}' not found."
+                    count = 0
+                else:
+                    obs = json.dumps(
+                        {
+                            "id": prod.id,
+                            "title": prod.title,
+                            "brand": prod.brand,
+                            "category": prod.category,
+                            "price": prod.price,
+                            "original_price": prod.original_price,
+                            "rating": prod.rating,
+                            "rating_count": prod.rating_count,
+                            "sold_count": prod.sold_count,
+                            "shop_name": prod.shop_name,
+                            "url": prod.effective_buy_url,
+                            "attributes": prod.attributes,
+                        },
+                        ensure_ascii=False,
+                    )
+                    count = 1
+
+            elif tool_name == "extract_product_url":
+                url = str(args.get("url") or "").strip()
+                if not self._extractor or not url:
+                    obs = "URL extractor unavailable or URL missing."
+                    count = 0
+                else:
+                    extracted = await self._extractor.extract_product(url)
+                    if extracted is None:
+                        obs = f"Could not extract product data from {url}."
+                        count = 0
+                    else:
+                        env.register_products([extracted], from_web=True)
+                        obs = _format_products_observation([extracted], max_items=1)
+                        count = 1
+
+            elif tool_name == "compose_outfit":
+                if not self._outfit_tools:
+                    obs = "Outfit composer unavailable."
+                    count = 0
+                else:
+                    raw_slots = args.get("slots") or ["tops", "bottoms"]
+                    slots = [
+                        str(s).strip().lower()
+                        for s in raw_slots
+                        if str(s).strip().lower() in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags"}
+                    ][:3] or ["tops", "bottoms"]
+                    occasion = str(args.get("occasion") or "casual").strip().lower()
+                    gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
+                    budget_max = int(args["budget_max"]) if args.get("budget_max") is not None else req.price_max
+
+                    slot_budget = int(budget_max * 0.75) if budget_max else None
+                    alt_resps = await asyncio.gather(
+                        *(
+                            self._outfit_tools.find_alternatives(
+                                FindAlternativesRequest(
+                                    slot=slot,
+                                    occasion=occasion,
+                                    gender=gender,
+                                    budget_max=slot_budget,
+                                    limit=5,
+                                )
+                            )
+                            for slot in slots
+                        ),
+                        return_exceptions=True,
+                    )
+                    candidate_slots: dict[str, list[Any]] = {}
+                    for slot, resp in zip(slots, alt_resps, strict=False):
+                        if isinstance(resp, BaseException):
+                            continue
+                        candidate_slots[slot] = resp.candidates
+                        for cand in resp.candidates:
+                            if cand.product is not None:
+                                c = cand.product
+                                env.register_products(
+                                    [
+                                        Product(
+                                            id=c.id,
+                                            source=c.source,
+                                            external_id=c.external_id,
+                                            title=c.title,
+                                            brand=c.brand,
+                                            category=c.category,
+                                            attributes=c.attributes,
+                                            price=c.price,
+                                            original_price=c.original_price,
+                                            rating=c.rating,
+                                            rating_count=c.rating_count,
+                                            sold_count=c.sold_count,
+                                            shop_name=c.shop_name,
+                                            shop_badge=c.shop_badge,
+                                            url=c.url,
+                                            affiliate_url=c.affiliate_url,
+                                            images=c.images,
+                                        )
+                                    ]
+                                )
+
+                    composed = self._outfit_tools.compose_outfits(
+                        ComposeOutfitsRequest(
+                            candidate_slots=candidate_slots,
+                            occasion=occasion,
+                            budget_max=budget_max,
+                            num_combos=3,
+                        )
+                    )
+                    if not composed.combos:
+                        obs = "No complete outfit combos fit within budget from DB alone. Try search_live_web."
+                        count = 0
+                    else:
+                        lines = [f"Composed {len(composed.combos)} outfit combos:"]
+                        for combo in composed.combos:
+                            item_desc = " + ".join(
+                                f"[{it.product_id}] {it.title} ({it.price:,}đ)" for it in combo.items
+                            )
+                            lines.append(
+                                f"- {combo.combo_id}: total={combo.total_new_price:,}đ | score={combo.harmony_score} | {item_desc}"
+                            )
+                        obs = "\n".join(lines)
+                        count = len(composed.combos)
+
+            elif tool_name == "query_db_structured":
+                category = str(args.get("category")).strip().lower() if args.get("category") else None
+                if category not in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}:
+                    category = None
+                gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
+                if gender not in {"male", "female", "unisex"}:
+                    gender = None
+                brand = str(args.get("brand")).strip() if args.get("brand") else None
+                color = str(args.get("color")).strip().lower() if args.get("color") else None
+                source = str(args.get("source")).strip().lower() if args.get("source") else None
+                sort_by = str(args.get("sort_by") or "sold_desc").strip().lower()
+                price_min = int(args["price_min"]) if args.get("price_min") is not None else req.price_min
+                price_max = int(args["price_max"]) if args.get("price_max") is not None else req.price_max
+                limit = min(max(int(args.get("limit") or 15), 5), 30)
+
+                if self._gemini_db is not None:
+                    items = await self._gemini_db.query_structured(
+                        category=category,
+                        brand=brand,
+                        gender=gender,
+                        color=color,
+                        source=source,
+                        price_min=price_min,
+                        price_max=price_max,
+                        sort_by=sort_by,
+                        limit=limit,
+                        raw_query=req.message,
+                    )
+                else:
+                    items = await self._repo.query_structured(
+                        category=category,
+                        brand=brand,
+                        gender=gender,
+                        color=color,
+                        price_min=price_min,
+                        price_max=price_max,
+                        sort_by=sort_by,
+                        limit=limit,
+                    )
+                    items = [p for p in items if not is_unrequested_intimate_or_swim(p.title, req.message)]
+                env.register_products(items)
+                obs = _format_products_observation(items)
+                count = len(items)
+
+            elif tool_name == "get_db_catalog_stats":
+                budget_max = int(args["budget_max"]) if args.get("budget_max") is not None else None
+                if self._gemini_db is not None:
+                    stats = await self._gemini_db.get_catalog_stats(budget_max=budget_max)
+                else:
+                    stats = await self._repo.get_catalog_stats(budget_max=budget_max)
+                obs = json.dumps(stats, ensure_ascii=False)
+                count = int(stats.get("total_products") or 0)
+
+            elif tool_name == "update_db_product":
+                pid = str(args.get("product_id") or "").strip()
+                attrs_patch = {
+                    k: args[k] for k in ("gender", "color", "material", "style", "fit") if args.get(k) is not None
+                }
+                cat = str(args["category"]).strip().lower() if args.get("category") else None
+                br = str(args["brand"]).strip() if args.get("brand") is not None else None
+                pr = int(args["price"]) if args.get("price") is not None else None
+                if not pid:
+                    obs = "product_id is required."
+                    count = 0
+                else:
+                    updater = self._gemini_db if self._gemini_db is not None else self._repo
+                    updated = await updater.update_product_fields(
+                        pid,
+                        category=cat,
+                        brand=br,
+                        price=pr,
+                        attributes_patch=attrs_patch or None,
+                    )
+                    if updated is None:
+                        obs = f"Product '{pid}' not found in database."
+                        count = 0
+                    else:
+                        env.register_products([updated])
+                        obs = f"Updated product '{pid}' successfully."
+                        count = 1
+
+            elif tool_name == "save_products_to_db":
+                pids = [str(x) for x in (args.get("product_ids") or []) if str(x) in env.collected_products]
+                to_save = [env.collected_products[pid] for pid in pids]
+                if not to_save:
+                    obs = "No matching product IDs to save."
+                    count = 0
+                elif self._gemini_db is not None:
+                    saved = await self._gemini_db.ingest_products(to_save)
+                    obs = f"Saved {saved} products with embeddings into database."
+                    count = saved
+                else:
+                    saved = await self._repo.upsert_products(to_save)
+                    obs = f"Saved {saved} products into database."
+                    count = saved
+            else:
+                obs = f"Unknown tool: {tool_name}"
+                count = 0
+        except Exception as exc:
+            logger.warning("Agent tool '%s' failed: %s", tool_name, exc)
+            err_msg = f"{type(exc).__name__}: {exc}"
+            obs = f"Tool error ({tool_name}): {err_msg}"
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            return AgentTraceStep(
+                step=step_num,
+                tool=tool_name,
+                arguments=args,
+                observation=obs,
+                result_count=0,
+                latency_ms=latency_ms,
+                error=err_msg,
+            )
+
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        return AgentTraceStep(
+            step=step_num,
+            tool=tool_name,
+            arguments=args,
+            observation=obs,
+            result_count=count,
+            latency_ms=latency_ms,
+        )
+
+    def _build_context_header(self, req: ChatStreamRequest) -> str:
+        ui_filters: list[str] = []
+        if req.chips:
+            ui_filters.append(f"chips={[c.value for c in req.chips]}")
+        if req.price_min is not None or req.price_max is not None:
+            ui_filters.append(f"budget={req.price_min or 0}..{req.price_max or 'unlimited'} VND")
+        if req.sources:
+            ui_filters.append(f"sources={[s.value for s in req.sources]}")
+        if req.profile:
+            ui_filters.append(f"profile={req.profile.model_dump(exclude_none=True)}")
+        if req.previous_intent:
+            ui_filters.append(f"previous_intent={json.dumps(req.previous_intent, ensure_ascii=False)}")
+        return f"[Context | ui_locale={req.locale} | {'; '.join(ui_filters) if ui_filters else 'no extra filters'}]"
+
+    def _build_step_prompt(self, env: AgentEnvironment, step_num: int) -> str:
+        req = env.request
+        history_lines = [f"{m.role.upper()}: {m.content[:300]}" for m in req.history[-6:]]
+        history_block = "\n".join(history_lines) if history_lines else "(empty)"
+
+        trace_blocks: list[str] = []
+        for t in env.trace:
+            trace_blocks.append(
+                f"[Step {t.step} Tool: {t.tool}({json.dumps(t.arguments, ensure_ascii=False)})]\n"
+                f"Observation:\n{t.observation}"
+            )
+        trace_text = "\n\n".join(trace_blocks) if trace_blocks else "(no tool calls yet)"
+
+        remaining = self._max_steps - step_num
+        step_note = (
+            "This is your FINAL step — you MUST return action='finish' or action='clarify'."
+            if remaining <= 0
+            else f"You have {remaining} step(s) left after this one."
+        )
+
+        return (
+            f"{self._build_context_header(req)}\n"
+            f"Recent conversation history:\n{history_block}\n\n"
+            f"Current user message: {req.message}\n\n"
+            f"Tool execution history this turn:\n{trace_text}\n\n"
+            f"{step_note}"
+        )
+
+    def _schedule_background_persist(self, products: list[Product]) -> None:
+        if not products or self._repo.name != "supabase":
+            return
+
+        async def _persist() -> None:
+            try:
+                if self._gemini_db is not None:
+                    await self._gemini_db.ingest_products(products[:10])
+                else:
+                    await self._repo.upsert_products(products[:10])
+            except Exception as exc:
+                logger.debug("Agent background persist skipped: %s", exc)
+
+        task = asyncio.create_task(_persist())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    def _build_cards_from_selection(
+        self,
+        env: AgentEnvironment,
+        selected_ids: list[str],
+        locale: str,
+    ) -> list[ProductCard]:
+        chosen: list[Product] = []
+        seen: set[str] = set()
+        for pid in selected_ids:
+            p = env.collected_products.get(pid)
+            if p is not None and p.id not in seen:
+                seen.add(p.id)
+                chosen.append(p)
+
+        if not chosen:
+            return []
+
+        base_intent = env.search_intent or ParsedIntent(raw_query=env.request.message, locale=locale)
+        chosen_cats = {p.category for p in chosen}
+        rank_intent = base_intent.model_copy(update={"category": None}) if len(chosen_cats) > 1 else base_intent
+        real_chosen = [p for p in chosen if not is_placeholder_product(p)]
+        if real_chosen:
+            chosen = real_chosen
+        cards: list[ProductCard] = []
+        for p in chosen:
+            ranked_one = self._ranking.rank([p], rank_intent, relevance_threshold=0.0001)
+            if ranked_one:
+                cards.extend(ranked_one)
+            if len(cards) >= env.request.limit:
+                break
+        if len(cards) >= 2:
+            cards, _ = group_and_compare_prices(cards)
+        return cards
+
+    async def _run_gemini_native_loop(
+        self,
+        env: AgentEnvironment,
+        t0: float,
+    ) -> AsyncGenerator[str, None]:
+        """Native Gemini API Function Calling loop (`google-genai` tools + Part.from_function_response)."""
+        from google.genai import types
+
+        assert self._gemini_provider is not None
+        client = self._gemini_provider._client
+        model = self._gemini_provider._model
+        req = env.request
+        locale_guess = _detect_locale(req.message, req.locale)
+        tool_bundle = _build_gemini_tool_declarations()
+
+        contents: list[Any] = []
+        for msg in req.history[-6:]:
+            role = "model" if msg.role == "assistant" else "user"
+            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg.content[:400])]))
+        contents.append(
+            types.Content(
+                role="user",
+                parts=[types.Part.from_text(text=f"{self._build_context_header(req)}\n{req.message}")],
+            )
+        )
+
+        final_reply = ""
+        for step_num in range(1, self._max_steps + 1):
+            elapsed = time.perf_counter() - t0
+            if elapsed >= self._total_timeout:
+                logger.warning("Gemini native agent loop reached timeout (%.1fs) at step %d", elapsed, step_num)
+                break
+
+            allow_tools = step_num < self._max_steps
+            thinking_cfg = None
+            if hasattr(types, "ThinkingConfig"):
+                try:
+                    if self._thinking_level in {"medium", "high"}:
+                        level_enum = getattr(types.ThinkingLevel, self._thinking_level.upper(), self._thinking_level)
+                        thinking_cfg = types.ThinkingConfig(thinking_level=level_enum)
+                    else:
+                        thinking_cfg = types.ThinkingConfig(thinking_budget=0)
+                except Exception:
+                    thinking_cfg = None
+            config = types.GenerateContentConfig(
+                system_instruction=GEMINI_NATIVE_AGENT_PROMPT,
+                tools=[tool_bundle] if allow_tools else None,
+                thinking_config=thinking_cfg,
+                temperature=0.2,
+            )
+
+            def _call_model(curr_contents=contents, curr_config=config):
+                nonlocal model
+                try:
+                    return client.models.generate_content(
+                        model=model,
+                        contents=curr_contents,
+                        config=curr_config,
+                    )
+                except Exception as exc:
+                    msg = str(exc)
+                    if ("404" in msg or "NOT_FOUND" in msg) and model != "gemini-2.5-flash":
+                        resp = client.models.generate_content(
+                            model="gemini-2.5-flash",
+                            contents=curr_contents,
+                            config=curr_config,
+                        )
+                        model = "gemini-2.5-flash"
+                        self._gemini_provider._model = "gemini-2.5-flash"
+                        return resp
+                    raise
+
+            response = await asyncio.wait_for(asyncio.to_thread(_call_model), timeout=12.0)
+            usage_meta = getattr(response, "usage_metadata", None)
+            env.add_usage(
+                TokenUsage(
+                    input_tokens=getattr(usage_meta, "prompt_token_count", 0) or 0,
+                    output_tokens=getattr(usage_meta, "candidates_token_count", 0) or 0,
+                    model=model,
+                )
+            )
+
+            fn_calls = list(getattr(response, "function_calls", None) or [])
+            if not fn_calls:
+                final_reply = str(getattr(response, "text", "") or "").strip()
+                break
+
+            # Preserve the model's function-call turn in contents
+            candidates = getattr(response, "candidates", None) or []
+            if candidates and getattr(candidates[0], "content", None) is not None:
+                contents.append(candidates[0].content)
+
+            calls_to_run = fn_calls[:3]
+            first_name = str(getattr(calls_to_run[0], "name", "") or "search_catalog_db")
+            yield _format_sse(
+                "status",
+                {
+                    "step": f"tool:{first_name}",
+                    "message": self._tool_status_label(first_name, locale_guess),
+                },
+            )
+
+            step_results = await asyncio.gather(
+                *(
+                    self._execute_tool(
+                        env,
+                        str(getattr(fc, "name", "") or ""),
+                        dict(getattr(fc, "args", None) or {}),
+                        step_num,
+                    )
+                    for fc in calls_to_run
+                )
+            )
+            env.trace.extend(step_results)
+
+            if env.clarify_request is not None:
+                break
+
+            # Fast exit when Gemini called `present_products` AND already wrote the final text reply in the same turn
+            if all(str(getattr(fc, "name", "")) == "present_products" for fc in calls_to_run):
+                inline_text = str(getattr(response, "text", "") or "").strip()
+                if inline_text:
+                    final_reply = inline_text
+                    break
+
+            response_parts = [
+                types.Part.from_function_response(
+                    name=res.tool,
+                    response={"result": res.observation, "count": res.result_count},
+                )
+                for res in step_results
+            ]
+            contents.append(types.Content(role="user", parts=response_parts))
+
+        # Store final reply on env via sentinel attribute for unified emission
+        env._final_reply = final_reply  # type: ignore[attr-defined]
+        env._final_locale = _detect_locale(final_reply or req.message, locale_guess)  # type: ignore[attr-defined]
+
+    async def _run_structured_loop(
+        self,
+        env: AgentEnvironment,
+        t0: float,
+    ) -> AsyncGenerator[str, None]:
+        """Provider-agnostic typed structured-output ReAct loop (for OpenAI, Ollama, or mocked LLM tests)."""
+        final_decision: AgentDecision | None = None
+        for step_num in range(1, self._max_steps + 1):
+            elapsed = time.perf_counter() - t0
+            if elapsed >= self._total_timeout:
+                logger.warning("Structured agent loop reached timeout (%.1fs) at step %d", elapsed, step_num)
+                break
+
+            prompt = self._build_step_prompt(env, step_num=step_num)
+            decision, usage = await self._llm.generate_structured(
+                prompt=prompt,
+                response_model=AgentDecision,
+                system_instruction=AGENT_STRUCTURED_PROMPT,
+                temperature=0.15,
+            )
+            env.add_usage(usage)
+
+            if decision is None:
+                if step_num == 1:
+                    raise RuntimeError("AgentRuntime received no LLM decision on step 1")
+                break
+
+            if decision.action == "clarify" and decision.clarify is not None:
+                env.clarify_request = decision.clarify
+                env._final_locale = decision.detected_locale  # type: ignore[attr-defined]
+                return
+
+            if decision.action == "finish" or not decision.tool_calls or step_num == self._max_steps:
+                final_decision = decision
+                break
+
+            calls = decision.tool_calls[:3]
+            first_tool = calls[0].tool
+            yield _format_sse(
+                "status",
+                {
+                    "step": f"tool:{first_tool}",
+                    "message": self._tool_status_label(first_tool, decision.detected_locale),
+                },
+            )
+            step_results = await asyncio.gather(
+                *(self._execute_tool(env, call.tool, call.to_arguments(), step_num) for call in calls)
+            )
+            env.trace.extend(step_results)
+
+        if final_decision is not None:
+            env.selected_product_ids = list(final_decision.selected_product_ids)
+            env._final_reply = final_decision.reply  # type: ignore[attr-defined]
+            env._final_locale = final_decision.detected_locale  # type: ignore[attr-defined]
+        else:
+            env._final_reply = ""  # type: ignore[attr-defined]
+            env._final_locale = _detect_locale(env.request.message, env.request.locale)  # type: ignore[attr-defined]
+
+    async def run_stream(
+        self,
+        req: ChatStreamRequest,
+        trace_id: str,
+    ) -> AsyncGenerator[str, None]:
+        """
+        Execute the multi-step agent loop (native Gemini Function Calling when GeminiProvider is active,
+        else typed structured-output loop) and stream SSE events.
+        """
+        t0 = time.perf_counter()
+        intent = self._intent_parser.parse_deterministic(req.message, req.locale, req.previous_intent, req.profile)
+        brand = await self._intent_parser.resolve_brand(req.message, intent)
+        lower_bounds = [value for value in (intent.price_min, req.price_min) if value is not None]
+        upper_bounds = [value for value in (intent.price_max, req.price_max) if value is not None]
+        intent = intent.model_copy(
+            update={
+                "price_min": max(lower_bounds, default=None),
+                "price_max": min(upper_bounds, default=None),
+                "chips": list(dict.fromkeys([*intent.chips, *req.chips])),
+                "include_sources": list(req.sources or intent.include_sources),
+                "brand": brand,
+            }
+        )
+        env = AgentEnvironment(request=req, search_intent=intent)
+
+        yield _format_sse(
+            "status",
+            {
+                "step": "agent_thinking",
+                "message": "Thinking & planning next action..."
+                if req.locale == "en"
+                else "Đang suy nghĩ và lên kế hoạch xử lý...",
+            },
+        )
+
+        if self.uses_native_gemini_fc:
+            async for status_ev in self._run_gemini_native_loop(env, t0=t0):
+                yield status_ev
+        else:
+            async for status_ev in self._run_structured_loop(env, t0=t0):
+                yield status_ev
+
+        locale = str(getattr(env, "_final_locale", _detect_locale(req.message, req.locale)))
+
+        if env.clarify_request is not None:
+            intent_payload = ParsedIntent(
+                raw_query=req.message,
+                locale=locale,
+                needs_clarification=True,
+                clarify=env.clarify_request,
+            )
+            yield _format_sse("intent", intent_payload.model_dump(mode="json"))
+            yield _format_sse("clarify", env.clarify_request.model_dump(mode="json"))
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            yield _format_sse(
+                "done",
+                {
+                    "trace_id": trace_id,
+                    "latency_ms": latency_ms,
+                    "estimated_cost_vnd": env.total_usage.estimated_cost_vnd(),
+                    "total_found": 0,
+                    "needs_clarification": True,
+                    "agent_steps": len(env.trace),
+                },
+            )
+            return
+
+        selected_ids = list(env.selected_product_ids)
+        # If the agent searched tools and found items but forgot to call `present_products`, show top collected items.
+        search_tools_used = any(
+            t.tool
+            in {
+                "search_catalog_db",
+                "query_db_structured",
+                "search_live_web",
+                "compose_outfit",
+                "extract_product_url",
+            }
+            for t in env.trace
+        )
+        if not selected_ids and search_tools_used and env.collected_products:
+            selected_ids = list(env.collected_products)
+
+        cards = self._build_cards_from_selection(env, selected_ids, locale=locale)
+        if not cards and search_tools_used and len(selected_ids) < len(env.collected_products):
+            cards = self._build_cards_from_selection(env, list(env.collected_products), locale=locale)
+        is_conversational = not env.trace and not cards
+
+        if env.discovered_web_products:
+            self._schedule_background_persist(env.discovered_web_products)
+
+        reply_text = str(getattr(env, "_final_reply", "") or "").strip()
+        inferred_cat = cards[0].category if cards and len({c.category for c in cards}) == 1 else None
+        intent_out = intent.model_copy(
+            update={
+                "locale": locale,
+                "category": inferred_cat or intent.category,
+                "is_conversational": is_conversational,
+                "conversational_reply": reply_text if is_conversational else None,
+                "needs_clarification": False,
+                "clarify": None,
+            }
+        )
+        yield _format_sse("intent", intent_out.model_dump(mode="json"))
+
+        if cards:
+            yield _format_sse(
+                "products",
+                {
+                    "items": [c.model_dump(mode="json") for c in cards],
+                    "total": len(cards),
+                    "relaxed_constraints": [],
+                    "failed_sources": list(dict.fromkeys(env.failed_sources)),
+                },
+            )
+
+        if not reply_text:
+            if cards:
+                reply_text = (
+                    f"Mình đã tìm được {len(cards)} lựa chọn phù hợp nhất cho bạn bên dưới."
+                    if locale == "vi"
+                    else f"Here are {len(cards)} matching options I found for you below."
+                )
+            else:
+                reply_text = (
+                    "Mình chưa tìm thấy sản phẩm phù hợp. Bạn thử cho mình thêm thông tin về loại đồ hoặc tầm giá nhé!"
+                    if locale == "vi"
+                    else "I couldn't find matching products yet. Tell me the item type or budget and I'll check again!"
+                )
+
+        words = reply_text.split(" ")
+        chunk_size = 6
+        for idx in range(0, len(words), chunk_size):
+            piece = " ".join(words[idx : idx + chunk_size])
+            if idx + chunk_size < len(words):
+                piece += " "
+            yield _format_sse("token", {"text": piece})
+
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        total_cost = env.total_usage.estimated_cost_vnd()
+        failed_sources = list(dict.fromkeys(env.failed_sources))
+        telemetry = {
+            "trace_id": trace_id,
+            "query": req.message,
+            "locale": locale,
+            "pipeline_mode": "gemini_native_fc" if self.uses_native_gemini_fc else "structured_agent",
+            "llm_provider": self._llm.name,
+            "gemini_model": getattr(self._gemini_provider, "_model", None),
+            "thinking_level": self._thinking_level if self.uses_native_gemini_fc else None,
+            "fallback_reason": None,
+            "latency_ms": latency_ms,
+            "result_count": len(cards),
+            "collected_count": len(env.collected_products),
+            "selected_product_ids": selected_ids,
+            "failed_sources": failed_sources,
+            "input_tokens": env.total_usage.input_tokens,
+            "output_tokens": env.total_usage.output_tokens,
+            "estimated_cost_vnd": total_cost,
+            "steps": [
+                {
+                    "step": s.step,
+                    "stage": f"tool:{s.tool}",
+                    "args": s.arguments,
+                    "result_count": s.result_count,
+                    "latency_ms": s.latency_ms,
+                    "error": s.error,
+                }
+                for s in env.trace
+            ],
+        }
+        self._obs.record_trace(telemetry)
+        await self._obs.log_search(
+            trace_id=trace_id,
+            query=req.message,
+            latency_ms=latency_ms,
+            estimated_cost_vnd=total_cost,
+            result_count=len(cards),
+            failed_sources=failed_sources,
+            user_id=req.user_id,
+            telemetry=telemetry,
+        )
+
+        yield _format_sse("telemetry", telemetry)
+        yield _format_sse(
+            "done",
+            {
+                "trace_id": trace_id,
+                "latency_ms": latency_ms,
+                "estimated_cost_vnd": total_cost,
+                "total_found": len(cards),
+                "needs_clarification": False,
+                "agent_steps": len(env.trace),
+                "telemetry": telemetry,
+            },
+        )

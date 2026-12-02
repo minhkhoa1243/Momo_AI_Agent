@@ -8,7 +8,15 @@ from typing import Any
 import httpx
 
 from app.connectors.base import BaseConnector
-from app.connectors.normalizers import infer_category, infer_color, infer_gender, infer_material, infer_style
+from app.connectors.normalizers import (
+    classify_fashion_title,
+    infer_category,
+    infer_color,
+    infer_gender,
+    infer_material,
+    infer_style,
+)
+from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
@@ -37,6 +45,7 @@ DEFAULT_VN_LOCAL_BRANDS: list[LocalBrandConfig] = [
         "Levents", "https://levents.asia", "haravan", "/collections/all/products.json", "unisex", "street"
     ),
     LocalBrandConfig("Hades", "https://hades.vn", "haravan", "/collections/all/products.json", "unisex", "street"),
+    LocalBrandConfig("Devotus", "https://devotus.vn", "haravan", "/collections/all/products.json", "unisex", "street"),
     LocalBrandConfig("SWE", "https://swe.vn", "haravan", "/collections/all/products.json", "unisex", "street"),
     LocalBrandConfig("NowSaigon", "https://nowsaigon.com", "sapo", "/products.json", "unisex", "street"),
     LocalBrandConfig("Davies", "https://davies.vn", "sapo", "/products.json", "unisex", "street"),
@@ -85,23 +94,38 @@ class ShopifyHaravanConnector(BaseConnector):
     name = "local_brand_json"
     source = ProductSource.LOCAL_BRAND
 
-    def __init__(self, brands: list[LocalBrandConfig] | None = None, timeout_seconds: float = 8.0):
+    def __init__(
+        self, brands: list[LocalBrandConfig] | None = None, timeout_seconds: float = 8.0, enabled_live: bool = False
+    ):
         self._brands = brands or DEFAULT_VN_LOCAL_BRANDS
+        self._by_name = {normalize_vi(brand.brand_name): brand for brand in self._brands}
         self._timeout = timeout_seconds
+        self._enabled_live = enabled_live
 
     @property
     def is_enabled(self) -> bool:
-        # Used primarily in offline cloud sync jobs (sync_catalog.py) rather than real-time search
-        return False
+        return self._enabled_live
 
     async def search(self, intent: ParsedIntent, limit: int = 20) -> list[Product]:
-        return []
+        if not self._enabled_live or not intent.brand:
+            return []
+        if self.source in intent.exclude_sources or (
+            intent.include_sources and self.source not in intent.include_sources
+        ):
+            return []
+        storefront = self._by_name.get(normalize_vi(intent.brand))
+        if not storefront:
+            return []
+        products = await self.sync_brand(storefront, limit=100, in_stock_only=True)
+        return [product for product in products if not intent.category or product.category == intent.category][:limit]
 
     def normalize_json_products(
         self,
         brand: LocalBrandConfig,
         payload: dict[str, Any],
         limit: int = 50,
+        *,
+        in_stock_only: bool = False,
     ) -> list[Product]:
         """Pure transformation function supporting Haravan, Shopify, and Sapo/Bizweb JSON schemas."""
         raw_products = payload.get("products") or []
@@ -115,7 +139,12 @@ class ShopifyHaravanConnector(BaseConnector):
             if not ext_id or not title:
                 continue
 
-            variants = item.get("variants") or []
+            variants = [v for v in (item.get("variants") or []) if isinstance(v, dict)]
+            if in_stock_only:
+                available = [v for v in variants if v.get("available") is not False]
+                if item.get("available") is False or (variants and not available):
+                    continue
+                variants = available
             prices = [parse_shopify_or_haravan_price(v.get("price")) for v in variants if isinstance(v, dict)]
             prices = [p for p in prices if p > 0]
             if prices:
@@ -165,7 +194,9 @@ class ShopifyHaravanConnector(BaseConnector):
             product_type = str(item.get("product_type") or "")
             context_text = f"{title} {product_type} {' '.join(str(t) for t in tags)}"
 
-            category = infer_category(f"{title} {product_type}")
+            category = classify_fashion_title(title) if in_stock_only else infer_category(f"{title} {product_type}")
+            if not category:
+                continue
             gender = infer_gender(context_text, default=brand.default_gender)
             color = infer_color(context_text)
             style = infer_style(context_text, default=brand.default_style)
@@ -205,7 +236,9 @@ class ShopifyHaravanConnector(BaseConnector):
             )
         return results
 
-    async def sync_brand(self, brand: LocalBrandConfig, limit: int = 50) -> list[Product]:
+    async def sync_brand(
+        self, brand: LocalBrandConfig, limit: int = 50, *, in_stock_only: bool = False
+    ) -> list[Product]:
         url = f"{brand.base_url.rstrip('/')}{brand.collection_path}"
         headers = {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
@@ -216,8 +249,10 @@ class ShopifyHaravanConnector(BaseConnector):
                 resp = await client.get(url, params={"limit": min(limit, 100)}, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
-            return self.normalize_json_products(brand, data, limit=limit)
+            return self.normalize_json_products(brand, data, limit=limit, in_stock_only=in_stock_only)
         except Exception as exc:
+            if in_stock_only:
+                raise
             logger.warning("Failed syncing local brand %s (%s): %s", brand.brand_name, url, exc)
             return []
 

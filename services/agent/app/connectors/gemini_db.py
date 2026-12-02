@@ -39,6 +39,16 @@ _CANONICAL_CATEGORIES: frozenset[str] = frozenset(
 )
 
 
+_PLACEHOLDER_IMAGE_HOSTS: tuple[str, ...] = ("placehold.co", "via.placeholder.com", "dummyimage.com")
+
+
+def is_placeholder_product(product: Product) -> bool:
+    """Return True if a product only has synthetic demo placeholder images (e.g. placehold.co)."""
+    if not product.images:
+        return True
+    return all(any(host in str(img).lower() for host in _PLACEHOLDER_IMAGE_HOSTS) for img in product.images)
+
+
 def is_unrequested_intimate_or_swim(title: str, query: str) -> bool:
     """Return True if a product is swimwear/underwear that the user did not ask for."""
     norm_title = f" {re.sub(r'[^a-z0-9]+', ' ', normalize_vi(title)).strip()} "
@@ -232,6 +242,20 @@ class GeminiDatabaseConnector(BaseConnector):
                 return True
         return False
 
+    @staticmethod
+    def _needs_llm_query_expansion(intent: ParsedIntent) -> bool:
+        """
+        Skip expensive multi-second LLM `plan_queries` & `filter_and_rerank` roundtrips when the
+        request is already a structured category/slot lookup (e.g. Outfit Shuffle, `< >` slot rotate,
+        or clear single-category search), keeping DB retrieval < 120ms!
+        """
+        if intent.category:
+            # Structured category/slot query already knows exact category & filters
+            return False
+        words = intent.raw_query.strip().split()
+        # Only invoke LLM query expansion on open-ended multi-word styling/concept prompts without a category
+        return len(words) >= 3
+
     async def search(self, intent: ParsedIntent, limit: int = 80) -> list[Product]:
         base_terms = list(dict.fromkeys([*intent.keywords_vi, *intent.keywords_en]))
         if not base_terms and not intent.category and intent.raw_query.strip():
@@ -239,7 +263,8 @@ class GeminiDatabaseConnector(BaseConnector):
         if intent.brand:
             base_terms.append(intent.brand)
 
-        plan = await self.plan_queries(intent) if self.is_enabled else None
+        use_llm_planner = self.is_enabled and self._needs_llm_query_expansion(intent)
+        plan = await self.plan_queries(intent) if use_llm_planner else None
 
         embed_input = (plan.semantic_query if plan and plan.semantic_query.strip() else "") or intent.raw_query.strip()
         if not embed_input and base_terms:
@@ -263,6 +288,13 @@ class GeminiDatabaseConnector(BaseConnector):
 
         per_call_limit = max(20, limit // max(len(sub_calls), 1))
 
+        from app.connectors.context_enrichment import OCCASION_FORBIDDEN_SUBCATEGORIES, canonical_occasion
+
+        occ = canonical_occasion(intent.occasion)
+        excl_subcats = list(intent.exclude_subcategories)
+        if occ and not base_terms:
+            excl_subcats.extend(OCCASION_FORBIDDEN_SUBCATEGORIES.get(occ, ()))
+
         async def _run_sub_query(terms: list[str], cat: str | None) -> list[Product]:
             return await self._repo.search_products(
                 query_terms=terms,
@@ -273,6 +305,13 @@ class GeminiDatabaseConnector(BaseConnector):
                 price_max=intent.price_max,
                 query_embedding=query_embedding,
                 limit=per_call_limit,
+                brand=intent.brand,
+                gender=intent.gender,
+                occasions=[occ] if occ else None,
+                climate=intent.climate,
+                style=intent.style,
+                exclude_subcategories=excl_subcats or None,
+                require_studio_ready=intent.require_studio_ready or intent.forbid_multipack,
             )
 
         batches = await asyncio.gather(*(_run_sub_query(t, c) for t, c in sub_calls), return_exceptions=True)
@@ -284,6 +323,8 @@ class GeminiDatabaseConnector(BaseConnector):
                 logger.debug("Gemini DB sub-query failed: %s", batch)
                 continue
             for prod in batch:
+                if self._repo.name == "supabase" and is_placeholder_product(prod):
+                    continue
                 if is_unrequested_intimate_or_swim(prod.title, intent.raw_query):
                     continue
                 if self._matches_exclude_terms(prod.title, exclude_terms):
@@ -293,38 +334,31 @@ class GeminiDatabaseConnector(BaseConnector):
                     deduped[prod.id] = prod
 
         candidates = list(deduped.values())
-        if self.is_enabled and candidates:
+        if use_llm_planner and candidates:
             candidates = await self.filter_and_rerank(intent, candidates)
 
         return candidates[:limit]
 
     async def ingest_products(self, products: list[Product], generate_embeddings: bool = True) -> int:
         """
-        Enrich newly discovered products (e.g. from GeminiWebSearchConnector) with text embeddings
-        and upsert them directly into Supabase/SQLite.
+        Enrich newly discovered products with Gemini batch context tags + contextual text embeddings
+        and upsert them incrementally into Supabase/SQLite.
         """
         if not products:
             return 0
+        from app.connectors.context_enrichment import (
+            build_contextual_embedding_text,
+            enrich_products_with_gemini_batch,
+        )
 
-        enriched: list[Product] = []
-        sem = asyncio.Semaphore(4)
+        tagged = await enrich_products_with_gemini_batch(products, self._llm)
+        sem = asyncio.Semaphore(6)
 
         async def _prepare(p: Product) -> Product:
             if not generate_embeddings or p.text_embedding or self._llm.name == "local-heuristic":
                 return p
             async with sem:
-                text = " ".join(
-                    part
-                    for part in (
-                        p.title,
-                        p.brand or "",
-                        p.category,
-                        str(p.attributes.get("color") or ""),
-                        str(p.attributes.get("style") or ""),
-                        str(p.attributes.get("material") or ""),
-                    )
-                    if part
-                ).strip()
+                text = build_contextual_embedding_text(p)
                 try:
                     vec = await asyncio.wait_for(self._llm.embed_text(text), timeout=2.5)
                     if vec:
@@ -333,5 +367,69 @@ class GeminiDatabaseConnector(BaseConnector):
                     logger.debug("Embedding enrichment skipped for %s: %s", p.id, exc)
                 return p
 
-        enriched = list(await asyncio.gather(*(_prepare(p) for p in products)))
+        enriched = list(await asyncio.gather(*(_prepare(p) for p in tagged)))
         return await self._repo.upsert_products(enriched)
+
+    async def query_structured(
+        self,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        gender: str | None = None,
+        color: str | None = None,
+        source: str | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        sort_by: str = "sold_desc",
+        limit: int = 20,
+        raw_query: str = "",
+    ) -> list[Product]:
+        """Execute a direct structured filter & sort query against Supabase/SQLite."""
+        from app.schemas.product import ProductSource
+
+        parsed_source: ProductSource | None = None
+        if source:
+            try:
+                parsed_source = ProductSource(source.strip().lower())
+            except ValueError:
+                parsed_source = None
+
+        items = await self._repo.query_structured(
+            category=category,
+            brand=brand,
+            gender=gender,
+            color=color,
+            source=parsed_source,
+            price_min=price_min,
+            price_max=price_max,
+            sort_by=sort_by,
+            limit=limit,
+        )
+        return [
+            p
+            for p in items
+            if not (self._repo.name == "supabase" and is_placeholder_product(p))
+            and not is_unrequested_intimate_or_swim(p.title, raw_query)
+        ]
+
+    async def get_catalog_stats(self, budget_max: int | None = None) -> dict[str, object]:
+        """Return live catalog inventory summary (counts, price ranges, top brands)."""
+        return await self._repo.get_catalog_stats(budget_max=budget_max)
+
+    async def update_product_fields(
+        self,
+        product_id: str,
+        *,
+        category: str | None = None,
+        brand: str | None = None,
+        price: int | None = None,
+        attributes_patch: dict[str, object] | None = None,
+    ) -> Product | None:
+        """Update metadata/attributes for an existing product in Supabase/SQLite."""
+        return await self._repo.update_product_fields(
+            product_id,
+            category=category,
+            brand=brand,
+            price=price,
+            attributes_patch=attributes_patch,
+        )

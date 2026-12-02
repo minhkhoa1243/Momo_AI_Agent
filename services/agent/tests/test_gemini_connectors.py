@@ -241,3 +241,81 @@ def test_container_wiring_offline_vs_gemini_enabled(tmp_path):
     online_names = [c.name for c in online_container.connectors]
     assert "gemini_db" in online_names
     assert any(c.name == "gemini_web_search" for c in online_container.search_engine._fallback_connectors)
+
+
+@pytest.mark.asyncio
+async def test_agentic_extractor_gemini_url_context_native():
+    from app.connectors.agentic_extractor import AgenticWebExtractor, _LLMExtractedSchema
+    from app.providers.llm import GeminiProvider
+
+    seen_configs: list[object] = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            seen_configs.append(kwargs["config"])
+            return SimpleNamespace(
+                parsed=_LLMExtractedSchema(
+                    title="Áo Khoác Bomber Gió Nam Coolmate",
+                    brand="Coolmate",
+                    category="outerwear",
+                    price=449000,
+                    shop_name="Coolmate Official",
+                    color="olive",
+                    material="polyester",
+                    gender="male",
+                    sizes=["M", "L", "XL"],
+                ),
+                text="",
+            )
+
+    fake_gemini = GeminiProvider.__new__(GeminiProvider)
+    fake_gemini._client = SimpleNamespace(models=FakeModels())
+    fake_gemini._model = "gemini-3.5-flash-lite"
+
+    extractor = AgenticWebExtractor(llm=fake_gemini, enable_crawl4ai=False)
+    extracted = await extractor.extract_via_gemini_url_context("https://example.test/coolmate-bomber")
+    assert extracted is not None
+    assert extracted.extraction_engine == "gemini_url_context"
+    assert extracted.price == 449000
+    assert extracted.brand == "Coolmate"
+    assert seen_configs and getattr(seen_configs[0], "tools", None) is not None
+
+
+@pytest.mark.asyncio
+async def test_gemini_db_structured_query_stats_and_update(tmp_path):
+    repo = LocalSQLiteCatalogRepo(tmp_path / "db_ops.db")
+    p_male_top = _make_product("m-top", "Áo Thun Polo Nam Basic", "tops", 115000, "Coolmate")
+    p_male_top.attributes = {"gender": "male", "color": "white"}
+    p_male_top.sold_count = 500
+    p_female_bot = _make_product("f-bot", "Quần Tây Nữ Công Sở", "bottoms", 139000, "Routine")
+    p_female_bot.attributes = {"gender": "female", "color": "black"}
+    p_female_bot.sold_count = 120
+    p_male_bot = _make_product("m-bot", "Quần Short Kaki Nam", "bottoms", 85000, "Coolmate")
+    p_male_bot.attributes = {"gender": "male", "color": "beige"}
+    p_male_bot.sold_count = 300
+    await repo.upsert_products([p_male_top, p_female_bot, p_male_bot])
+
+    llm = FakeGeminiLLM()
+    db_conn = GeminiDatabaseConnector(repo=repo, llm=llm, enabled=True)
+
+    male_bottoms = await db_conn.query_structured(
+        category="bottoms", gender="male", price_max=150000, sort_by="price_asc"
+    )
+    assert [p.id for p in male_bottoms] == ["local_brand:m-bot"]
+
+    stats = await db_conn.get_catalog_stats(budget_max=120000)
+    assert stats["total_products"] == 3
+    assert stats["within_budget_count"] == 2
+    assert stats["by_category"]["tops"]["count"] == 1
+    assert stats["by_category"]["bottoms"]["min_price"] == 85000
+
+    updated = await db_conn.update_product_fields(
+        "local_brand:m-bot",
+        price=79000,
+        attributes_patch={"material": "khaki", "style": "casual"},
+    )
+    assert updated is not None
+    assert updated.price == 79000
+    assert updated.attributes["material"] == "khaki"
+    refetched = await repo.get_product("local_brand:m-bot")
+    assert refetched is not None and refetched.price == 79000

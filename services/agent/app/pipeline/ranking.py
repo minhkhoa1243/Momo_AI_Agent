@@ -4,6 +4,7 @@ import math
 import re
 from datetime import UTC, datetime
 
+from app.connectors.context_enrichment import check_context_compatibility, infer_subcategory
 from app.connectors.normalizers import classify_fashion_title, has_shorts_phrase
 from app.providers.database import normalize_vi
 from app.schemas.intent import ChipType, ParsedIntent
@@ -13,6 +14,21 @@ from app.schemas.product import Product, ProductCard
 BAYESIAN_C = 20.0
 BAYESIAN_M = 4.5
 RELEVANCE_THRESHOLD = 0.35
+
+
+def cover_product_sources(cards: list[ProductCard], limit: int) -> list[ProductCard]:
+    """Give each source with a relevant offer a chance in the first page."""
+    seen = set()
+    first, remaining = [], []
+    for card in cards:
+        sources = {card.source, *(offer.source for offer in card.other_offers or [])}
+        if sources - seen:
+            first.append(card)
+            seen.update(sources)
+        else:
+            remaining.append(card)
+    return [*first, *remaining][:limit]
+
 
 # Color keyword synonyms so Vietnamese product titles match canonical English colors (B + C)
 COLOR_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -55,6 +71,9 @@ SUBTYPE_TOKENS = {
     "midi",
     "sneaker",
     "sneakers",
+    "trainer",
+    "trainers",
+    "giay the thao",
     "loafer",
     "boots",
     "boot",
@@ -65,11 +84,11 @@ SUBTYPE_TOKENS = {
     "mu",
 }
 
+_SNEAKER_TERMS = ("sneaker", "sneakers", "trainer", "trainers", "giay the thao")
 _SUBTYPE_EQUIV: dict[str, tuple[str, ...]] = {
     "jean": ("jean", "jeans", "denim"),
     "jeans": ("jean", "jeans", "denim"),
-    "sneaker": ("sneaker", "sneakers", "the thao", "running"),
-    "sneakers": ("sneaker", "sneakers", "the thao", "running"),
+    **{term: (*_SNEAKER_TERMS, "the thao", "running") for term in _SNEAKER_TERMS},
     "boot": ("boot", "boots"),
     "boots": ("boot", "boots"),
     "thun": ("thun", "phong", "tee", "tees", "t shirt", "tshirt"),
@@ -229,7 +248,8 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         return 0.0
 
     # Hard brand gate when explicitly requested
-    if intent.brand and normalize_vi(intent.brand) not in full_blob:
+    brand_match = bool(intent.brand and _pad_tokens(intent.brand) in _pad_tokens(brand_norm or title_norm))
+    if intent.brand and not brand_match:
         return 0.0
 
     # Hard excluded-color gate (e.g. 'không phải màu đen')
@@ -256,16 +276,38 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         if not matches_any:
             return 0.0
 
+    # Explicit subcategory exclusion & wearing context gate (occasion, climate, multipack)
+    if intent.exclude_subcategories:
+        prod_subcat = str(
+            product.attributes.get("subcategory") or infer_subcategory(product.title, product.category)
+        ).lower()
+        if prod_subcat in {s.lower() for s in intent.exclude_subcategories}:
+            return 0.0
+
+    ctx_ok, ctx_bonus = check_context_compatibility(
+        product,
+        occasion=None if required_subtypes else intent.occasion,
+        climate=None if required_subtypes else intent.climate,
+        forbid_multipack=intent.forbid_multipack or intent.require_studio_ready,
+    )
+    if not ctx_ok:
+        return 0.0
+
     score = 0.35 if (intent.category and product.category.lower() == intent.category.lower()) else 0.15
+    score += ctx_bonus
 
     # Keyword matching on title + attributes
     keywords = [normalize_vi(k) for k in [*intent.keywords_vi, *intent.keywords_en] if k and len(k.strip()) >= 2]
     if keywords:
-        token_set = {tok for kw in keywords for tok in kw.split() if len(tok) >= 2}
-        # Remove generic category/modifier words that are already gated by intent.category
-        specific_tokens = [t for t in token_set if t not in _CATEGORY_GENERIC_TOKENS]
+        token_set = {tok for kw in keywords for tok in kw.replace("giay the thao", "sneaker").split() if len(tok) >= 2}
+        generic = _CATEGORY_GENERIC_TOKENS | {"brand", "local", "thuong", "hieu", "thoi", "trang"}
+        generic |= set(_pad_tokens(intent.brand or "").split())
+        specific_tokens = [t for t in token_set if t not in generic]
         if specific_tokens:
-            matched = sum(1 for t in specific_tokens if any(syn in full_blob for syn in _TOKEN_SYNONYMS.get(t, (t,))))
+            matched = sum(
+                any(f" {alias} " in padded_blob for alias in _SUBTYPE_EQUIV.get(t, _TOKEN_SYNONYMS.get(t, (t,))))
+                for t in specific_tokens
+            )
             ratio = matched / len(specific_tokens)
             score += 0.45 * ratio
             # Penalize heavily if zero specific item tokens match — UNLESS vector search found a strong semantic match
@@ -301,7 +343,7 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     if intent.material and normalize_vi(intent.material) in full_blob:
         score += 0.06
 
-    if intent.brand and normalize_vi(intent.brand) in full_blob:
+    if brand_match:
         score += 0.08
 
     return max(0.0, min(1.0, round(score, 4)))

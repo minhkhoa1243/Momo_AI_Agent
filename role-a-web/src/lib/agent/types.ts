@@ -26,6 +26,7 @@ export interface ViewerProfile {
 export interface ChatRequest {
   conversationId: string | null;
   messages: ChatTurn[]; // lượt mới nhất ở cuối
+  imageData?: string;
   previousIntent?: Intent | null;
   chips: Chip[];
   filters?: Filters;

@@ -121,19 +121,67 @@ async def run_sync(
         collected.extend(apify_items)
         logger.info("Loaded %d items from Apify Shopee dataset.", len(apify_items))
 
-    # Compute 768-dim text embeddings with the configured backend (EMBEDDING_PROVIDER, default = chat provider).
-    # Query-time embeddings use the same `llm.embed_text`, so catalog and query vectors share one space.
-    # Supabase pgvector and local SQLite both store the vectors for hybrid retrieval.
+    # 1. Enrich with canonical context taxonomy + batched Gemini Flash tags (only untagged items)
+    from app.connectors.context_enrichment import (
+        build_contextual_embedding_text,
+        compute_product_content_hash,
+        enrich_products_with_gemini_batch,
+    )
+
+    existing_products = await repo.get_products_by_ids([p.id for p in collected[:500]]) if collected else []
+    existing_by_id = {p.id: p for p in existing_products}
+    merged_collected: list[Product] = []
+    for p in collected:
+        prev = existing_by_id.get(p.id)
+        curr_hash = compute_product_content_hash(p)
+        if prev is not None and prev.attributes.get("content_hash") == curr_hash:
+            # Incremental sync: content unchanged -> reuse existing Gemini tags, cutouts & 768d vector!
+            preserved_attrs = {**prev.attributes, **p.attributes, "content_hash": curr_hash}
+            for keep in (
+                "cutout_url",
+                "render_as_pair",
+                "studio_ready",
+                "gemini_context_tagged",
+                "occasions",
+                "climate",
+                "formality_level",
+                "subcategory",
+            ):
+                if keep in prev.attributes:
+                    preserved_attrs[keep] = prev.attributes[keep]
+            merged_collected.append(
+                p.model_copy(
+                    update={
+                        "attributes": preserved_attrs,
+                        "text_embedding": p.text_embedding or prev.text_embedding,
+                        "image_embedding": p.image_embedding or prev.image_embedding,
+                    }
+                )
+            )
+        else:
+            merged_collected.append(p)
+
+    collected = await enrich_products_with_gemini_batch(merged_collected, llm)
+
+    # 2. Compute 768-dim contextual embeddings in parallel only for new/changed products
     if repo.name in {"supabase", "sqlite"} and llm.embedding_backend is not None:
-        for p in collected:
-            if p.text_embedding is None:
-                p.text_embedding = await llm.embed_text(f"{p.title} {p.brand or ''} {p.category}")
-                if p.text_embedding is None:
-                    logger.warning(
-                        "Embedding backend '%s' returned no vector; skipping embeddings for the rest of this sync.",
-                        llm.embedding_backend,
-                    )
-                    break
+        sem = asyncio.Semaphore(8)
+        embed_failed = False
+
+        async def _embed_if_needed(prod: Product) -> Product:
+            nonlocal embed_failed
+            if prod.text_embedding is not None or embed_failed:
+                return prod
+            async with sem:
+                if embed_failed:
+                    return prod
+                vec = await llm.embed_text(build_contextual_embedding_text(prod))
+                if vec is None:
+                    embed_failed = True
+                    return prod
+                return prod.model_copy(update={"text_embedding": vec})
+
+        collected = list(await asyncio.gather(*(_embed_if_needed(p) for p in collected)))
 
     upserted = await repo.upsert_products(collected)
     total = await repo.count_products()

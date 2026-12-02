@@ -279,3 +279,21 @@ def test_supabase_guest_user_id_coerced_and_telemetry_never_breaks_stream():
     obs = ObservabilityService(Settings(_env_file=None), _FailingRepo())  # type: ignore[arg-type]
     # Must not raise
     asyncio.run(obs.log_search("t1", "áo khoác", 120, 1, 5, [], user_id="guest:123"))
+
+
+def test_conversational_and_profanity_messages_skip_product_search():
+    parser = IntentParser(llm=LocalHeuristicProvider())
+    prev = {"category": "outerwear", "gender": "male", "keywords_vi": ["áo khoác"]}
+
+    for msg, expected_locale in [
+        ("Ok k", "vi"),
+        ("Má mày", "vi"),
+        ("cảm ơn bạn", "vi"),
+        ("hello", "en"),
+    ]:
+        intent = parser.parse_deterministic(msg, locale="en", previous_intent=prev)
+        assert intent.is_conversational is True, f"'{msg}' should be conversational"
+        assert intent.locale == expected_locale, f"'{msg}' locale mismatch"
+        assert intent.category is None
+        assert intent.needs_clarification is False
+        assert intent.conversational_reply

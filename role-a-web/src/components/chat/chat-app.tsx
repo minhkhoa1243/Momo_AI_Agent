@@ -10,7 +10,7 @@ import { ArrowUpRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { HistorySidebar } from "@/components/history/sidebar";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -90,6 +90,19 @@ export function ChatApp() {
   );
 
   const chat = useAgentChat({ isUser, locale, onConversationCreated });
+  const messagesViewport = useRef<HTMLElement>(null);
+  const followReply = useRef(true);
+  const firstMessage = chat.messages[0]?.id;
+  const viewportFirstMessage = useRef(firstMessage);
+  const latestMessage = chat.messages.at(-1);
+  useLayoutEffect(() => {
+    if (viewportFirstMessage.current !== firstMessage) {
+      viewportFirstMessage.current = firstMessage;
+      followReply.current = true;
+    }
+    const viewport = messagesViewport.current;
+    if (viewport && followReply.current) viewport.scrollTop = viewport.scrollHeight;
+  }, [firstMessage, latestMessage?.id, latestMessage?.content.length, latestMessage?.parts.length, chat.phase]);
   const health = useAgentHealth();
   const { load } = chat;
 
@@ -195,9 +208,10 @@ export function ChatApp() {
     if (id === chat.conversationId) newChat();
   }
 
-  async function send(text: string) {
-    setSearchFreq(recordSearchFrequency(text));
-    await chat.send(text, { chips });
+  async function send(text: string, imageData?: string) {
+    followReply.current = true;
+    if (!imageData) setSearchFreq(recordSearchFrequency(text));
+    await chat.send(text, { chips, imageData });
     refreshHistory();
   }
 
@@ -208,6 +222,16 @@ export function ChatApp() {
     const target = [...chat.messages].reverse().find((m) => m.role === "assistant" && m.parts.some((p) => p.type === "products"));
     const part = target?.parts.find((p): p is ProductsPart => p.type === "products");
     if (!target || !part || chat.phase === "streaming") return;
+    if (part.imageBased) {
+      const mode = next.at(-1);
+      const items = [...part.items];
+      if (mode === "cheapest") items.sort((a, b) => a.price - b.price);
+      if (mode === "premium") items.sort((a, b) => b.price - a.price);
+      if (mode === "top_rated") items.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+      if (mode === "best_selling") items.sort((a, b) => (b.sold_count ?? 0) - (a.sold_count ?? 0));
+      chat.replaceProducts(target.id, { ...part, items });
+      return;
+    }
     setReorderingId(target.id);
     try {
       const res = await api<SearchResponse>("/api/search", {
@@ -277,7 +301,7 @@ export function ChatApp() {
         onTogglePin={(id, pinned) => void mutate(id, { pinned })}
         onDelete={(id) => void remove(id)}
       />
-      <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden lg:rounded-[28px]">
+      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:rounded-[28px]">
         {/* Hình nền theme hội thoại: phủ mờ để vẫn thấy nền boutique phía sau */}
         <div className="pointer-events-none absolute inset-0 opacity-55 transition-[background] duration-700" style={{ background: "var(--chat-wallpaper)" }} aria-hidden />
         <div className="relative flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
@@ -308,7 +332,11 @@ export function ChatApp() {
             <ThemePicker value={chatTheme} onChange={onTheme} />
           </div>
         </div>
-        <main className="scroll-thin relative flex-1 overflow-y-auto">
+        <main ref={messagesViewport} className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
+          onScroll={(event) => {
+            const viewport = event.currentTarget;
+            followReply.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 64;
+          }}>
           {chat.messages.length === 0 ? (
             <EmptyState suggestions={suggestions} onPick={(s) => void send(s)} />
           ) : (
@@ -336,7 +364,7 @@ export function ChatApp() {
           {debug && <DebugPanel events={chat.events} requestId={chat.requestId} />}
         </main>
         {!isUser && info && chat.messages.length > 0 && <p className="relative px-4 pb-1 text-center text-[11px] text-muted-foreground">{t("guestNotice")}</p>}
-        <Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s) => void send(s)} onStop={chat.stop} streaming={chat.phase === "streaming"} />
+        <Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s, image) => void send(s, image)} onStop={chat.stop} streaming={chat.phase === "streaming"} />
       </section>
       {/* Kết quả đã hiện trong khung chat → cột phải dành cho outfit mẫu của Style Studio */}
       {hasResults && (

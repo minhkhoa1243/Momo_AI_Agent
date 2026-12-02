@@ -1,18 +1,54 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from html import unescape
 from typing import Any
 
 import httpx
 
 from app.connectors.base import BaseConnector
 from app.connectors.normalizers import infer_category, infer_color, infer_gender, infer_material, infer_style
+from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
 logger = logging.getLogger(__name__)
+
+_FNOS_PRODUCT = re.compile(r'<li class="wc-block-product post-(\d+)([^"]*)"[^>]*>(.*?)</li>', re.DOTALL)
+_FNOS_TITLE = re.compile(
+    r'<h3[^>]*class="wp-block-post-title[^"]*"[^>]*>\s*<a href="(https://fnos\.vn/san-pham/[^"]+)"[^>]*>([^<]+)</a>'
+)
+_FNOS_PRICE = re.compile(
+    r'<bdi>\s*([\d.]+)(?:&nbsp;|\s)*<span class="woocommerce-Price-currencySymbol">(?:&#8363;|₫)</span>\s*</bdi>'
+)
+_FNOS_IMAGE = re.compile(r'<img\b[^>]*\bsrc="(https://fnos\.vn/wp-content/[^"]+)"')
+
+
+def _fnos_shop_items(html: str) -> list[dict[str, Any]]:
+    items = []
+    for product_id, classes, card in _FNOS_PRODUCT.findall(html):
+        if "instock" not in classes.split() or "purchasable" not in classes.split():
+            continue
+        title = _FNOS_TITLE.search(card)
+        sale = re.search(r"<ins\b[^>]*>(.*?)</ins>", card, re.DOTALL)
+        price = _FNOS_PRICE.findall(sale[1] if sale else card)
+        if not title or len(price) != 1:
+            continue
+        image = _FNOS_IMAGE.search(card)
+        items.append(
+            {
+                "id": product_id,
+                "name": title[2],
+                "permalink": title[1],
+                "prices": {"price": price[0].replace(".", ""), "currency_code": "VND"},
+                "images": [{"src": image[1]}] if image else [],
+            }
+        )
+    return items
 
 
 @dataclass(frozen=True)
@@ -25,6 +61,7 @@ class WooCommerceStoreConfig:
 
 # Live-verified Vietnamese WooCommerce Store API (`/wp-json/wc/store/v1/products`, zero auth required).
 DEFAULT_VN_WOOCOMMERCE_STORES: list[WooCommerceStoreConfig] = [
+    WooCommerceStoreConfig("FNOS", "https://fnos.vn", default_style="street"),
     WooCommerceStoreConfig("LaForce", "https://laforce.vn", default_gender="male", default_style="formal"),
     WooCommerceStoreConfig("Gento", "https://gento.vn", default_gender="male", default_style="smart_casual"),
 ]
@@ -56,7 +93,7 @@ class WooCommerceStoreConnector(BaseConnector):
     ):
         self._stores = stores or DEFAULT_VN_WOOCOMMERCE_STORES
         self._enabled_live = enabled_live
-        self._timeout = timeout_seconds
+        self.timeout_seconds = timeout_seconds
 
     @property
     def is_enabled(self) -> bool:
@@ -73,14 +110,17 @@ class WooCommerceStoreConnector(BaseConnector):
         slug_brand = store.brand_name.lower().replace(" ", "-")
 
         for raw in items[:limit]:
+            if raw.get("is_in_stock") is False or raw.get("is_purchasable") is False:
+                continue
             ext_id = str(raw.get("id") or raw.get("slug") or "")
-            title = (raw.get("name") or "").strip()
+            title = unescape(raw.get("name") or "").strip()
             if not ext_id or not title:
                 continue
 
             prices = raw.get("prices") or {}
-            price = _parse_wc_price(prices, "sale_price") or _parse_wc_price(prices, "price")
-            if price <= 0:
+            currency = str(prices.get("currency_code") or "VND").upper()
+            price = _parse_wc_price(prices, "price")
+            if price <= 0 or currency != "VND":
                 continue
             reg = _parse_wc_price(prices, "regular_price")
             original_price = reg if reg > price else None
@@ -108,7 +148,7 @@ class WooCommerceStoreConnector(BaseConnector):
                     },
                     price=price,
                     original_price=original_price,
-                    currency=str(prices.get("currency_code") or "VND"),
+                    currency=currency,
                     rating=float(raw["average_rating"])
                     if raw.get("average_rating") and float(raw["average_rating"]) > 0
                     else None,
@@ -133,15 +173,32 @@ class WooCommerceStoreConnector(BaseConnector):
         params: dict[str, Any] = {"per_page": min(limit, 50)}
         if search_query:
             params["search"] = search_query
+        if store.brand_name == "FNOS":
+            params.update(
+                per_page=min(limit, 20),
+                _fields="id,name,permalink,prices,images,categories,is_in_stock,is_purchasable,average_rating,review_count",
+            )
         headers = {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
             "Accept": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=True) as client:
-                resp = await client.get(url, params=params, headers=headers)
-                resp.raise_for_status()
-                data = resp.json()
+            async with httpx.AsyncClient(timeout=self.timeout_seconds, follow_redirects=True) as client:
+                if store.brand_name == "FNOS":
+                    try:
+                        resp = await client.get(url, params=params, headers=headers, timeout=self.timeout_seconds / 2)
+                        resp.raise_for_status()
+                        data = resp.json()
+                    except (httpx.HTTPError, ValueError):
+                        data = []
+                    if not data or not isinstance(data, list):
+                        page = await client.get(f"{store.base_url}/shop/", timeout=self.timeout_seconds / 2)
+                        page.raise_for_status()
+                        data = _fnos_shop_items(page.text)
+                else:
+                    resp = await client.get(url, params=params, headers=headers)
+                    resp.raise_for_status()
+                    data = resp.json()
             if not isinstance(data, list):
                 return []
             return self.normalize_products(store, data, limit=limit)
@@ -162,8 +219,21 @@ class WooCommerceStoreConnector(BaseConnector):
             return []
         if ProductSource.LOCAL_BRAND in intent.exclude_sources:
             return []
+        stores = [
+            store
+            for store in self._stores
+            if not intent.brand or normalize_vi(store.brand_name) == normalize_vi(intent.brand)
+        ]
         kw = " ".join(intent.keywords_vi[:2]) or intent.raw_query
-        collected: list[Product] = []
-        for store in self._stores:
-            collected.extend(await self.sync_store(store, limit=min(limit, 10), search_query=kw))
-        return collected[:limit]
+        groups = await asyncio.gather(
+            *(
+                self.sync_store(store, limit=min(30, max(12, limit)), search_query=None if intent.brand else kw)
+                for store in stores
+            )
+        )
+        return [
+            product
+            for products in groups
+            for product in products
+            if not intent.category or product.category == intent.category
+        ][:limit]

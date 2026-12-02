@@ -34,7 +34,8 @@ def create_app(
         # Keep explicit Settings(...) overrides isolated in tests (avoid leaking ambient env keys)
         effective_gemini_key = cfg.gemini_api_key if cfg.uses_gemini else ""
         effective_openai_key = cfg.openai_api_key if cfg.uses_openai else ""
-        o_cfg = get_outfit_settings().model_copy(
+        base_o_cfg = get_outfit_settings()
+        o_cfg = base_o_cfg.model_copy(
             update={
                 "gemini_api_key": effective_gemini_key,
                 "gemini_model": cfg.gemini_model,
@@ -43,8 +44,13 @@ def create_app(
                 "openai_model": cfg.openai_model,
                 "supabase_url": cfg.supabase_url,
                 "supabase_service_role_key": cfg.supabase_service_role_key,
+                "storage_provider": base_o_cfg.storage_provider if cfg.uses_supabase else "local",
                 "upstash_redis_rest_url": cfg.upstash_redis_rest_url,
                 "upstash_redis_rest_token": cfg.upstash_redis_rest_token,
+                "job_store": base_o_cfg.job_store if cfg.uses_upstash else "memory",
+                "local_data_dir": base_o_cfg.local_data_dir
+                if cfg.uses_supabase
+                else (cfg.resolved_sqlite_path.parent / "outfit"),
             }
         )
     else:

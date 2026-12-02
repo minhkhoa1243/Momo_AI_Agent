@@ -33,6 +33,10 @@ export class MockAgentClient implements AgentClient {
     const t0 = Date.now();
     const last = req.messages.at(-1)?.content ?? "";
     const en = req.locale === "en";
+    if (req.imageData) {
+      yield { type: "error", code: "IMAGE_SEARCH_UNAVAILABLE", message: en ? "Photo search needs the live assistant." : "Tìm bằng ảnh cần kết nối trợ lý thật.", retryable: false };
+      return;
+    }
     if (last.includes("#loi")) {
       yield { type: "error", code: "MOCK_ERROR", message: "Lỗi giả lập để kiểm thử giao diện", retryable: true };
       return;

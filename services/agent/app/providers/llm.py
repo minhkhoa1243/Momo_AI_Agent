@@ -7,6 +7,8 @@ import logging
 import re
 import time
 from abc import ABC, abstractmethod
+from collections import OrderedDict
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -70,6 +72,21 @@ class LLMProvider(ABC):
         temperature: float = 0.3,
     ) -> tuple[str | None, TokenUsage]:
         """Return plain generated text + token usage."""
+
+    async def generate_text_stream(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> AsyncGenerator[str, None]:
+        """Stream text chunks as they arrive (falls back to single generate_text call)."""
+        text, _ = await self.generate_text(
+            prompt,
+            system_instruction=system_instruction,
+            temperature=temperature,
+        )
+        if text:
+            yield text
 
     async def generate_vision_structured(
         self,
@@ -309,6 +326,37 @@ class GeminiProvider(LLMProvider):
         self._model = model
         self._embedding_model = embedding_model
         self._embedding_dimensions = embedding_dimensions
+        self._embed_cache: OrderedDict[str, list[float]] = OrderedDict()
+        self._embed_cache_max = 256
+
+    def _generate_sync_with_fallback(self, contents: Any, config: Any) -> Any:
+        try:
+            return self._client.models.generate_content(
+                model=self._model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            msg = str(exc)
+            if ("404" in msg or "NOT_FOUND" in msg) and self._model != "gemini-2.5-flash":
+                resp = self._client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=contents,
+                    config=config,
+                )
+                logger.info("Auto-healed Gemini model '%s' -> 'gemini-2.5-flash'", self._model)
+                self._model = "gemini-2.5-flash"
+                return resp
+            raise
+
+    @staticmethod
+    def _zero_thinking_cfg(types_mod: Any) -> Any:
+        if hasattr(types_mod, "ThinkingConfig"):
+            try:
+                return types_mod.ThinkingConfig(thinking_budget=0)
+            except Exception:
+                return None
+        return None
 
     async def generate_structured(
         self,
@@ -325,12 +373,9 @@ class GeminiProvider(LLMProvider):
                 response_mime_type="application/json",
                 response_schema=response_model,
                 temperature=temperature,
+                thinking_config=self._zero_thinking_cfg(types),
             )
-            return self._client.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config=config,
-            )
+            return self._generate_sync_with_fallback(prompt, config)
 
         try:
             response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=15.0)
@@ -361,19 +406,22 @@ class GeminiProvider(LLMProvider):
         from google.genai import types
 
         def _call():
-            parts: list[Any] = [types.Part.from_bytes(data=img, mime_type="image/png") for img in images]
+            parts: list[Any] = [
+                types.Part.from_bytes(
+                    data=img,
+                    mime_type="image/jpeg" if img[:3] == b"\xff\xd8\xff" else "image/png",
+                )
+                for img in images
+            ]
             parts.append(prompt)
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction or None,
                 response_mime_type="application/json",
                 response_schema=response_model,
                 temperature=temperature,
+                thinking_config=self._zero_thinking_cfg(types),
             )
-            return self._client.models.generate_content(
-                model=self._model,
-                contents=parts,
-                config=config,
-            )
+            return self._generate_sync_with_fallback(parts, config)
 
         try:
             response = await asyncio.to_thread(_call)
@@ -405,12 +453,9 @@ class GeminiProvider(LLMProvider):
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction or None,
                 temperature=temperature,
+                thinking_config=self._zero_thinking_cfg(types),
             )
-            return self._client.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config=config,
-            )
+            return self._generate_sync_with_fallback(prompt, config)
 
         try:
             response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=15.0)
@@ -425,7 +470,53 @@ class GeminiProvider(LLMProvider):
             logger.warning("Gemini text generation failed, falling back: %s", exc)
             return None, TokenUsage(model=self._model)
 
+    async def generate_text_stream(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> AsyncGenerator[str, None]:
+        """True low-TTFT token streaming from Google AI Studio (`client.aio.models.generate_content_stream`)."""
+        from google.genai import types
+
+        thinking_cfg = None
+        if hasattr(types, "ThinkingConfig"):
+            try:
+                thinking_cfg = types.ThinkingConfig(thinking_budget=0)
+            except Exception:
+                thinking_cfg = None
+
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction or None,
+            temperature=temperature,
+            thinking_config=thinking_cfg,
+        )
+        try:
+            stream = await self._client.aio.models.generate_content_stream(
+                model=self._model,
+                contents=prompt,
+                config=config,
+            )
+            async for chunk in stream:
+                piece = getattr(chunk, "text", None)
+                if piece:
+                    yield piece
+            return
+        except Exception as exc:
+            logger.debug("Gemini async stream fell back to generate_text: %s", exc)
+            text, _ = await self.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
+            if text:
+                yield text
+
     async def embed_text(self, text: str) -> list[float] | None:
+        norm_key = " ".join((text or "").lower().split())[:400]
+        if not norm_key:
+            return None
+        cached = self._embed_cache.get(norm_key)
+        if cached is not None:
+            self._embed_cache.move_to_end(norm_key)
+            return list(cached)
+
         from google.genai import types
 
         def _call():
@@ -439,7 +530,11 @@ class GeminiProvider(LLMProvider):
             response = await asyncio.wait_for(asyncio.to_thread(_call), timeout=3.5)
             embeddings = getattr(response, "embeddings", None)
             if embeddings and len(embeddings) > 0:
-                return list(embeddings[0].values)
+                vec = list(embeddings[0].values)
+                self._embed_cache[norm_key] = vec
+                if len(self._embed_cache) > self._embed_cache_max:
+                    self._embed_cache.popitem(last=False)
+                return list(vec)
             return None
         except Exception as exc:
             logger.warning("Gemini embedding failed: %s", exc)
@@ -702,6 +797,24 @@ class HybridLLMRouter(LLMProvider):
             return res, usage
         return await self.cloud.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
 
+    async def generate_text_stream(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> AsyncGenerator[str, None]:
+        emitted = False
+        async for chunk in self.local.generate_text_stream(
+            prompt, system_instruction=system_instruction, temperature=temperature
+        ):
+            emitted = True
+            yield chunk
+        if not emitted and self.cloud is not None:
+            async for chunk in self.cloud.generate_text_stream(
+                prompt, system_instruction=system_instruction, temperature=temperature
+            ):
+                yield chunk
+
     async def embed_text(self, text: str) -> list[float] | None:
         if self.cloud is not None:
             vec = await self.cloud.embed_text(text)
@@ -758,6 +871,17 @@ class EmbeddingOverrideProvider(LLMProvider):
         temperature: float = 0.3,
     ) -> tuple[str | None, TokenUsage]:
         return await self.chat.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
+
+    async def generate_text_stream(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> AsyncGenerator[str, None]:
+        async for chunk in self.chat.generate_text_stream(
+            prompt, system_instruction=system_instruction, temperature=temperature
+        ):
+            yield chunk
 
     async def embed_text(self, text: str) -> list[float] | None:
         if self.embedder is None:
@@ -884,6 +1008,27 @@ class FallbackCloudLLMRouter(LLMProvider):
                 return res, usage
             self._trip_primary()
         return await self.fallback.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
+
+    async def generate_text_stream(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> AsyncGenerator[str, None]:
+        if self._primary_healthy():
+            emitted = False
+            async for chunk in self.primary.generate_text_stream(
+                prompt, system_instruction=system_instruction, temperature=temperature
+            ):
+                emitted = True
+                yield chunk
+            if emitted:
+                return
+            self._trip_primary()
+        async for chunk in self.fallback.generate_text_stream(
+            prompt, system_instruction=system_instruction, temperature=temperature
+        ):
+            yield chunk
 
     async def embed_text(self, text: str) -> list[float] | None:
         if self._primary_healthy():

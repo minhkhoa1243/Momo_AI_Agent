@@ -50,6 +50,7 @@ export class HttpAgentClient implements AgentClient {
       conversation_id: req.conversationId,
       user_id: req.userId,
       message: last?.content ?? "",
+      image_data: req.imageData,
       history: req.messages.slice(0, -1),
       previous_intent: req.previousIntent ?? null,
       chips: req.chips,
@@ -167,16 +168,24 @@ export class HttpOutfitClient implements OutfitClient {
   async call(call: OutfitCall, signal: AbortSignal): Promise<OutfitResult> {
     const url = new URL(call.endpoint.path, this.baseUrl + "/");
     if (call.query) url.search = call.query.toString();
-    const res = await fetch(url, {
-      method: call.endpoint.method,
-      headers: headers(this.apiKey, call.requestId, "bff"),
-      body: call.endpoint.method === "POST" ? JSON.stringify(call.body ?? {}) : undefined,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
-      redirect: "error",
-      cache: "no-store",
-    });
-    const text = await res.text();
-    return { status: res.status, body: parseJson(text) ?? { detail: text.slice(0, 500) } };
+    const overall = AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]);
+    const body = call.endpoint.method === "POST" ? JSON.stringify(call.body ?? {}) : undefined;
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(url, {
+        method: call.endpoint.method,
+        headers: headers(this.apiKey, call.requestId, "bff"),
+        body,
+        signal: overall,
+        redirect: "error",
+        cache: "no-store",
+      });
+      if (call.endpoint.name !== "compose" || !WAKING_STATUSES.has(res.status) || overall.aborted) {
+        const text = await res.text();
+        return { status: res.status, body: parseJson(text) ?? { detail: text.slice(0, 500) } };
+      }
+      await res.body?.cancel().catch(() => undefined);
+      if (!(await sleep(Math.min(1000 * 2 ** attempt, 8000), overall))) throw overall.reason;
+    }
   }
 
   health() {

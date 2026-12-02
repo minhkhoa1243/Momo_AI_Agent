@@ -43,9 +43,11 @@ class Settings(BaseSettings):
     browser_max_steps: int = 12
     browser_timeout_ms: int = 20000
 
-    # Gemini API (google-genai)
+    # Gemini API (google-genai — Google AI Studio primary model)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = "gemini-2.5-flash"
+    # Thinking level for agentic reasoning (none | minimal | low | medium | high); none/minimal keeps <1s latency
+    gemini_thinking_level: str = "none"
     # Review #5: text-embedding-004 is deprecated; use gemini-embedding-001 with MRL 768 dims.
     gemini_embedding_model: str = "gemini-embedding-001"
     gemini_embedding_dimensions: int = 768
@@ -86,6 +88,11 @@ class Settings(BaseSettings):
     enable_gemini_db_connector: bool = True
     enable_gemini_web_search: bool = True
     gemini_web_search_timeout_seconds: float = 8.0
+    enable_agent_runtime: bool = True
+    agent_max_steps: int = 4
+    agent_timeout_seconds: float = 22.0
+    enable_live_shopify: bool | None = None
+    enable_live_local_brands: bool | None = None
     serper_api_key: str = ""
     apify_api_token: str = ""
 

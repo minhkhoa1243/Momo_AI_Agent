@@ -40,12 +40,24 @@ class ParsedIntent(BaseModel):
     fit: str | None = None
     size: str | None = None
     occasion: str | None = None
+    climate: str | None = Field(default=None, description="hot, mild, cold, or all_season")
+    exclude_subcategories: list[str] = Field(default_factory=list)
+    forbid_multipack: bool = False
+    require_studio_ready: bool = False
     price_min: int | None = Field(default=None, ge=0)
     price_max: int | None = Field(default=None, ge=0)
     chips: list[ChipType] = Field(default_factory=list)
     include_sources: list[ProductSource] = Field(default_factory=list)
     exclude_sources: list[ProductSource] = Field(default_factory=list)
     is_refinement: bool = False
+    is_conversational: bool = Field(
+        default=False,
+        description="True when the message is smalltalk, greeting, acknowledgement, profanity, or not a shopping search",
+    )
+    conversational_reply: str | None = Field(
+        default=None,
+        description="Short natural reply when is_conversational=True (skips product search)",
+    )
     assumptions: list[str] = Field(default_factory=list)
     needs_clarification: bool = False
     clarify: ClarifyQuestion | None = None

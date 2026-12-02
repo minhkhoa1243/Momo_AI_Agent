@@ -67,24 +67,23 @@ class HttpImageLoader:
         try:
             current = await validate_public_http_url(url)
             client = self._http()
-            r: httpx.Response | None = None
             for _ in range(MAX_REDIRECTS + 1):
-                r = await client.get(current)
-                if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
-                    current = await validate_public_http_url(urljoin(current, r.headers["location"]))
-                    continue
-                r.raise_for_status()
-                break
-            else:
-                raise ImageLoadError(f"Quá nhiều redirect khi tải ảnh (>{MAX_REDIRECTS})")
+                async with client.stream("GET", current) as r:
+                    if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                        current = await validate_public_http_url(urljoin(current, r.headers["location"]))
+                        continue
+                    r.raise_for_status()
+                    data = bytearray()
+                    async for chunk in r.aiter_bytes():
+                        if len(data) + len(chunk) > MAX_BYTES:
+                            raise ImageLoadError("Ảnh quá 10 MB")
+                        data.extend(chunk)
+                    return bytes(data)
+            raise ImageLoadError(f"Quá nhiều redirect khi tải ảnh (>{MAX_REDIRECTS})")
         except UnsafeURLError as e:
             raise ImageLoadError(f"URL ảnh bị chặn (SSRF): {e}") from e
         except httpx.HTTPError as e:
             raise ImageLoadError(f"Tải ảnh lỗi: {e}") from e
-        assert r is not None
-        if len(r.content) > MAX_BYTES:
-            raise ImageLoadError("Ảnh quá 10 MB")
-        return r.content
 
     async def load(self, url: str) -> Image.Image:
         return self._decode(await self.load_bytes(url))
@@ -97,6 +96,8 @@ class HttpImageLoader:
     def _decode(data: bytes) -> Image.Image:
         try:
             img = Image.open(io.BytesIO(data))
+            if img.width * img.height > 25_000_000:
+                raise ImageLoadError("Ảnh vượt quá kích thước cho phép")
             img = ImageOps.exif_transpose(img)  # ảnh chụp điện thoại hay bị xoay
             img.load()
         except Exception as e:

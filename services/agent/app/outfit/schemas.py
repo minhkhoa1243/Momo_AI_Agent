@@ -86,9 +86,15 @@ class DecomposeResponse(BaseModel):
 
 class CandidateQuery(BaseModel):
     category: Category
+    keyword: str | None = None
     gender: Gender | None = None
     style: Style | None = None
     color: str | None = None
+    occasion: str | None = None
+    climate: str | None = None
+    forbid_multipack: bool = False
+    require_studio_ready: bool = False
+    fast_mode: bool = False
     price_max: int | None = None
     exclude_ids: list[str] = Field(default_factory=list)
     limit: int = 12
@@ -98,6 +104,7 @@ class CandidateQuery(BaseModel):
 class ComposeConstraints(BaseModel):
     budget: int | None = Field(default=None, description="Ngân sách VNĐ cho phần phải mua thêm")
     occasion: Occasion | None = None
+    climate: str | None = None
     prefer_wardrobe: bool = False
 
 
@@ -107,6 +114,16 @@ class ComposeRequest(BaseModel):
     gender: Gender | None = None
     num_combos: int = Field(default=3, ge=1, le=4)
     seed: int | None = Field(default=None, description="Đổi seed = 'Shuffle lại'")
+    style_query: str | None = Field(default=None, max_length=200)
+    locale: Literal["vi", "en"] = "vi"
+    include_flatlay: bool = Field(
+        default=True,
+        description="Set False from interactive Style Studio Shuffle to skip server-side Pillow flatlay upload",
+    )
+    fast_mode: bool = Field(
+        default=False,
+        description="Set True from interactive Style Studio Shuffle for sub-second Gemini/archetype planning & DB search",
+    )
 
 
 class ComboItem(BaseModel):
@@ -159,11 +176,27 @@ class Combo(BaseModel):
         return sum(item.product.price for item in self.items if item.product and not item.locked and not item.owned)
 
 
+class OutfitReference(BaseModel):
+    title: str
+    url: str
+
+
+class OutfitPhotoReference(OutfitReference):
+    image_url: str
+    provider: Literal["google_images", "editorial"]
+    query: str
+
+
 class ComposeResponse(BaseModel):
     combos: list[Combo]
     relaxed_constraints: list[str] = Field(default_factory=list)
+    unavailable_slot_ids: list[str] = Field(default_factory=list)
     latency_ms: float
     trace: list[TraceStep] | None = None
+    references: list[OutfitReference] = Field(default_factory=list)
+    reference_status: Literal["used", "unavailable"] | None = None
+    style_summary: str | None = None
+    reference_photo: OutfitPhotoReference | None = None
 
 
 # ---------- Hình nhân ----------

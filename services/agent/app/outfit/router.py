@@ -48,16 +48,33 @@ ALLOWED_UPLOAD = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
 class ProductCutoutRequest(BaseModel):
     image_url: HttpUrl
+    candidate_urls: list[HttpUrl] = []
+    slot: str | None = None
+    title: str | None = None
+    product_id: str | None = None
 
 
 class ProductCutoutResponse(BaseModel):
     image_url: str | None
+    render_as_pair: bool | None = None
+    quality: str | None = None
 
 
 @router.post("/outfit/product-cutout", response_model=ProductCutoutResponse)
 async def product_cutout(req: ProductCutoutRequest, c: OutfitContainer = Depends(get_container)):
     try:
-        return ProductCutoutResponse(image_url=await c.product_cutout.run(str(req.image_url)))
+        outcome = await c.product_cutout.run_smart(
+            str(req.image_url),
+            candidate_urls=[str(u) for u in req.candidate_urls],
+            slot=req.slot,
+            title=req.title,
+            product_id=req.product_id,
+        )
+        return ProductCutoutResponse(
+            image_url=outcome.image_url,
+            render_as_pair=outcome.render_as_pair,
+            quality=outcome.quality,
+        )
     except ImageLoadError as e:
         raise HTTPException(422, "Không đọc được ảnh sản phẩm.") from e
 

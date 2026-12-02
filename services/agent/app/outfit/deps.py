@@ -28,6 +28,7 @@ from .providers.vision import build_vision
 from .render_service import RenderService
 from .schemas import Mannequin
 from .studio_generation import StudioGeneration
+from .style_inspiration import StyleInspiration
 
 log = logging.getLogger("outfit")
 
@@ -114,8 +115,25 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
         search=search,
         catalog=catalog,
         decompose=DecomposeService(build_vision(s), loader, storage, bg, s),
-        product_cutout=ProductCutoutService(loader, storage, bg),
-        compose=ComposeService(search, flatlay, store, s),
+        product_cutout=ProductCutoutService(
+            loader,
+            storage,
+            bg,
+            llm=b_container.llm if b_container is not None else None,
+            settings=s,
+            repo=b_container.repo if b_container is not None else None,
+        ),
+        compose=ComposeService(
+            search,
+            flatlay,
+            store,
+            s,
+            StyleInspiration(
+                b_container.llm if b_container is not None else None,
+                b_container.settings.serper_api_key if b_container is not None else "",
+                image_loader=loader,
+            ),
+        ),
         render=RenderService(
             build_render_chain(s),
             loader,

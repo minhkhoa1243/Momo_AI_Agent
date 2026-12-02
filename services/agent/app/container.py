@@ -18,10 +18,14 @@ from app.connectors import (
     TikiPublicConnector,
     WooCommerceStoreConnector,
 )
+from app.connectors.rvb_store import RVBStoreConnector
+from app.connectors.shopify_haravan import ShopifyHaravanConnector
+from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.harness import HarnessStore, MomoHarness2Engine
 from app.pipeline import (
     AgentOrchestrator,
     IntentParser,
+    MomoAgentRuntime,
     OutfitToolsService,
     ParallelSearchEngine,
     RankingEngine,
@@ -65,9 +69,14 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     obs = ObservabilityService(cfg, repo)
 
     is_cloud_runtime = cfg.app_env.lower() in {"production", "cloud"}
-    # When running in production/cloud without Supabase, automatically enable live Tiki search
-    # so users still get real products, real images, and real links instead of placeholder SQLite demo cards.
+    # Only scrape 16+ external Haravan/Sapo stores live on the critical path when explicitly enabled,
+    # or when cloud is running without an indexed Supabase catalog; otherwise keep them as fast fallback!
     auto_live_tiki = cfg.enable_live_tiki or (is_cloud_runtime and repo.name != "supabase")
+    brand_shops_enabled = (
+        cfg.enable_live_local_brands
+        if cfg.enable_live_local_brands is not None
+        else (is_cloud_runtime and repo.name != "supabase")
+    )
 
     gemini_db = GeminiDatabaseConnector(
         repo=repo,
@@ -88,13 +97,16 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     primary_db_connector: BaseConnector = (
         gemini_db if gemini_db.is_enabled else IndexedCatalogConnector(repo=repo, llm=llm)
     )
+    brand_shops = ShopifyHaravanConnector(enabled_live=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds)
     connectors: list[BaseConnector] = [
         primary_db_connector,
+        brand_shops,
         TikiPublicConnector(enabled=auto_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
         WooCommerceStoreConnector(
-            enabled_live=cfg.enable_live_woocommerce,
-            timeout_seconds=cfg.source_timeout_seconds,
+            enabled_live=cfg.enable_live_woocommerce or brand_shops_enabled,
+            timeout_seconds=max(cfg.source_timeout_seconds, 8.0),
         ),
+        RVBStoreConnector(enabled=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds),
         SerperShoppingConnector(
             api_key=cfg.serper_api_key,
             timeout_seconds=cfg.source_timeout_seconds,
@@ -106,6 +118,12 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         fallback_connectors.append(TikiPublicConnector(enabled=True, timeout_seconds=cfg.source_timeout_seconds))
     if gemini_web.is_enabled:
         fallback_connectors.append(gemini_web)
+    shopify_enabled = cfg.enable_live_shopify if cfg.enable_live_shopify is not None else is_cloud_runtime
+    shopify_storefront = (
+        ShopifyStorefrontSearchConnector(timeout_seconds=cfg.source_timeout_seconds) if shopify_enabled else None
+    )
+    if shopify_storefront is not None:
+        fallback_connectors.append(shopify_storefront)
 
     # Legacy Affiliate Connectors — disabled by default unless explicitly opted in
     if cfg.enable_affiliate_connectors:
@@ -134,7 +152,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         enable_jina_reader=cfg.enable_jina_reader,
         timeout_seconds=cfg.extractor_timeout_seconds,
     )
-    intent_parser = IntentParser(llm=llm)
+    intent_parser = IntentParser(llm=llm, find_brand=repo.find_brand)
     search_engine = ParallelSearchEngine(
         connectors=connectors,
         cache=cache,
@@ -143,6 +161,30 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         fallback_connectors=fallback_connectors,
     )
     ranking_engine = RankingEngine()
+    outfit_tools = OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
+    tiki_live_tool = TikiPublicConnector(
+        enabled=auto_live_tiki or is_cloud_runtime,
+        timeout_seconds=cfg.source_timeout_seconds,
+    )
+    agent_runtime = MomoAgentRuntime(
+        llm=llm,
+        repo=repo,
+        ranking_engine=ranking_engine,
+        observability=obs,
+        gemini_db=gemini_db,
+        gemini_web=gemini_web,
+        tiki_live=tiki_live_tool,
+        extractor=extractor,
+        outfit_tools=outfit_tools,
+        thinking_level=cfg.gemini_thinking_level,
+        enabled=cfg.enable_agent_runtime,
+        max_steps=cfg.agent_max_steps,
+        total_timeout_seconds=cfg.agent_timeout_seconds,
+        intent_parser=intent_parser,
+        brand_shops=brand_shops,
+        shopify_storefront=shopify_storefront,
+        search_engine=search_engine,
+    )
     orchestrator = AgentOrchestrator(
         intent_parser=intent_parser,
         search_engine=search_engine,
@@ -150,8 +192,8 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         repo=repo,
         llm=llm,
         observability=obs,
+        agent_runtime=agent_runtime,
     )
-    outfit_tools = OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
     harness_store = HarnessStore(cfg.resolved_harness2_store_dir)
     harness_engine = MomoHarness2Engine(
         store=harness_store,

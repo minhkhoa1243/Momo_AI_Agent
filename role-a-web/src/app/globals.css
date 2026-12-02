@@ -672,6 +672,11 @@ body {
   overscroll-behavior: contain;
 }
 
+/* Allow vertical wheels over the horizontal product list to reach the chat viewport. */
+.scroll-thin.chat-product-carousel {
+  overscroll-behavior-y: auto;
+}
+
 /* Hiện dần khi vào (thẻ sản phẩm, tin nhắn) — thuần GPU transform+opacity, bỏ filter:blur tốn rasterize */
 @keyframes glass-rise {
   from {

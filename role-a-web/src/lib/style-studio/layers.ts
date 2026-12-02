@@ -4,7 +4,7 @@
  *   nón 10 → kính/dây chuyền 20 → áo 30 → túi 40 (rail trái) → quần 50 → giày 60.
  */
 import type { OutfitItemData, OutfitSlot, TileTier } from "@/components/style-studio/outfit-ui";
-import type { CandidateProduct, ComboItem } from "@/lib/contracts/outfit";
+import type { CandidateProduct, Combo, ComboItem } from "@/lib/contracts/outfit";
 import { buyUrl, type Category, type ProductCard } from "@/lib/contracts/product";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsByKind, getItemsBySubkind, resolveItemImage, type GarmentItem, type ItemSubkind } from "./outfit-catalog";
 
@@ -44,6 +44,16 @@ export function inferSubkind(text: string, category: string | null | undefined, 
   if (fallback && (SUBKINDS as string[]).includes(fallback)) return fallback as ItemSubkind;
   if (cat === "accessories") return "hat";
   return "top";
+}
+
+const MULTIPACK_GARMENT_RE = /\b(?:combo\s*[2-9]\d*|set\s*[2-9]\d*\s*(?:ao|quan|vay|doi|chiec|cai|mon)|lo\s*[2-9]\d*|hop\s*[2-9]\d*|pack\s*(?:of\s*)?[2-9]\d*|mua\s*\d+\s*tang\s*\d+)\b/;
+
+export function isStudioGarment(title: string, category?: string | null, expectedSlot?: string): boolean {
+  const name = title.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, " ");
+  if (MULTIPACK_GARMENT_RE.test(name)) return false;
+  if (expectedSlot !== "shoes" && inferSubkind(title, category) !== "shoes") return true;
+  const cleaning = /\b(?:khan giay|khan uot|giay uot|giay lau|khan lau|ve sinh (?:giay|sneakers?)|tu truyen|hoi ky|tissues?|wet wipes?|shoe cleaner|shoe cleaning|(?:shoe|sneaker) wipes)\b/;
+  return !cleaning.test(name) && /\b(?:giay|dep|sneakers?|trainers?|boots?|loafers?|sandals?|shoes?|heels?|derby|oxford)\b/.test(name);
 }
 
 /** Loại món của 1 item đang hiện (ưu tiên nhãn đã gắn lúc tạo). */
@@ -113,19 +123,73 @@ export function filterUsableProducts<T extends { images?: string[] }>(items: T[]
   return items.filter((item) => isUsableProductImage(item.images?.[0]));
 }
 
+export interface StudioSuggestion {
+  combo: Combo;
+  slots: OutfitSlot[];
+}
+
+export function studioSuggestions(
+  base: OutfitSlot[], locked: ReadonlySet<string>, combos: Combo[], unavailableSlots: string[] = [],
+  emptySlots: ReadonlySet<string> = new Set(),
+): StudioSuggestion[] {
+  const options: StudioSuggestion[] = [];
+  const signatures = new Set<string>();
+  const unavailable = new Set(unavailableSlots);
+  for (const combo of combos) {
+    const queue = new Map<Category, OutfitSlot[]>();
+    for (const slot of base) {
+      const category = SUBKIND_TO_CATEGORY[subkindOf(slot.item)];
+      const group = queue.get(category) ?? [];
+      group.push(slot);
+      queue.set(category, group);
+    }
+    const replacements = new Map<string, OutfitSlot>();
+    let reused = false;
+    for (const item of combo.items) {
+      const group = queue.get(item.slot);
+      const index = group?.findIndex((slot) => item.source_item?.id
+        ? slot.slotId === item.source_item.id
+        : locked.has(slot.slotId) === item.locked) ?? -1;
+      const target = index >= 0 ? group?.splice(index, 1)[0] : undefined;
+      if (target && item.locked && item.product && !locked.has(target.slotId)) reused = true;
+      if (!target || item.locked || !item.product ||
+          !isStudioGarment(item.product.title, item.product.category, target.slotId) ||
+          !isUsableProductImage(item.product.images?.[0])) continue;
+      const subkind = subkindOf(target.item);
+      replacements.set(target.slotId, toSlot(candidateToUi(item.product, subkind), subkind));
+    }
+    if (!replacements.size && !reused) continue;
+    const slots = base.filter((slot) => !unavailable.has(slot.slotId) && (!emptySlots.has(slot.slotId) || replacements.has(slot.slotId)))
+      .map((slot) => replacements.get(slot.slotId) ?? slot);
+    const signature = JSON.stringify(slots.map((slot) => [slot.slotId, slot.item.id]));
+    if (signatures.has(signature)) continue;
+    signatures.add(signature);
+    options.push({ combo, slots });
+  }
+  return options;
+}
+
 type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"> &
   Partial<Pick<ProductCard, "brand" | "category" | "images" | "affiliate_url" | "currency" | "shop_name" | "why_recommended" | "attributes">>;
 
 export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemData {
   const subkind = inferSubkind(p.title, p.category, fallbackSlot);
   const link = buyUrl({ url: p.url ?? "", affiliate_url: p.affiliate_url ?? null });
+  const attrs = (p.attributes ?? {}) as Record<string, unknown>;
+  const preCutout = typeof attrs.cutout_url === "string" && isUsableProductImage(attrs.cutout_url) ? attrs.cutout_url : undefined;
+  const cleanShot = typeof attrs.studio_clean_image === "string" && isUsableProductImage(attrs.studio_clean_image) ? attrs.studio_clean_image : undefined;
+  const gallery = Array.isArray(attrs.gallery_images)
+    ? attrs.gallery_images.filter((u): u is string => typeof u === "string" && isUsableProductImage(u))
+    : (p.images ?? []).filter((u) => isUsableProductImage(u));
+  const primaryImage = preCutout || cleanShot || p.images?.[0] || "/blender-icons/acc-sunglasses-3d.png";
+  const renderAsPair = typeof attrs.render_as_pair === "boolean" ? attrs.render_as_pair : subkind === "shoes";
   return {
     id: p.id,
     name: p.title,
     brand: p.brand || p.shop_name || p.source.toUpperCase(),
-    image: p.images?.[0] || "/blender-icons/acc-sunglasses-3d.png",
-    originalImage: p.images?.[0],
-    renderAsPair: subkind === "shoes",
+    image: primaryImage,
+    originalImage: gallery[0] ?? p.images?.[0],
+    renderAsPair,
     iconHint: subkind === "hat" || subkind === "eyewear" || subkind === "necklace" || subkind === "bag" ? subkind : "garment",
     productMeta: {
       price: formatVnd(p.price),
@@ -134,7 +198,12 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
       sku: p.id,
       buyUrl: link || undefined,
       description: p.why_recommended ?? undefined,
-      extra: { source: p.source, category: p.category ?? SUBKIND_TO_CATEGORY[subkind], subkind },
+      extra: {
+        source: p.source,
+        category: p.category ?? SUBKIND_TO_CATEGORY[subkind],
+        subkind,
+        candidateUrls: gallery.slice(0, 5),
+      },
     },
   };
 }
@@ -188,6 +257,8 @@ export function comboItemToSlot(ci: ComboItem): OutfitSlot | null {
   const p = ci.product;
   if (!p) return null;
   const a = (p.attributes?.style_studio ?? {}) as Partial<StudioAttrs>;
+  const knownDemo = a.catalogId && FALLBACK_CATALOG.some((item) => item.id === a.catalogId);
+  if (!knownDemo && !isStudioGarment(p.title, p.category, ci.slot)) return null;
   const subkind = a.subkind && (SUBKINDS as string[]).includes(a.subkind) ? a.subkind : inferSubkind(p.title, p.category);
   const ui = productToUi({ ...p, url: p.url ?? "", brand: a.brand ?? p.brand ?? undefined }, subkind);
   ui.backImage = a.backImage;

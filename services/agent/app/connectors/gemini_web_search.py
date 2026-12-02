@@ -4,10 +4,11 @@ import asyncio
 import hashlib
 import ipaddress
 import json
-import logging
 import re
 from typing import Any
 from urllib.parse import urlparse
+
+from pydantic import BaseModel, Field
 
 from app.connectors.base import BaseConnector
 from app.connectors.gemini_db import is_unrequested_intimate_or_swim
@@ -22,8 +23,6 @@ from app.connectors.normalizers import (
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
-
-logger = logging.getLogger(__name__)
 
 
 def _sanitize_public_http_url(url: str) -> str | None:
@@ -48,15 +47,15 @@ def _sanitize_public_http_url(url: str) -> str | None:
 
 
 def _infer_source_from_url(url: str) -> ProductSource:
-    host = (urlparse(url).hostname or "").lower()
-    if "shopee." in host:
-        return ProductSource.SHOPEE
-    if "lazada." in host:
-        return ProductSource.LAZADA
-    if "tiki." in host:
-        return ProductSource.TIKI
-    if "tiktok." in host:
-        return ProductSource.TIKTOK_SHOP
+    host = (urlparse(url).hostname or "").rstrip(".")
+    for domain, source in (
+        ("shopee.vn", ProductSource.SHOPEE),
+        ("lazada.vn", ProductSource.LAZADA),
+        ("tiki.vn", ProductSource.TIKI),
+        ("tiktok.com", ProductSource.TIKTOK_SHOP),
+    ):
+        if host == domain or host.endswith(f".{domain}"):
+            return source
     return ProductSource.LOCAL_BRAND
 
 
@@ -149,10 +148,27 @@ def _match_grounding_url(title: str, shop: str, chunks: list[tuple[str, str]]) -
     return best_url
 
 
+class _WebSearchItem(BaseModel):
+    title: str
+    price_vnd: int = 0
+    original_price_vnd: int | None = None
+    brand: str | None = None
+    shop_name: str | None = None
+    url: str = ""
+    image_url: str | None = None
+    category: str | None = None
+    color: str | None = None
+    gender: str | None = None
+
+
+class _WebSearchResponse(BaseModel):
+    products: list[_WebSearchItem] = Field(default_factory=list)
+
+
 class GeminiWebSearchConnector(BaseConnector):
     """
     Live web fashion product search connector using Gemini API with Google Search Grounding
-    (`types.Tool(google_search=types.GoogleSearch())`).
+    (`types.Tool(google_search=types.GoogleSearch())`) combined with Structured Outputs.
 
     Searches real Vietnamese & global fashion retailers directly on the web when the indexed
     database has sparse matches or cannot satisfy descriptive/multi-item queries.
@@ -163,7 +179,7 @@ class GeminiWebSearchConnector(BaseConnector):
     def __init__(
         self,
         api_key: str = "",
-        model: str = "gemini-3.5-flash-lite",
+        model: str = "gemini-2.5-flash",
         enabled: bool = True,
         timeout_seconds: float = 8.0,
         client: Any | None = None,
@@ -173,6 +189,7 @@ class GeminiWebSearchConnector(BaseConnector):
         self._enabled = enabled
         self.timeout_seconds = timeout_seconds
         self._client = client
+        self.last_error: str | None = None
 
     @property
     def is_enabled(self) -> bool:
@@ -195,6 +212,25 @@ class GeminiWebSearchConnector(BaseConnector):
             constraints.append(f"Color: {intent.color}")
         if intent.brand:
             constraints.append(f"Brand: {intent.brand}")
+        official_domain = {"adidas": "adidas.com.vn", "fnos": "fnos.vn", "rvb": "rvb.vn"}.get(
+            normalize_vi(intent.brand or "")
+        )
+        source_targets = [
+            target
+            for source, target in (
+                (
+                    ProductSource.LOCAL_BRAND,
+                    f"the official store (site:{official_domain})"
+                    if official_domain
+                    else "the brand's official Vietnamese website and Vietnamese retailers",
+                ),
+                (ProductSource.SHOPEE, "Shopee (site:shopee.vn)"),
+                (ProductSource.LAZADA, "Lazada (site:lazada.vn)"),
+                (ProductSource.TIKI, "Tiki (site:tiki.vn)"),
+                (ProductSource.TIKTOK_SHOP, "TikTok Shop (site:tiktok.com/shop)"),
+            )
+            if source not in intent.exclude_sources and (not intent.include_sources or source in intent.include_sources)
+        ]
         if intent.price_min is not None or intent.price_max is not None:
             lo = f"{intent.price_min:,}" if intent.price_min else "0"
             hi = f"{intent.price_max:,}" if intent.price_max else "any"
@@ -209,6 +245,9 @@ class GeminiWebSearchConnector(BaseConnector):
             "Tiki, Lazada, Shopee, or reputable Vietnamese local brands).\n"
             f"User request: {intent.raw_query}\n"
             f"Constraints:\n{constraint_block}\n"
+            f"Look for the same item or requested brand on each of these sources: {', '.join(source_targets)}. "
+            "Return a relevant offer from as many different sources as possible before adding more from a single source. "
+            "A brand mention in a description, a replacement, or an unrelated accessory does not match.\n"
             f"Return up to {min(limit, 10)} real products as a JSON object with key 'products'.\n"
             "Each item MUST have:\n"
             '- "title": exact product name\n'
@@ -234,6 +273,8 @@ class GeminiWebSearchConnector(BaseConnector):
         client = self._get_client()
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],
+            response_mime_type="application/json",
+            response_schema=_WebSearchResponse,
             temperature=0.2,
         )
         return client.models.generate_content(
@@ -248,18 +289,21 @@ class GeminiWebSearchConnector(BaseConnector):
         intent: ParsedIntent,
         limit: int,
     ) -> list[Product]:
-        text = str(getattr(response, "text", "") or "").strip()
-        if not text:
-            return []
-
-        payload = _extract_json_array_or_object(text)
-        raw_items: list[Any]
-        if isinstance(payload, dict) and isinstance(payload.get("products"), list):
-            raw_items = payload["products"]
-        elif isinstance(payload, list):
-            raw_items = payload
+        raw_items: list[Any] = []
+        parsed = getattr(response, "parsed", None)
+        if isinstance(parsed, _WebSearchResponse):
+            raw_items = [it.model_dump() for it in parsed.products]
         else:
-            return []
+            text = str(getattr(response, "text", "") or "").strip()
+            if not text:
+                return []
+            payload = _extract_json_array_or_object(text)
+            if isinstance(payload, dict) and isinstance(payload.get("products"), list):
+                raw_items = payload["products"]
+            elif isinstance(payload, list):
+                raw_items = payload
+            else:
+                return []
 
         grounding_chunks = _extract_grounding_chunks(response)
         results: list[Product] = []
@@ -364,10 +408,13 @@ class GeminiWebSearchConnector(BaseConnector):
                 timeout=self.timeout_seconds,
             )
         except TimeoutError:
-            logger.warning("GeminiWebSearchConnector timed out after %.1fs", self.timeout_seconds)
-            return []
+            raise
         except Exception as exc:
-            logger.warning("GeminiWebSearchConnector failed: %s", exc)
-            return []
+            status = getattr(exc, "code", None)
+            raise RuntimeError(
+                f"Google Search request failed (HTTP {status})"
+                if isinstance(status, int)
+                else "Google Search request failed"
+            ) from None
 
         return self._normalize_response(response, intent=intent, limit=limit)

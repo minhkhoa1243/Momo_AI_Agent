@@ -13,6 +13,7 @@ import httpx
 
 from app.connectors.base import BaseConnector
 from app.connectors.normalizers import classify_fashion_title, infer_color, infer_gender, infer_material, infer_style
+from app.connectors.search_query import build_live_product_query
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
@@ -160,7 +161,7 @@ class SerperShoppingConnector(BaseConnector):
     async def search(self, intent: ParsedIntent, limit: int = 20) -> list[Product]:
         if not self.is_enabled:
             return []
-        query = next((term.strip() for term in intent.keywords_vi if term.strip()), intent.raw_query)
+        query = build_live_product_query(intent)
         selected = [source for source in dict.fromkeys(intent.include_sources) if source not in intent.exclude_sources]
         if intent.include_sources and not selected:
             return []

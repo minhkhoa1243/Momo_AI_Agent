@@ -6,16 +6,18 @@ import { z } from "zod";
 import { getAgent } from "@/lib/agent";
 import { clientIp, getViewer } from "@/lib/auth/viewer";
 import { chatStream, loadContext } from "@/lib/chat-pipeline";
+import { CHAT_IMAGE_MAX_LENGTH, CHAT_IMAGE_PREFIX } from "@/lib/contracts/chat-image";
 import { CHIPS, IntentSchema, SOURCES } from "@/lib/contracts/product";
 import { apiError, readBody } from "@/lib/http";
 import { checkQuota } from "@/lib/quota";
 import { Tracer, requestIdFrom } from "@/lib/trace";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const Body = z.object({
   conversationId: z.uuid().nullish(),
   message: z.string().trim().min(1).max(2000),
+  imageData: z.string().max(CHAT_IMAGE_MAX_LENGTH).startsWith(CHAT_IMAGE_PREFIX).optional(),
   chips: z.array(z.enum(CHIPS)).max(4).default([]),
   filters: z
     .object({
@@ -44,7 +46,7 @@ const Body = z.object({
 export async function POST(request: Request) {
   const requestId = requestIdFrom(request.headers);
   const tr = new Tracer("chat", requestId);
-  const body = await readBody(request, Body);
+  const body = await readBody(request, Body, CHAT_IMAGE_MAX_LENGTH + 64 * 1024);
   if (!body.ok) return body.response;
   const input = body.data;
 
@@ -73,6 +75,7 @@ export async function POST(request: Request) {
     request: {
       conversationId: loaded.conversationId,
       messages: [...loaded.history, { role: "user", content: input.message }],
+      imageData: input.imageData,
       previousIntent: loaded.previousIntent,
       chips: input.chips,
       filters: input.filters,

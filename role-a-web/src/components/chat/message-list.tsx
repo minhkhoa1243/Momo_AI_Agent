@@ -3,11 +3,11 @@
 import { AlertTriangle, Check, Copy, Loader2, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip, Skeleton } from "@/components/ui/misc";
 import type { ChatMessage } from "@/hooks/use-agent-chat";
-import type { PriceCompare, ProductCard as Card } from "@/lib/contracts/product";
+import type { PriceCompare, ProductCard as Card, Source } from "@/lib/contracts/product";
 import type { MessagePart } from "@/lib/store/types";
 import { ProductCard } from "./product-card";
 
@@ -17,6 +17,62 @@ export function compareFor(card: Card, groups: PriceCompare[]): PriceCompare | u
 
 export function searchHref(part: Extract<MessagePart, { type: "products" }>) {
   return `/search?q=${encodeURIComponent(part.query)}`;
+}
+
+const marketplaceSearch = {
+  shopee: "https://shopee.vn/search?keyword=",
+  lazada: "https://www.lazada.vn/catalog/?q=",
+  tiki: "https://tiki.vn/search?q=",
+  tiktok_shop: "https://www.tiktok.com/search?q=",
+};
+
+const officialStores = new Map([
+  ["adidas", "https://www.adidas.com.vn/vi"],
+  ["fnos", "https://fnos.vn/shop/"],
+  ["rvb", "https://rvb.vn/vi/shop"],
+]);
+
+function StoreSearchLinks({ part }: { part: Extract<MessagePart, { type: "products" }> }) {
+  const t = useTranslations("chat");
+  const ts = useTranslations("sources");
+  const query = part.imageBased
+    ? part.intent?.brand || part.items[0]?.title
+    : part.query.trim();
+  if (!query) return null;
+
+  const permitted = (source: Source) => {
+    const included = part.intent?.include_sources;
+    const excluded = part.intent?.exclude_sources ?? part.intent?.excluded_sources;
+    return !excluded?.includes(source) && (!included?.length || included.includes(source));
+  };
+  const offers = part.items.flatMap((card) => [card, ...(card.other_offers ?? [])]);
+  const shown = new Set(offers.map((offer) => offer.source));
+  const links = (Object.keys(marketplaceSearch) as (keyof typeof marketplaceSearch)[])
+    .filter((source) => permitted(source) && !shown.has(source))
+    .map((source) => ({
+      label: source === "tiktok_shop" ? "TikTok" : ts(source),
+      url: marketplaceSearch[source] + encodeURIComponent(query),
+    }));
+  const brand = part.intent?.brand;
+  const official = brand && officialStores.get(brand.toLowerCase());
+  if (brand && official && permitted("local_brand")) {
+    const officialHost = new URL(official).hostname.replace(/^www\./, "");
+    if (!offers.some((offer) => URL.canParse(offer.url) &&
+      new URL(offer.url).hostname.replace(/^www\./, "") === officialHost)) {
+      links.unshift({ label: t("officialStore", { brand }), url: official });
+    }
+  }
+  if (!links.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <span>{t("searchOtherShops")}</span>
+      {links.map(({ label, url }) => (
+        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="glass-pill rounded-full px-3 py-1.5 font-medium">
+          {label} ↗
+        </a>
+      ))}
+    </div>
+  );
 }
 
 interface Props {
@@ -29,11 +85,7 @@ interface Props {
 }
 
 export function MessageList({ messages, agentName, onQuickReply, onRetry, onViewAll, reorderingId }: Props) {
-  const end = useRef<HTMLDivElement>(null);
-  const last = messages.at(-1);
-  useEffect(() => {
-    end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, last?.content.length, last?.parts.length]);
+  const t = useTranslations("chat");
 
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
@@ -46,6 +98,8 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
               className="animate-glass-rise max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-md px-4 py-2.5 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_26px_-14px_rgba(15,26,21,0.55)] transition-[background] duration-700"
               style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}
             >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {m.imageData && <img src={m.imageData} alt={t("imagePreview")} className="mb-2 max-h-56 max-w-full rounded-xl object-contain" />}
               {m.content}
             </div>
           </div>
@@ -62,7 +116,6 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
           />
         ),
       )}
-      <div ref={end} />
     </div>
   );
 }
@@ -118,13 +171,12 @@ function AssistantMessage({
       {products && products.items.length > 0 && (
         <div className="flex flex-col gap-2">
           {products.relaxed.length > 0 && <p className="text-xs text-warning">{t("relaxed", { list: products.relaxed.join(", ") })}</p>}
-          {products.sourcesMissing.length > 0 && <p className="text-xs text-warning">{t("sourcesMissing", { list: products.sourcesMissing.join(", ") })}</p>}
           {reordering && (
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Loader2 className="size-3 animate-spin" /> {tc("reordering")}
             </p>
           )}
-          <div className={`scroll-thin -mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 transition-opacity sm:-mx-4 sm:px-4 ${reordering ? "opacity-60" : ""}`}>
+          <div className={`scroll-thin chat-product-carousel -mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 transition-opacity sm:-mx-4 sm:px-4 ${reordering ? "opacity-60" : ""}`}>
             {products.items.map((p) => (
               <ProductCard key={p.id} p={p} compare={compareFor(p, products.priceCompare)} className="snap-start" />
             ))}
@@ -136,6 +188,8 @@ function AssistantMessage({
           )}
         </div>
       )}
+
+      {products && <StoreSearchLinks part={products} />}
 
       {error && (
         <div className="glass flex items-start gap-2 rounded-2xl border-destructive/40 px-3.5 py-2.5 text-sm" role="alert">
