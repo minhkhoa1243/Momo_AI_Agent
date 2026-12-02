@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -18,7 +19,14 @@ from app.pipeline.outfit_tools import OutfitToolsService
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.ranking import RankingEngine
 from app.providers.database import CatalogRepository
-from app.providers.llm import LLMProvider, TokenUsage
+from app.providers.llm import (
+    EmbeddingOverrideProvider,
+    FallbackCloudLLMRouter,
+    GeminiProvider,
+    HybridLLMRouter,
+    LLMProvider,
+    TokenUsage,
+)
 from app.providers.observability import ObservabilityService
 from app.schemas.chat import ChatStreamRequest
 from app.schemas.intent import ClarifyQuestion, ParsedIntent
@@ -27,38 +35,48 @@ from app.schemas.product import Product, ProductCard
 
 logger = logging.getLogger(__name__)
 
+_VI_DIACRITIC_RE = re.compile(r"[àáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]", re.IGNORECASE)
 
-AGENT_SYSTEM_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping & styling agent operating inside a tool environment.
+GEMINI_NATIVE_AGENT_PROMPT = """You are MoMo AI Fashion Agent — an autonomous Vietnamese/English shopping & styling agent operating inside a live tool environment powered by Gemini API.
+
+You have direct access to tools to query the fashion database (Supabase/SQLite), search the live web (Google Search grounding + Tiki), inspect product details, extract pasted product URLs, compose complete outfits, save discovered products to the database, curate product cards, or ask a clarifying question.
+
+CRITICAL RULES:
+1. Language: ALWAYS reply in the exact language the user writes in. If the user writes Vietnamese (even casually, with slang or typos), reply in natural Vietnamese; if English, reply in English.
+2. Conversational vs Shopping: If the user is just chatting, greeting, acknowledging ("ok", "ok k", "cảm ơn"), expressing frustration/profanity ("má mày"), or asking general fashion/styling advice ("phối màu xanh rêu với màu gì đẹp?") WITHOUT asking to find products, reply directly in text with ZERO tool calls.
+3. Multi-step Shopping & Sets: When the user asks for products or a multi-item set (e.g. "set áo quần tầm 300k"):
+   - Call `search_catalog_db` (you may call it in parallel for `tops` and `bottoms`) or `compose_outfit`.
+   - Inspect the returned items carefully. If the database has fewer than 3 genuinely relevant items or misses part of the set, call `search_live_web` to find real products directly on the web!
+   - Before writing your final text answer, call `present_products(product_ids=[...])` with ONLY the verified, genuinely relevant product IDs from your tool results (NEVER include swimwear/bikini/underwear unless explicitly requested, and NEVER invent IDs).
+4. Grounding: NEVER invent prices, ratings, shops, or URLs. Keep your final reply concise, helpful, and strictly grounded in observed tool outputs.
+5. Clarification: Only call `ask_clarification` when the user makes a very broad shopping request (like "đồ đi đám cưới") with no item type, no gender, and no budget.
+"""
+
+AGENT_STRUCTURED_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping & styling agent operating inside a tool environment.
 
 At each step, inspect the conversation history, user message, and previous tool observations, then choose ONE action:
-1. "call_tools": Invoke 1 to 3 tools in parallel to query the database, search the live web, inspect a product, extract a pasted URL, compose an outfit, or save discovered products to the database.
-2. "clarify": Ask at most 1 concise clarifying question (with 3-4 quick_replies) ONLY when the user asks a very broad shopping request (like "đồ đi đám cưới") with no item type, no gender, and no budget.
-3. "finish": Reply directly to the user and optionally select verified product IDs from tool observations to display as product cards.
+1. "call_tools": Invoke 1 to 3 tools in parallel.
+2. "clarify": Ask at most 1 concise clarifying question (with 3-4 quick_replies) ONLY for broad requests missing gender & budget.
+3. "finish": Reply directly to the user and optionally select verified product IDs from tool observations to display as cards.
 
 Available tools:
-- search_catalog_db(query: str, category?: "tops"|"bottoms"|"outerwear"|"dresses"|"shoes"|"bags"|"accessories", gender?: "male"|"female"|"unisex", color?: str, brand?: str, price_min?: int, price_max?: int, limit?: int)
-  Searches the Supabase/SQLite fashion database using hybrid vector + keyword retrieval.
-- search_live_web(query: str, category?: str, gender?: str, color?: str, price_max?: int, limit?: int)
-  Searches real Vietnamese & global fashion stores live on the web via Google Search grounding / live connectors. Use this whenever search_catalog_db returns fewer than 3 relevant items, misses part of a combo/set, or has poor matches.
-- inspect_product(product_id: str)
-  Reads detailed attributes (material, color, style, sizes, rating, sold_count, shop, url) of a product already found or stored in the database.
-- extract_product_url(url: str)
-  Extracts real title, price, brand, and attributes from a product URL pasted by the user.
-- compose_outfit(slots: list[str], occasion?: str, gender?: str, budget_max?: int)
-  Finds candidates across multiple garment slots (e.g. ["tops", "bottoms"]) and builds color-harmonious outfit combos within budget.
-- save_products_to_db(product_ids: list[str])
-  Embeds and saves newly discovered web products into the catalog database for future searches.
+- search_catalog_db(query, category?, gender?, color?, brand?, price_min?, price_max?, limit?)
+- search_live_web(query, category?, gender?, color?, price_max?, limit?)
+- inspect_product(product_id)
+- extract_product_url(url)
+- compose_outfit(slots, occasion?, gender?, budget_max?)
+- save_products_to_db(product_ids)
 
-CRITICAL AGENT RULES:
-- Match the user's language strictly: if the user writes Vietnamese (even casually or with typos), set detected_locale="vi" and reply in natural Vietnamese; if English, set detected_locale="en" and reply in English.
-- If the user is just chatting, greeting, acknowledging ("ok", "ok k", "cảm ơn"), expressing frustration/profanity ("má mày"), or asking general fashion advice ("phối màu xanh rêu với màu gì đẹp?") WITHOUT asking to find products, immediately choose action="finish" with selected_product_ids=[] and NO tool calls.
-- When the user asks for a multi-item set (e.g. "set áo quần tầm 300k"), you can call search_catalog_db in parallel for tops and bottoms, OR call compose_outfit, and if DB matches are weak/sparse, follow up with search_live_web!
-- NEVER select irrelevant items in selected_product_ids (e.g., never include swimwear/bikini/underwear unless explicitly requested). Only select IDs that actually appeared in your tool observations.
-- NEVER invent prices, ratings, shops, or URLs. In your final reply, keep it concise, helpful, and grounded strictly in observed tool results.
+RULES:
+- Match the user's language (Vietnamese if user writes Vietnamese, else English).
+- For greetings, acknowledgements ("ok", "ok k"), profanity/venting ("má mày"), or general styling Q&A, immediately choose action="finish" with selected_product_ids=[] and NO tool calls.
+- NEVER select irrelevant items (no swimwear/bikini/underwear unless requested) or invent IDs/prices/URLs.
 """
 
 
 class ToolCallRequest(BaseModel):
+    """Typed tool call schema (zero free-form dict[str, Any] so Gemini structured output always validates)."""
+
     tool: Literal[
         "search_catalog_db",
         "search_live_web",
@@ -67,7 +85,45 @@ class ToolCallRequest(BaseModel):
         "compose_outfit",
         "save_products_to_db",
     ]
-    arguments: dict[str, Any] = Field(default_factory=dict)
+    query: str | None = None
+    category: str | None = None
+    gender: str | None = None
+    color: str | None = None
+    brand: str | None = None
+    price_min: int | None = None
+    price_max: int | None = None
+    limit: int | None = None
+    product_id: str | None = None
+    product_ids: list[str] = Field(default_factory=list)
+    url: str | None = None
+    slots: list[str] = Field(default_factory=list)
+    occasion: str | None = None
+    budget_max: int | None = None
+
+    def to_arguments(self) -> dict[str, Any]:
+        args: dict[str, Any] = {}
+        for key in (
+            "query",
+            "category",
+            "gender",
+            "color",
+            "brand",
+            "price_min",
+            "price_max",
+            "limit",
+            "product_id",
+            "url",
+            "occasion",
+            "budget_max",
+        ):
+            val = getattr(self, key)
+            if val is not None:
+                args[key] = val
+        if self.product_ids:
+            args["product_ids"] = list(self.product_ids)
+        if self.slots:
+            args["slots"] = list(self.slots)
+        return args
 
 
 class AgentDecision(BaseModel):
@@ -99,9 +155,11 @@ class AgentEnvironment:
 
     request: ChatStreamRequest
     collected_products: dict[str, Product] = field(default_factory=dict)
+    selected_product_ids: list[str] = field(default_factory=list)
     discovered_web_products: list[Product] = field(default_factory=list)
     failed_sources: list[str] = field(default_factory=list)
     trace: list[AgentTraceStep] = field(default_factory=list)
+    clarify_request: ClarifyQuestion | None = None
     total_usage: TokenUsage = field(default_factory=lambda: TokenUsage(model="agent"))
 
     def register_products(self, products: list[Product], *, from_web: bool = False) -> None:
@@ -123,6 +181,155 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
+def _detect_locale(text: str, default_locale: str = "vi") -> str:
+    if _VI_DIACRITIC_RE.search(text):
+        return "vi"
+    return "en" if default_locale == "en" else "vi"
+
+
+def _resolve_gemini_provider(llm: LLMProvider) -> GeminiProvider | None:
+    """Extract the underlying GeminiProvider when running on Gemini API (even behind routers/wrappers)."""
+    if isinstance(llm, GeminiProvider):
+        return llm
+    if isinstance(llm, EmbeddingOverrideProvider):
+        return _resolve_gemini_provider(llm.chat)
+    if isinstance(llm, FallbackCloudLLMRouter):
+        return _resolve_gemini_provider(llm.primary) or _resolve_gemini_provider(llm.fallback)
+    if isinstance(llm, HybridLLMRouter) and llm.cloud is not None:
+        return _resolve_gemini_provider(llm.cloud)
+    return None
+
+
+def _build_gemini_tool_declarations() -> Any:
+    """Build native google-genai FunctionDeclaration Tool bundle for Gemini API."""
+    from google.genai import types
+
+    def _s(desc: str) -> Any:
+        return types.Schema(type=types.Type.STRING, description=desc)
+
+    def _i(desc: str) -> Any:
+        return types.Schema(type=types.Type.INTEGER, description=desc)
+
+    def _arr_s(desc: str) -> Any:
+        return types.Schema(
+            type=types.Type.ARRAY,
+            items=types.Schema(type=types.Type.STRING),
+            description=desc,
+        )
+
+    declarations = [
+        types.FunctionDeclaration(
+            name="search_catalog_db",
+            description=(
+                "Search the Supabase/SQLite fashion product database using hybrid vector + keyword retrieval. "
+                "Can be called in parallel for multiple categories (e.g. tops and bottoms)."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": _s("Natural Vietnamese/English search query for the database"),
+                    "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
+                    "gender": _s("Optional gender: male, female, unisex"),
+                    "color": _s("Optional canonical color in English (black, white, olive, beige, navy, etc.)"),
+                    "brand": _s("Optional brand name"),
+                    "price_min": _i("Optional minimum price in VND"),
+                    "price_max": _i("Optional maximum price in VND"),
+                    "limit": _i("Max items to return (5 to 30)"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="search_live_web",
+            description=(
+                "Search real Vietnamese & global fashion stores directly on the live web (Google Search grounding + Tiki). "
+                "Call this whenever search_catalog_db returns fewer than 3 relevant matches or misses part of a set."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": _s("Specific fashion product search query"),
+                    "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
+                    "gender": _s("Optional gender: male, female, unisex"),
+                    "color": _s("Optional color"),
+                    "price_max": _i("Optional maximum budget in VND"),
+                    "limit": _i("Max items to return (3 to 12)"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="inspect_product",
+            description="Inspect full details (material, color, style, sizes, rating, shop, URL) of a product by ID.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={"product_id": _s("Exact product ID from previous results")},
+                required=["product_id"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="extract_product_url",
+            description="Extract live title, price, brand, and fashion attributes from a product URL pasted by the user.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={"url": _s("Public HTTP(S) product URL")},
+                required=["url"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="compose_outfit",
+            description="Find candidates across multiple garment slots (e.g. ['tops', 'bottoms']) and compose harmonious combos within budget.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "slots": _arr_s("Garment slots from: tops, bottoms, outerwear, dresses, shoes, bags"),
+                    "occasion": _s("Occasion: casual, work, date, party, sport"),
+                    "gender": _s("Optional gender: male, female, unisex"),
+                    "budget_max": _i("Optional total outfit budget in VND"),
+                },
+                required=["slots"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="save_products_to_db",
+            description="Embed and save newly discovered web product IDs into the catalog database.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={"product_ids": _arr_s("List of verified product IDs to persist")},
+                required=["product_ids"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="present_products",
+            description=(
+                "Select the final ordered list of verified product IDs from tool observations to display as UI cards. "
+                "Call this before writing your final reply whenever you want to show product cards."
+            ),
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "product_ids": _arr_s("Ordered list of verified product IDs to display to the user"),
+                },
+                required=["product_ids"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="ask_clarification",
+            description="Ask 1 concise clarifying question with quick-reply chips when a shopping request is too broad.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "question": _s("Concise clarifying question in the user's language"),
+                    "reason": _s("Short reason key, e.g. missing_gender_and_budget"),
+                    "quick_replies": _arr_s("3 to 4 short quick-reply options"),
+                },
+                required=["question", "quick_replies"],
+            ),
+        ),
+    ]
+    return types.Tool(function_declarations=declarations)
+
+
 def _format_products_observation(products: list[Product], max_items: int = 12) -> str:
     if not products:
         return "0 matching products found."
@@ -140,9 +347,10 @@ def _format_products_observation(products: list[Product], max_items: int = 12) -
 
 class MomoAgentRuntime:
     """
-    True tool-calling ReAct agent environment for MOMO AI Agent.
-    Gives the LLM direct, grounded access to the database, live web search, URL extractor,
-    outfit composer, and DB enrichment tools in a bounded multi-step loop.
+    Tool-calling agent environment for MOMO AI Agent.
+    - Uses native Gemini API Function Calling (`google-genai` FunctionDeclaration + Part.from_function_response)
+      whenever Gemini API is active.
+    - Supports a typed structured-output ReAct loop for non-Gemini providers (OpenAI/Ollama/tests).
     """
 
     def __init__(
@@ -156,11 +364,13 @@ class MomoAgentRuntime:
         tiki_live: TikiPublicConnector | None = None,
         extractor: AgenticWebExtractor | None = None,
         outfit_tools: OutfitToolsService | None = None,
+        gemini_provider: GeminiProvider | None = None,
         enabled: bool = True,
         max_steps: int = 4,
         total_timeout_seconds: float = 22.0,
     ):
         self._llm = llm
+        self._gemini_provider = gemini_provider or _resolve_gemini_provider(llm)
         self._repo = repo
         self._ranking = ranking_engine
         self._obs = observability
@@ -176,7 +386,11 @@ class MomoAgentRuntime:
 
     @property
     def is_enabled(self) -> bool:
-        return bool(self._enabled and self._llm.name != "local-heuristic")
+        return bool(self._enabled and (self._gemini_provider is not None or self._llm.name != "local-heuristic"))
+
+    @property
+    def uses_native_gemini_fc(self) -> bool:
+        return self._gemini_provider is not None
 
     def _tool_status_label(self, tool_name: str, locale: str) -> str:
         vi_map = {
@@ -186,6 +400,8 @@ class MomoAgentRuntime:
             "extract_product_url": "Đang đọc thông tin từ đường link sản phẩm...",
             "compose_outfit": "Đang phối bộ trang phục phù hợp...",
             "save_products_to_db": "Đang lưu sản phẩm mới vào database...",
+            "present_products": "Đang chọn lọc các sản phẩm phù hợp nhất...",
+            "ask_clarification": "Đang chuẩn bị câu hỏi làm rõ...",
         }
         en_map = {
             "search_catalog_db": "Searching product database...",
@@ -194,21 +410,43 @@ class MomoAgentRuntime:
             "extract_product_url": "Extracting product details from URL...",
             "compose_outfit": "Composing outfit combinations...",
             "save_products_to_db": "Saving discovered products to database...",
+            "present_products": "Selecting the best matching products...",
+            "ask_clarification": "Preparing a clarifying question...",
         }
         return (en_map if locale == "en" else vi_map).get(tool_name, "Processing...")
 
     async def _execute_tool(
         self,
         env: AgentEnvironment,
-        call: ToolCallRequest,
+        tool_name: str,
+        args: dict[str, Any],
         step_num: int,
     ) -> AgentTraceStep:
         t0 = time.perf_counter()
-        args = call.arguments or {}
         req = env.request
 
         try:
-            if call.tool == "search_catalog_db":
+            if tool_name == "present_products":
+                raw_ids = args.get("product_ids") or []
+                valid_ids = [str(pid) for pid in raw_ids if str(pid) in env.collected_products]
+                env.selected_product_ids = valid_ids
+                obs = f"Selected {len(valid_ids)} verified product(s) to display: {valid_ids}."
+                count = len(valid_ids)
+
+            elif tool_name == "ask_clarification":
+                question = str(args.get("question") or "").strip()
+                quick_replies = [str(x) for x in (args.get("quick_replies") or []) if str(x).strip()][:4]
+                reason = str(args.get("reason") or "needs_clarification").strip()
+                if question:
+                    env.clarify_request = ClarifyQuestion(
+                        question=question,
+                        reason=reason,
+                        quick_replies=quick_replies,
+                    )
+                obs = "Clarification queued."
+                count = 1 if env.clarify_request else 0
+
+            elif tool_name == "search_catalog_db":
                 query = str(args.get("query") or req.message).strip()
                 category = str(args.get("category")).strip().lower() if args.get("category") else None
                 if category not in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}:
@@ -238,13 +476,12 @@ class MomoAgentRuntime:
                     query_embedding=query_embedding,
                     limit=limit,
                 )
-                # Filter out unrequested intimate/swimwear noise
                 items = [p for p in raw_items if not is_unrequested_intimate_or_swim(p.title, req.message)]
                 env.register_products(items)
                 obs = _format_products_observation(items)
                 count = len(items)
 
-            elif call.tool == "search_live_web":
+            elif tool_name == "search_live_web":
                 query = str(args.get("query") or req.message).strip()
                 category = str(args.get("category")).strip().lower() if args.get("category") else None
                 gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
@@ -288,7 +525,7 @@ class MomoAgentRuntime:
                     obs = _format_products_observation(found)
                     count = len(found)
 
-            elif call.tool == "inspect_product":
+            elif tool_name == "inspect_product":
                 pid = str(args.get("product_id") or "").strip()
                 prod = env.collected_products.get(pid)
                 if prod is None and pid:
@@ -319,7 +556,7 @@ class MomoAgentRuntime:
                     )
                     count = 1
 
-            elif call.tool == "extract_product_url":
+            elif tool_name == "extract_product_url":
                 url = str(args.get("url") or "").strip()
                 if not self._extractor or not url:
                     obs = "URL extractor unavailable or URL missing."
@@ -334,7 +571,7 @@ class MomoAgentRuntime:
                         obs = _format_products_observation([extracted], max_items=1)
                         count = 1
 
-            elif call.tool == "compose_outfit":
+            elif tool_name == "compose_outfit":
                 if not self._outfit_tools:
                     obs = "Outfit composer unavailable."
                     count = 0
@@ -372,7 +609,6 @@ class MomoAgentRuntime:
                         candidate_slots[slot] = resp.candidates
                         for cand in resp.candidates:
                             if cand.product is not None:
-                                # Reconstruct Product so it can be selected as a card
                                 c = cand.product
                                 env.register_products(
                                     [
@@ -421,7 +657,7 @@ class MomoAgentRuntime:
                         obs = "\n".join(lines)
                         count = len(composed.combos)
 
-            elif call.tool == "save_products_to_db":
+            elif tool_name == "save_products_to_db":
                 pids = [str(x) for x in (args.get("product_ids") or []) if str(x) in env.collected_products]
                 to_save = [env.collected_products[pid] for pid in pids]
                 if not to_save:
@@ -436,28 +672,24 @@ class MomoAgentRuntime:
                     obs = f"Saved {saved} products into database."
                     count = saved
             else:
-                obs = f"Unknown tool: {call.tool}"
+                obs = f"Unknown tool: {tool_name}"
                 count = 0
         except Exception as exc:
-            logger.warning("Agent tool '%s' failed: %s", call.tool, exc)
-            obs = f"Tool error ({call.tool}): {exc}"
+            logger.warning("Agent tool '%s' failed: %s", tool_name, exc)
+            obs = f"Tool error ({tool_name}): {exc}"
             count = 0
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         return AgentTraceStep(
             step=step_num,
-            tool=call.tool,
+            tool=tool_name,
             arguments=args,
             observation=obs,
             result_count=count,
             latency_ms=latency_ms,
         )
 
-    def _build_step_prompt(self, env: AgentEnvironment, step_num: int) -> str:
-        req = env.request
-        history_lines = [f"{m.role.upper()}: {m.content[:300]}" for m in req.history[-6:]]
-        history_block = "\n".join(history_lines) if history_lines else "(empty)"
-
+    def _build_context_header(self, req: ChatStreamRequest) -> str:
         ui_filters: list[str] = []
         if req.chips:
             ui_filters.append(f"chips={[c.value for c in req.chips]}")
@@ -467,6 +699,14 @@ class MomoAgentRuntime:
             ui_filters.append(f"sources={[s.value for s in req.sources]}")
         if req.profile:
             ui_filters.append(f"profile={req.profile.model_dump(exclude_none=True)}")
+        if req.previous_intent:
+            ui_filters.append(f"previous_intent={json.dumps(req.previous_intent, ensure_ascii=False)}")
+        return f"[Context | ui_locale={req.locale} | {'; '.join(ui_filters) if ui_filters else 'no extra filters'}]"
+
+    def _build_step_prompt(self, env: AgentEnvironment, step_num: int) -> str:
+        req = env.request
+        history_lines = [f"{m.role.upper()}: {m.content[:300]}" for m in req.history[-6:]]
+        history_block = "\n".join(history_lines) if history_lines else "(empty)"
 
         trace_blocks: list[str] = []
         for t in env.trace:
@@ -484,9 +724,7 @@ class MomoAgentRuntime:
         )
 
         return (
-            f"UI default locale: {req.locale}\n"
-            f"Active UI filters: {', '.join(ui_filters) or 'none'}\n"
-            f"Previous intent: {json.dumps(req.previous_intent, ensure_ascii=False) if req.previous_intent else 'none'}\n"
+            f"{self._build_context_header(req)}\n"
             f"Recent conversation history:\n{history_block}\n\n"
             f"Current user message: {req.message}\n\n"
             f"Tool execution history this turn:\n{trace_text}\n\n"
@@ -535,7 +773,6 @@ class MomoAgentRuntime:
             price_max=env.request.price_max,
             include_sources=list(env.request.sources),
         )
-        # Preserve LLM's curated order while formatting canonical ProductCards via RankingEngine
         cards: list[ProductCard] = []
         for p in chosen[: env.request.limit]:
             ranked_one = self._ranking.rank([p], intent, relevance_threshold=0.0)
@@ -569,18 +806,181 @@ class MomoAgentRuntime:
             cards, _ = group_and_compare_prices(cards)
         return cards
 
+    async def _run_gemini_native_loop(
+        self,
+        env: AgentEnvironment,
+        t0: float,
+    ) -> AsyncGenerator[str, None]:
+        """Native Gemini API Function Calling loop (`google-genai` tools + Part.from_function_response)."""
+        from google.genai import types
+
+        assert self._gemini_provider is not None
+        client = self._gemini_provider._client
+        model = self._gemini_provider._model
+        req = env.request
+        locale_guess = _detect_locale(req.message, req.locale)
+        tool_bundle = _build_gemini_tool_declarations()
+
+        contents: list[Any] = []
+        for msg in req.history[-6:]:
+            role = "model" if msg.role == "assistant" else "user"
+            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg.content[:400])]))
+        contents.append(
+            types.Content(
+                role="user",
+                parts=[types.Part.from_text(text=f"{self._build_context_header(req)}\n{req.message}")],
+            )
+        )
+
+        final_reply = ""
+        for step_num in range(1, self._max_steps + 1):
+            elapsed = time.perf_counter() - t0
+            if elapsed >= self._total_timeout:
+                logger.warning("Gemini native agent loop reached timeout (%.1fs) at step %d", elapsed, step_num)
+                break
+
+            allow_tools = step_num < self._max_steps
+            config = types.GenerateContentConfig(
+                system_instruction=GEMINI_NATIVE_AGENT_PROMPT,
+                tools=[tool_bundle] if allow_tools else None,
+                temperature=0.2,
+            )
+
+            def _call_model(curr_contents=contents, curr_config=config):
+                return client.models.generate_content(
+                    model=model,
+                    contents=curr_contents,
+                    config=curr_config,
+                )
+
+            response = await asyncio.wait_for(asyncio.to_thread(_call_model), timeout=12.0)
+            usage_meta = getattr(response, "usage_metadata", None)
+            env.add_usage(
+                TokenUsage(
+                    input_tokens=getattr(usage_meta, "prompt_token_count", 0) or 0,
+                    output_tokens=getattr(usage_meta, "candidates_token_count", 0) or 0,
+                    model=model,
+                )
+            )
+
+            fn_calls = list(getattr(response, "function_calls", None) or [])
+            if not fn_calls:
+                final_reply = str(getattr(response, "text", "") or "").strip()
+                break
+
+            # Preserve the model's function-call turn in contents
+            candidates = getattr(response, "candidates", None) or []
+            if candidates and getattr(candidates[0], "content", None) is not None:
+                contents.append(candidates[0].content)
+
+            calls_to_run = fn_calls[:3]
+            first_name = str(getattr(calls_to_run[0], "name", "") or "search_catalog_db")
+            yield _format_sse(
+                "status",
+                {
+                    "step": f"tool:{first_name}",
+                    "message": self._tool_status_label(first_name, locale_guess),
+                },
+            )
+
+            step_results = await asyncio.gather(
+                *(
+                    self._execute_tool(
+                        env,
+                        str(getattr(fc, "name", "") or ""),
+                        dict(getattr(fc, "args", None) or {}),
+                        step_num,
+                    )
+                    for fc in calls_to_run
+                )
+            )
+            env.trace.extend(step_results)
+
+            if env.clarify_request is not None:
+                break
+
+            response_parts = [
+                types.Part.from_function_response(
+                    name=res.tool,
+                    response={"result": res.observation, "count": res.result_count},
+                )
+                for res in step_results
+            ]
+            contents.append(types.Content(role="user", parts=response_parts))
+
+        # Store final reply on env via sentinel attribute for unified emission
+        env._final_reply = final_reply  # type: ignore[attr-defined]
+        env._final_locale = _detect_locale(final_reply or req.message, locale_guess)  # type: ignore[attr-defined]
+
+    async def _run_structured_loop(
+        self,
+        env: AgentEnvironment,
+        t0: float,
+    ) -> AsyncGenerator[str, None]:
+        """Provider-agnostic typed structured-output ReAct loop (for OpenAI, Ollama, or mocked LLM tests)."""
+        final_decision: AgentDecision | None = None
+        for step_num in range(1, self._max_steps + 1):
+            elapsed = time.perf_counter() - t0
+            if elapsed >= self._total_timeout:
+                logger.warning("Structured agent loop reached timeout (%.1fs) at step %d", elapsed, step_num)
+                break
+
+            prompt = self._build_step_prompt(env, step_num=step_num)
+            decision, usage = await self._llm.generate_structured(
+                prompt=prompt,
+                response_model=AgentDecision,
+                system_instruction=AGENT_STRUCTURED_PROMPT,
+                temperature=0.15,
+            )
+            env.add_usage(usage)
+
+            if decision is None:
+                if step_num == 1:
+                    raise RuntimeError("AgentRuntime received no LLM decision on step 1")
+                break
+
+            if decision.action == "clarify" and decision.clarify is not None:
+                env.clarify_request = decision.clarify
+                env._final_locale = decision.detected_locale  # type: ignore[attr-defined]
+                return
+
+            if decision.action == "finish" or not decision.tool_calls or step_num == self._max_steps:
+                final_decision = decision
+                break
+
+            calls = decision.tool_calls[:3]
+            first_tool = calls[0].tool
+            yield _format_sse(
+                "status",
+                {
+                    "step": f"tool:{first_tool}",
+                    "message": self._tool_status_label(first_tool, decision.detected_locale),
+                },
+            )
+            step_results = await asyncio.gather(
+                *(self._execute_tool(env, call.tool, call.to_arguments(), step_num) for call in calls)
+            )
+            env.trace.extend(step_results)
+
+        if final_decision is not None:
+            env.selected_product_ids = list(final_decision.selected_product_ids)
+            env._final_reply = final_decision.reply  # type: ignore[attr-defined]
+            env._final_locale = final_decision.detected_locale  # type: ignore[attr-defined]
+        else:
+            env._final_reply = ""  # type: ignore[attr-defined]
+            env._final_locale = _detect_locale(env.request.message, env.request.locale)  # type: ignore[attr-defined]
+
     async def run_stream(
         self,
         req: ChatStreamRequest,
         trace_id: str,
-    ) -> AsyncGenerator[str, None] | None:
+    ) -> AsyncGenerator[str, None]:
         """
-        Execute the multi-step ReAct loop and yield SSE events.
-        Raises RuntimeError if Step 1 fails to get a decision so orchestrator can fall back cleanly.
+        Execute the multi-step agent loop (native Gemini Function Calling when GeminiProvider is active,
+        else typed structured-output loop) and stream SSE events.
         """
         t0 = time.perf_counter()
         env = AgentEnvironment(request=req)
-        final_decision: AgentDecision | None = None
 
         yield _format_sse(
             "status",
@@ -592,79 +992,54 @@ class MomoAgentRuntime:
             },
         )
 
-        for step_num in range(1, self._max_steps + 1):
-            elapsed = time.perf_counter() - t0
-            if elapsed >= self._total_timeout:
-                logger.warning("AgentRuntime reached total timeout (%.1fs) at step %d", elapsed, step_num)
-                break
+        if self.uses_native_gemini_fc:
+            async for status_ev in self._run_gemini_native_loop(env, t0=t0):
+                yield status_ev
+        else:
+            async for status_ev in self._run_structured_loop(env, t0=t0):
+                yield status_ev
 
-            prompt = self._build_step_prompt(env, step_num=step_num)
-            decision, usage = await self._llm.generate_structured(
-                prompt=prompt,
-                response_model=AgentDecision,
-                system_instruction=AGENT_SYSTEM_PROMPT,
-                temperature=0.15,
+        locale = str(getattr(env, "_final_locale", _detect_locale(req.message, req.locale)))
+
+        if env.clarify_request is not None:
+            intent_payload = ParsedIntent(
+                raw_query=req.message,
+                locale=locale,
+                needs_clarification=True,
+                clarify=env.clarify_request,
             )
-            env.add_usage(usage)
-
-            if decision is None:
-                if step_num == 1:
-                    raise RuntimeError("AgentRuntime received no LLM decision on step 1")
-                break
-
-            if decision.action == "clarify" and decision.clarify is not None:
-                intent_payload = ParsedIntent(
-                    raw_query=req.message,
-                    locale=decision.detected_locale,
-                    needs_clarification=True,
-                    clarify=decision.clarify,
-                )
-                yield _format_sse("intent", intent_payload.model_dump(mode="json"))
-                yield _format_sse("clarify", decision.clarify.model_dump(mode="json"))
-                latency_ms = int((time.perf_counter() - t0) * 1000)
-                yield _format_sse(
-                    "done",
-                    {
-                        "trace_id": trace_id,
-                        "latency_ms": latency_ms,
-                        "estimated_cost_vnd": env.total_usage.estimated_cost_vnd(),
-                        "total_found": 0,
-                        "needs_clarification": True,
-                        "agent_steps": len(env.trace),
-                    },
-                )
-                return
-
-            if decision.action == "finish" or not decision.tool_calls or step_num == self._max_steps:
-                final_decision = decision
-                break
-
-            # Execute up to 3 tool calls in parallel for this step
-            calls = decision.tool_calls[:3]
-            first_tool = calls[0].tool
+            yield _format_sse("intent", intent_payload.model_dump(mode="json"))
+            yield _format_sse("clarify", env.clarify_request.model_dump(mode="json"))
+            latency_ms = int((time.perf_counter() - t0) * 1000)
             yield _format_sse(
-                "status",
+                "done",
                 {
-                    "step": f"tool:{first_tool}",
-                    "message": self._tool_status_label(first_tool, decision.detected_locale),
+                    "trace_id": trace_id,
+                    "latency_ms": latency_ms,
+                    "estimated_cost_vnd": env.total_usage.estimated_cost_vnd(),
+                    "total_found": 0,
+                    "needs_clarification": True,
+                    "agent_steps": len(env.trace),
                 },
             )
-            step_results = await asyncio.gather(*(self._execute_tool(env, call, step_num) for call in calls))
-            env.trace.extend(step_results)
+            return
 
-        # Build final intent, cards, and reply
-        locale = final_decision.detected_locale if final_decision else req.locale
-        selected_ids = list(final_decision.selected_product_ids) if final_decision else []
-        if not selected_ids and env.collected_products and env.trace and not (final_decision and final_decision.reply):
+        selected_ids = list(env.selected_product_ids)
+        # If the agent searched tools and found items but forgot to call `present_products`, show top collected items.
+        search_tools_used = any(
+            t.tool in {"search_catalog_db", "search_live_web", "compose_outfit", "extract_product_url"}
+            for t in env.trace
+        )
+        if not selected_ids and search_tools_used and env.collected_products:
             selected_ids = list(env.collected_products.keys())[: req.limit]
 
         cards = self._build_cards_from_selection(env, selected_ids, locale=locale)
         is_conversational = not env.trace and not cards
 
-        # Background persist any newly discovered web products to Supabase
         if env.discovered_web_products:
             self._schedule_background_persist(env.discovered_web_products)
 
+        reply_text = str(getattr(env, "_final_reply", "") or "").strip()
         inferred_cat = cards[0].category if cards and len({c.category for c in cards}) == 1 else None
         intent_out = ParsedIntent(
             raw_query=req.message,
@@ -675,7 +1050,7 @@ class MomoAgentRuntime:
             chips=list(req.chips),
             include_sources=list(req.sources),
             is_conversational=is_conversational,
-            conversational_reply=final_decision.reply if (is_conversational and final_decision) else None,
+            conversational_reply=reply_text if is_conversational else None,
         )
         yield _format_sse("intent", intent_out.model_dump(mode="json"))
 
@@ -690,7 +1065,6 @@ class MomoAgentRuntime:
                 },
             )
 
-        reply_text = (final_decision.reply if final_decision else "").strip()
         if not reply_text:
             if cards:
                 reply_text = (

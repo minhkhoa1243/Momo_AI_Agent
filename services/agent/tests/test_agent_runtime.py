@@ -23,7 +23,7 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class ScriptedAgentLLM(LLMProvider):
-    name = "gemini"
+    name = "openai"
 
     def __init__(self, decisions: list[AgentDecision]):
         self._decisions = list(decisions)
@@ -38,9 +38,9 @@ class ScriptedAgentLLM(LLMProvider):
     ) -> tuple[T | None, TokenUsage]:
         self.prompts.append(prompt)
         if not self._decisions:
-            return None, TokenUsage(model="gemini-agent")
+            return None, TokenUsage(model="structured-agent")
         decision = self._decisions.pop(0)
-        return decision, TokenUsage(input_tokens=120, output_tokens=60, model="gemini-agent")  # type: ignore[return-value]
+        return decision, TokenUsage(input_tokens=120, output_tokens=60, model="structured-agent")  # type: ignore[return-value]
 
     async def generate_text(
         self,
@@ -48,7 +48,7 @@ class ScriptedAgentLLM(LLMProvider):
         system_instruction: str = "",
         temperature: float = 0.3,
     ) -> tuple[str | None, TokenUsage]:
-        return None, TokenUsage(model="gemini-agent")
+        return None, TokenUsage(model="structured-agent")
 
     async def embed_text(self, text: str) -> list[float] | None:
         return [0.1, 0.2, 0.3, 0.4]
@@ -130,7 +130,6 @@ async def test_agent_runtime_multistep_db_then_web_and_save(tmp_path):
     )
     obs = ObservabilityService(Settings(_env_file=None), repo)
 
-    # Mock live web search returning a real t-shirt
     web_payload = {
         "products": [
             {
@@ -153,7 +152,6 @@ async def test_agent_runtime_multistep_db_then_web_and_save(tmp_path):
     fake_web_client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kw: fake_web_resp))
     gemini_web = GeminiWebSearchConnector(enabled=True, client=fake_web_client)
 
-    # Compute the deterministic ID that GeminiWebSearchConnector will generate, or read dynamically via a wrapper
     class DynamicAgentLLM(ScriptedAgentLLM):
         async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
             self.prompts.append(prompt)
@@ -166,19 +164,22 @@ async def test_agent_runtime_multistep_db_then_web_and_save(tmp_path):
                         tool_calls=[
                             ToolCallRequest(
                                 tool="search_catalog_db",
-                                arguments={"query": "áo thun", "category": "tops", "price_max": 200000},
+                                query="áo thun",
+                                category="tops",
+                                price_max=200000,
                             ),
                             ToolCallRequest(
                                 tool="search_catalog_db",
-                                arguments={"query": "quần tây", "category": "bottoms", "price_max": 200000},
+                                query="quần tây",
+                                category="bottoms",
+                                price_max=200000,
                             ),
                         ],
                         detected_locale="vi",
                     ),
-                    TokenUsage(model="gemini-agent"),
+                    TokenUsage(model="structured-agent"),
                 )
             if step == 2:
-                # Verify bikini was filtered out of DB observations!
                 assert "Bikini" not in prompt
                 assert "local_brand:trouser-1" in prompt
                 return (
@@ -188,18 +189,15 @@ async def test_agent_runtime_multistep_db_then_web_and_save(tmp_path):
                         tool_calls=[
                             ToolCallRequest(
                                 tool="search_live_web",
-                                arguments={
-                                    "query": "áo thun trắng nam dưới 150k",
-                                    "category": "tops",
-                                    "price_max": 150000,
-                                },
+                                query="áo thun trắng nam dưới 150k",
+                                category="tops",
+                                price_max=150000,
                             )
                         ],
                         detected_locale="vi",
                     ),
-                    TokenUsage(model="gemini-agent"),
+                    TokenUsage(model="structured-agent"),
                 )
-            # Step 3: extract the discovered web product ID from the prompt observation
             web_id = ""
             for line in prompt.splitlines():
                 if "Áo Thun Cotton Basic Trắng Nam" in line and "id=" in line:
@@ -214,7 +212,7 @@ async def test_agent_runtime_multistep_db_then_web_and_save(tmp_path):
                     selected_product_ids=[web_id, "local_brand:trouser-1", "hallucinated:fake-id"],
                     detected_locale="vi",
                 ),
-                TokenUsage(model="gemini-agent"),
+                TokenUsage(model="structured-agent"),
             )
 
     llm = DynamicAgentLLM([])
@@ -240,6 +238,78 @@ async def test_agent_runtime_multistep_db_then_web_and_save(tmp_path):
     assert "hallucinated:fake-id" not in returned_ids
     done_ev = next(data for name, data in events if name == "done")
     assert done_ev["agent_steps"] == 3
+
+
+@pytest.mark.asyncio
+async def test_gemini_native_function_calling_loop(tmp_path):
+    """Verify native Gemini API FunctionDeclaration + Part.from_function_response multi-step flow."""
+    repo = LocalSQLiteCatalogRepo(tmp_path / "gemini_native.db")
+    await repo.upsert_products(
+        [
+            _make_product("trouser-1", "Quần tây dài nam ống côn", "bottoms", 159999, "MayBaeby"),
+            _make_product("bikini-1", "Quần Degrey Bikini Bottom", "bottoms", 260000, "Degrey"),
+        ]
+    )
+    obs = ObservabilityService(Settings(_env_file=None), repo)
+
+    calls_seen: list[dict] = []
+
+    class FakeGeminiModels:
+        def generate_content(self, **kwargs):
+            calls_seen.append(kwargs)
+            turn = len(calls_seen)
+            if turn == 1:
+                assert kwargs["config"].tools is not None
+                fc = SimpleNamespace(
+                    name="search_catalog_db",
+                    args={"query": "quần tây", "category": "bottoms", "price_max": 300000},
+                )
+                return SimpleNamespace(
+                    function_calls=[fc],
+                    text="",
+                    candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[]))],
+                    usage_metadata=SimpleNamespace(prompt_token_count=100, candidates_token_count=30),
+                )
+            if turn == 2:
+                fc = SimpleNamespace(name="present_products", args={"product_ids": ["local_brand:trouser-1"]})
+                return SimpleNamespace(
+                    function_calls=[fc],
+                    text="",
+                    candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[]))],
+                    usage_metadata=SimpleNamespace(prompt_token_count=150, candidates_token_count=20),
+                )
+            return SimpleNamespace(
+                function_calls=[],
+                text="Mình tìm được mẫu quần tây dài nam ống côn giá 159.999đ rất hợp ngân sách của bạn nhé!",
+                candidates=[],
+                usage_metadata=SimpleNamespace(prompt_token_count=180, candidates_token_count=40),
+            )
+
+    fake_gemini_provider = SimpleNamespace(
+        name="gemini",
+        _client=SimpleNamespace(models=FakeGeminiModels()),
+        _model="gemini-3.5-flash-lite",
+    )
+    llm = ScriptedAgentLLM([])
+    runtime = MomoAgentRuntime(
+        llm=llm,
+        repo=repo,
+        ranking_engine=RankingEngine(),
+        observability=obs,
+        gemini_provider=fake_gemini_provider,  # type: ignore[arg-type]
+        max_steps=4,
+    )
+    assert runtime.uses_native_gemini_fc is True
+
+    req = ChatStreamRequest(message="Tìm quần tây nam dưới 300k", locale="vi")
+    chunks = [chunk async for chunk in runtime.run_stream(req, trace_id="trace-gemini")]
+    events = _parse_sse_events(chunks)
+
+    products_ev = next(data for name, data in events if name == "products")
+    assert [it["id"] for it in products_ev["items"]] == ["local_brand:trouser-1"]
+    tokens = "".join(data["text"] for name, data in events if name == "token")
+    assert "159.999đ" in tokens
+    assert len(calls_seen) == 3
 
 
 @pytest.mark.asyncio
