@@ -74,14 +74,12 @@ class BPipelineProductSearch:
     def _to_b_request(self, q: CandidateQuery) -> Any:
         from app.schemas.intent import ParsedIntent
 
-        cat_kw = _CATEGORY_KEYWORDS_VI.get(q.category, q.category)
-        # Keep keywords_vi empty for structured slot searches so English-titled local brand items
-        # (e.g. "Varsity Jacket", "Zip Hoodie", "Midi Dress") aren't filtered out by Vietnamese tokens,
-        # while raw_query preserves a Vietnamese query string for optional live connectors (Tiki/Serper).
+        cat_kw = q.keyword or _CATEGORY_KEYWORDS_VI.get(q.category, q.category)
+        # A plain slot can use any title in the category. An editorial plan supplies a specific keyword.
         return ParsedIntent(
             raw_query=cat_kw,
             category=q.category,
-            keywords_vi=[],
+            keywords_vi=[q.keyword] if q.keyword else [],
             gender=q.gender,
             color=q.color,
             style=q.style,
@@ -124,8 +122,15 @@ class BPipelineProductSearch:
 
     async def search(self, q: CandidateQuery) -> list[CandidateProduct]:
         intent = self._to_b_request(q)
-        search_res = await self._search_engine.search(intent, limit_per_source=max(40, q.limit * 3))
-        ranked_cards = self._ranking_engine.rank(search_res.products, intent, relevance_threshold=0.20)
+        threshold = 0.35 if q.keyword else 0.20
+        search_res = await self._search_engine.search(
+            intent,
+            limit_per_source=max(40, q.limit * 3),
+            should_supplement=lambda products: (
+                len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3
+            ),
+        )
+        ranked_cards = self._ranking_engine.rank(search_res.products, intent, relevance_threshold=threshold)
 
         excluded = set(q.exclude_ids)
         candidates: list[CandidateProduct] = []

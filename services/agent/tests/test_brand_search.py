@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app.connectors.shopify_haravan import ShopifyHaravanConnector
+from app.jobs.seed_demo import get_demo_products
+from app.pipeline.intent_parser import IntentParser
+from app.pipeline.ranking import RankingEngine
+from app.providers.database import LocalSQLiteCatalogRepo
+from app.providers.llm import LocalHeuristicProvider
+from app.schemas.intent import ParsedIntent
+from app.schemas.product import ProductSource
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "brand", "category"),
+    [
+        ("Devotus", "Devotus", None),
+        ("Hades Studio", "Hades", None),
+        ("áo Hades", "Hades", "tops"),
+        ("local brand Devotus", "Devotus", None),
+        ("Levents", "Levents", None),
+    ],
+)
+async def test_store_directory_supplies_brand_to_intent_without_llm(query, brand, category):
+    intent, _ = await IntentParser(LocalHeuristicProvider()).parse(query)
+    assert (intent.brand, intent.category) == (brand, category)
+    assert not intent.needs_clarification
+
+
+@pytest.mark.asyncio
+async def test_search_resolves_newly_indexed_brand_without_changing_parser(tmp_path: Path):
+    repo = LocalSQLiteCatalogRepo(tmp_path / "catalog.sqlite")
+    existing = get_demo_products()[0].model_copy(update={"brand": "Garden Archive"})
+    short_brand = existing.model_copy(update={"id": "local_brand:veya", "external_id": "veya", "brand": "Veya"})
+    await repo.upsert_products([existing, short_brand])
+    parser = IntentParser(LocalHeuristicProvider(), find_brand=repo.find_brand)
+    intent, _ = await parser.parse("garden archive")
+    assert intent.brand == "Garden Archive"
+    assert intent.needs_clarification is False
+    short, _ = await parser.parse("veya")
+    assert short.brand == "Veya" and not short.is_conversational
+    assert (await parser.parse("thương hiệu New Label"))[0].brand == "New Label"
+
+
+@pytest.mark.asyncio
+async def test_known_brand_search_does_not_inject_irrelevant_model_keywords():
+    class UnexpectedLLM:
+        async def generate_structured(self, **kwargs):
+            pytest.fail("The catalog already resolves this brand and its filters")
+
+    parser = IntentParser(UnexpectedLLM())
+    first, _ = await parser.parse("áo Hades dưới 700k")
+    assert (first.brand, first.category, first.price_max) == ("Hades", "tops", 700_000)
+    assert first.keywords_en == []
+    alias, _ = await parser.parse("Hades Studio")
+    assert alias.keywords_vi == ["Hades"]
+
+
+@pytest.mark.asyncio
+async def test_live_official_brand_search_respects_category_availability_and_source(monkeypatch):
+    def respond(request):
+        assert request.url.host == "devotus.vn"
+        assert request.url.path == "/collections/all/products.json"
+        return httpx.Response(
+            200,
+            json={
+                "products": [
+                    {
+                        "id": 1,
+                        "title": "Ripple Jacket",
+                        "handle": "ripple-jacket",
+                        "variants": [{"price": "400000", "available": False}, {"price": "900000", "available": True}],
+                    },
+                    {"id": 2, "title": "Ripple Jacket Sold Out", "variants": [{"price": "300000", "available": False}]},
+                    {"id": 3, "title": "Ripple Jeans", "variants": [{"price": "700000", "available": True}]},
+                ]
+            },
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    connector = ShopifyHaravanConnector(enabled_live=True)
+    intent = ParsedIntent(raw_query="Devotus jacket", brand="Devotus", category="outerwear")
+    [product] = await connector.search(intent)
+    assert (product.brand, product.title, product.price) == ("Devotus", "Ripple Jacket", 900_000)
+    assert product.url == "https://devotus.vn/products/ripple-jacket"
+    assert await connector.search(intent.model_copy(update={"include_sources": [ProductSource.TIKI]})) == []
+
+
+def test_brand_search_rejects_different_labeled_brand_even_if_title_mentions_requested_brand():
+    template = get_demo_products()[0]
+    branded = template.model_copy(
+        update={"id": "local_brand:official", "title": "Ripple Jacket", "brand": "Devotus", "category": "outerwear"}
+    )
+    oem = branded.model_copy(update={"id": "tiki:oem", "title": "Áo khoác Devotus", "brand": "OEM"})
+    intent = ParsedIntent(raw_query="local brand Devotus", brand="Devotus", keywords_vi=["local brand", "Devotus"])
+    assert [p.id for p in RankingEngine().rank([oem, branded], intent)] == [branded.id]

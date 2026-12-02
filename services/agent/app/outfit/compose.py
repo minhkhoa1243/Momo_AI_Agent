@@ -13,7 +13,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import random
+import re
 from itertools import islice, product
+
+from app.connectors.normalizers import classify_fashion_title, infer_color, normalize_color
+from app.providers.database import normalize_vi
 
 from .rules import score_combo
 from .schemas import (
@@ -26,6 +30,7 @@ from .schemas import (
     GarmentItem,
     Style,
 )
+from .style_inspiration import StyleRecommendation, StyleSlot
 from .trace import Tracer
 
 CANDIDATES_PER_SLOT = 12  # số ứng viên lấy từ search cho mỗi slot
@@ -43,6 +48,54 @@ OCCASION_STYLE: dict[str, Style] = {
     "work": "smart_casual",
     "party": "formal",
 }
+
+_SLEEVE_LENGTHS = {
+    "long": ("dai tay", "tay dai", "long sleeve", "long sleeves"),
+    "short": ("coc tay", "tay coc", "ngan tay", "tay ngan", "short sleeve", "short sleeves"),
+    "sleeveless": ("sat nach", "khong tay", "ba lo", "sleeveless"),
+}
+_VISUAL_DETAILS = (
+    ("ong rong", "wide leg", "wide legs", "palazzo"),
+    ("ong suong", "straight leg", "straight fit"),
+    ("linen", "vai lanh", "vai dui"),
+    ("nhung gan", "corduroy"),
+    ("da lon", "suede"),
+    ("mui vuong", "square toe"),
+)
+_LIGHT_NEUTRALS = {"white", "cream", "beige"}
+_DARK_NEUTRALS = {"black", "navy"}
+
+
+def _padded_title(value: str) -> str:
+    return f" {' '.join(re.findall(r'[a-z0-9]+', normalize_vi(value)))} "
+
+
+def _sleeve_length(value: str) -> str | None:
+    for length, terms in _SLEEVE_LENGTHS.items():
+        if any(f" {term} " in value for term in terms):
+            return length
+    return None
+
+
+def _visual_match(product: CandidateProduct, slot: StyleSlot) -> float:
+    title = _padded_title(product.title)
+    reference = _padded_title(slot.keyword)
+    reference_sleeve = _sleeve_length(reference)
+    product_sleeve = _sleeve_length(title)
+    if reference_sleeve and product_sleeve and product_sleeve != reference_sleeve:
+        return -1
+    reference_color = normalize_color(slot.color)
+    product_color = normalize_color(product.attributes.get("color")) or infer_color(product.title)
+    if (reference_color in _LIGHT_NEUTRALS and product_color in _DARK_NEUTRALS) or (
+        reference_color in _DARK_NEUTRALS and product_color in _LIGHT_NEUTRALS
+    ):
+        return -1
+    dimensions = (*_VISUAL_DETAILS, *_SLEEVE_LENGTHS.values())
+    matches = sum(
+        any(f" {term} " in reference for term in terms) and any(f" {term} " in title for term in terms)
+        for terms in dimensions
+    )
+    return matches + 0.75 * bool(reference_color and reference_color == product_color)
 
 
 def combo_id(items: list[ComboItem]) -> str:
@@ -63,28 +116,54 @@ def sample_candidates(cands: list[CandidateProduct], rng: random.Random) -> list
 
 
 class ComposeService:
-    def __init__(self, search, flatlay, store, settings):
+    def __init__(self, search, flatlay, store, settings, inspiration=None):
         self.search = search
         self.flatlay = flatlay
         self.store = store
         self.settings = settings
+        self.inspiration = inspiration
 
-    async def _find(self, it: GarmentItem, req: ComposeRequest, gender, relax: bool) -> list[CandidateProduct]:
+    async def _find(
+        self, it: GarmentItem, req: ComposeRequest, gender, relax: bool, guidance: StyleSlot | None = None
+    ) -> list[CandidateProduct]:
         occ = req.constraints.occasion
+        category = it.category
+        if category == "tops" and guidance and classify_fashion_title(guidance.keyword) == "outerwear":
+            category = "outerwear"
         q = CandidateQuery(
-            category=it.category,
+            category=category,
             gender=gender,
-            style=None if relax else (OCCASION_STYLE[occ] if occ else it.style),
+            keyword=guidance.keyword if guidance else None,
+            style=guidance.style
+            if guidance and guidance.style
+            else (None if relax else (OCCASION_STYLE[occ] if occ else it.style)),
             price_max=None if relax else req.constraints.budget,
             limit=CANDIDATES_PER_SLOT,
         )
-        return await self.search.search(q)
+        products = await self.search.search(q)
+        return [
+            p
+            for p in products
+            if p.category == category and (it.category != "shoes" or classify_fashion_title(p.title) == "shoes")
+        ]
 
     async def run(self, req: ComposeRequest, request_id: str | None = None) -> ComposeResponse:
         tr = Tracer("compose", request_id)
         rng = random.Random(req.seed if req.seed is not None else 0)
         relaxed: list[str] = []
         gender = req.gender or next((i.gender for i in req.items if i.gender), None)
+        wants_reference = bool(req.style_query and req.style_query.strip())
+        recommendation = StyleRecommendation()
+        if wants_reference and self.inspiration:
+            async with tr.step("find_style_references") as step:
+                recommendation = await self.inspiration.recommend(req)
+                step["references"] = len(recommendation.references)
+                if recommendation.photo:
+                    step["photo_provider"] = recommendation.photo.provider
+        plan = recommendation.plan
+        if wants_reference and not plan:
+            return ComposeResponse(combos=[], reference_status="unavailable", latency_ms=tr.elapsed_ms)
+        guidance = {slot.category: slot for slot in plan.slots} if plan else {}
 
         with tr.sync_step("plan_slots") as s:
             locked = [i for i in req.items if i.locked]
@@ -92,21 +171,33 @@ class ComposeService:
             s["locked"] = ",".join(i.category for i in locked)
             s["unlocked"] = ",".join(i.category for i in unlocked)
 
+        visual_fit: dict[tuple[str, str], float] = {}
         async with tr.step("search_candidates", provider=self.search.name) as s:
+            searchable = [item for item in unlocked if not plan or item.category in guidance]
             results = await asyncio.gather(
-                *(self._find(i, req, gender, False) for i in unlocked), return_exceptions=True
+                *(self._find(i, req, gender, False, guidance.get(i.category)) for i in searchable),
+                return_exceptions=True,
             )
-            pools: dict[str, list[CandidateProduct]] = {}
-            for it, res in zip(unlocked, results, strict=True):
+            pools: dict[str, list[CandidateProduct]] = {item.id: [] for item in unlocked}
+            for it, res in zip(searchable, results, strict=True):
                 if isinstance(res, BaseException):
                     tr.fail("search_slot", f"{type(res).__name__}: {res}", slot=it.category)
                     res = []
+                if recommendation.photo and (slot := guidance.get(it.category)):
+                    close = [(fit, candidate) for candidate in res if (fit := _visual_match(candidate, slot)) >= 0]
+                    res = [candidate for _, candidate in sorted(close, key=lambda pair: -pair[0])]
+                    visual_fit.update({(it.category, candidate.id): fit for fit, candidate in close})
                 pools[it.id] = res
             s["sizes"] = ",".join(f"{i.category}={len(pools[i.id])}" for i in unlocked)
 
         # Slot rỗng → bỏ ràng buộc giá/style; vẫn rỗng → giữ nguyên món gốc (coi như khóa)
         for it in list(unlocked):
             if pools[it.id]:
+                continue
+            if plan:
+                relaxed.append(f"Chưa tìm được {it.category} theo bài tham khảo, giữ món hiện tại")
+                unlocked.remove(it)
+                locked.append(it.model_copy(update={"locked": True}))
                 continue
             async with tr.step("relax", slot=it.category) as s:
                 try:
@@ -122,10 +213,14 @@ class ComposeService:
                 s["n"] = len(pools[it.id])
 
         # Món khóa có thể là ảnh cắt từ ảnh mẫu (không giá) hoặc sản phẩm thật từ thẻ "Phối đồ với món này"
-        locked_items = [ComboItem(slot=i.category, locked=True, source_item=i, product=i.product) for i in locked]
+        locked_items = []
+        for item in locked:
+            if item.category == "shoes" and item.product and classify_fashion_title(item.product.title) != "shoes":
+                item = item.model_copy(update={"product": None, "image_url": None})
+            locked_items.append(ComboItem(slot=item.category, locked=True, source_item=item, product=item.product))
 
         with tr.sync_step("enumerate") as s:
-            sampled = [sample_candidates(pools[i.id], rng) for i in unlocked]
+            sampled = [pools[i.id][:SAMPLE_PER_SLOT] if plan else sample_candidates(pools[i.id], rng) for i in unlocked]
             space = list(islice(product(*sampled), MAX_ENUM)) if unlocked else [()]
             s["n"] = len(space)
 
@@ -145,12 +240,27 @@ class ComposeService:
                     reason=reason,
                 )
                 combo.within_budget = budget is None or combo.total_price <= budget
-                scored.append((br.total + rng.uniform(0, JITTER), combo))
+                if plan:
+                    match = sum(
+                        (
+                            visual_fit.get((item.slot, item.product.id), 0)
+                            if recommendation.photo and item.product
+                            else bool((color := normalize_color(slot.color)) and color == normalize_color(item.color))
+                        )
+                        + bool(slot.style and slot.style == item.style)
+                        for item in new_items
+                        if (slot := guidance.get(item.slot))
+                    )
+                    scored.append((br.total + (0.17 if recommendation.photo else 0.07) * match, combo))
+                else:
+                    scored.append((br.total + rng.uniform(0, JITTER), combo))
             s["n"] = len(scored)
 
         with tr.sync_step("budget_filter") as s:
             ok = [x for x in scored if x[1].within_budget]
-            if not ok and scored:
+            if plan and not unlocked:
+                ok = []
+            if not ok and scored and not plan:
                 relaxed.append("Không có combo nào trong ngân sách — hiển thị combo gần nhất")
                 ok = sorted(scored, key=lambda x: x[1].total_price)[: max(20, req.num_combos)]
             s["in_budget"] = len(ok)
@@ -174,6 +284,10 @@ class ComposeService:
             relaxed_constraints=relaxed,
             latency_ms=tr.elapsed_ms,
             trace=tr.steps if self.settings.debug_trace else None,
+            references=recommendation.references,
+            reference_photo=recommendation.photo,
+            reference_status="used" if plan else None,
+            style_summary=plan.summary if plan else None,
         )
 
     @staticmethod

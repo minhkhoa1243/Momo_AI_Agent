@@ -63,7 +63,7 @@ class ParallelSearchEngine:
             "exclude_sources": [s.value for s in intent.exclude_sources],
         }
         digest = hashlib.sha256(json.dumps(key_payload, sort_keys=True).encode("utf-8")).hexdigest()[:20]
-        return f"momo:search:{digest}"
+        return f"momo:search:v3:{digest}"
 
     async def _run_connector(
         self, connector: BaseConnector, intent: ParsedIntent, limit: int
@@ -115,7 +115,7 @@ class ParallelSearchEngine:
                 failed_sources.append(name)
                 continue
             for p in items:
-                if p.id not in deduped or name in {"tiki_live", "gemini_web_search"}:
+                if p.id not in deduped or name in {"tiki_live", "gemini_web_search", "local_brand_json"}:
                     deduped[p.id] = p
 
         extra = [c for c in self._fallback_connectors if c.is_enabled and c.name not in active_names]

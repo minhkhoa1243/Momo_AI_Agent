@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import sqlite3
 import unicodedata
 import uuid
@@ -25,6 +26,10 @@ def normalize_vi(text: str) -> str:
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
 
 
+def _brand_filter_value(value: str) -> str | None:
+    return value if re.fullmatch(r"[^%_*\\]{1,100}", value) else None
+
+
 class CatalogRepository(ABC):
     name: str = "abstract"
 
@@ -43,8 +48,13 @@ class CatalogRepository(ABC):
         price_max: int | None = None,
         query_embedding: list[float] | None = None,
         limit: int = 80,
+        brand: str | None = None,
     ) -> list[Product]:
         """Retrieve candidate products from the indexed catalog."""
+
+    async def find_brand(self, name: str) -> str | None:
+        """Resolve an exact user-supplied brand name when present in the catalog."""
+        return None
 
     @abstractmethod
     async def get_product(self, product_id: str) -> Product | None:
@@ -261,6 +271,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
         price_max: int | None = None,
         query_embedding: list[float] | None = None,
         limit: int = 80,
+        brand: str | None = None,
     ) -> list[Product]:
         def _query() -> list[Product]:
             sql = "SELECT * FROM products WHERE 1=1"
@@ -287,6 +298,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                 rows = conn.execute(sql, params).fetchall()
 
             norm_terms = [normalize_vi(t) for t in query_terms if t and t.strip()]
+            norm_brand = normalize_vi(brand or "")
             scored: list[tuple[float, Product]] = []
             for row in rows:
                 blob = row["search_blob"]
@@ -313,15 +325,26 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                         p_norm = math.sqrt(sum(b * b for b in product_embedding))
                         if q_norm and p_norm:
                             semantic_score = max(0.0, dot / (q_norm * p_norm))
-                if hit_score <= 0 and semantic_score < 0.2 and not category:
+                exact_brand = bool(norm_brand and normalize_vi(row["brand"] or "") == norm_brand)
+                if not exact_brand and hit_score <= 0 and semantic_score < 0.2 and not category:
                     continue
                 product = self._row_to_product(row)
                 if semantic_score > 0:
                     product.semantic_score = round(min(1.0, semantic_score), 4)
-                scored.append((hit_score + semantic_score * 3.0, product))
+                scored.append((hit_score + semantic_score * 3.0 + (20 if exact_brand else 0), product))
 
             scored.sort(key=lambda x: (x[0], x[1].sold_count), reverse=True)
             return [p for _, p in scored[:limit]]
+
+        return await asyncio.to_thread(_query)
+
+    async def find_brand(self, name: str) -> str | None:
+        def _query():
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT brand FROM products WHERE lower(trim(brand)) = lower(?) LIMIT 1", (name.strip(),)
+                ).fetchone()
+            return row["brand"] if row else None
 
         return await asyncio.to_thread(_query)
 
@@ -552,11 +575,39 @@ class SupabaseCatalogRepo(CatalogRepository):
         price_max: int | None = None,
         query_embedding: list[float] | None = None,
         limit: int = 80,
+        brand: str | None = None,
     ) -> list[Product]:
         # Use the single cleanest primary term for Postgres FTS (combining VN + EN duplicates
         # into one AND-ed tsquery breaks lexical match on Vietnamese-only titles).
         cleaned_terms = [t.strip() for t in query_terms if t and t.strip()]
         query_text = cleaned_terms[0] if cleaned_terms else ""
+        brand_value = _brand_filter_value(brand) if brand else None
+
+        def _filter_table(exact_brand: str | None = None):
+            q = self._client.table("products").select("*")
+            if exact_brand:
+                q = q.ilike("brand", exact_brand)
+            if category:
+                q = q.eq("category", category)
+            if sources:
+                q = q.in_("source", [s.value for s in sources])
+            if exclude_sources:
+                for source in exclude_sources:
+                    q = q.neq("source", source.value)
+            if price_min is not None:
+                q = q.gte("price", price_min)
+            if price_max is not None:
+                q = q.lte("price", price_max)
+            fetch_cap = limit if exact_brand or category else max(limit, 250)
+            return q.order("sold_count", desc=True).limit(fetch_cap).execute()
+
+        exact_items = []
+        if brand_value:
+            try:
+                res = await asyncio.to_thread(_filter_table, brand_value)
+                exact_items = [self._dict_to_product(row) for row in (res.data or [])]
+            except Exception as exc:
+                logger.info("Exact catalog brand lookup unavailable (%s)", type(exc).__name__)
 
         def _query():
             rpc_params = {
@@ -586,23 +637,9 @@ class SupabaseCatalogRepo(CatalogRepository):
 
         # Supplement when RPC returns too few rows (e.g. accent-less short query, synonym, or
         # rows without text_embedding) so RankingEngine always sees matching catalog items.
-        if len(items) < min(12, limit):
-
-            def _fallback():
-                q = self._client.table("products").select("*")
-                if category:
-                    q = q.eq("category", category)
-                if sources:
-                    q = q.in_("source", [s.value for s in sources])
-                if price_min is not None:
-                    q = q.gte("price", price_min)
-                if price_max is not None:
-                    q = q.lte("price", price_max)
-                fetch_cap = limit if category else max(limit, 250)
-                return q.order("sold_count", desc=True).limit(fetch_cap).execute()
-
+        if not exact_items and len(items) < min(12, limit):
             try:
-                res = await asyncio.to_thread(_fallback)
+                res = await asyncio.to_thread(_filter_table)
                 fallback_items = [self._dict_to_product(r) for r in (res.data or [])]
             except Exception as exc:
                 logger.warning("Supabase table fallback failed (%s)", exc)
@@ -627,10 +664,23 @@ class SupabaseCatalogRepo(CatalogRepository):
                         if len(items) >= limit:
                             break
 
+        if exact_items:
+            items = list({p.id: p for p in [*exact_items, *items]}.values())
         if exclude_sources:
             excluded = set(exclude_sources)
             items = [p for p in items if p.source not in excluded]
-        return items
+        return items[:limit]
+
+    async def find_brand(self, name: str) -> str | None:
+        value = _brand_filter_value(name.strip())
+        if not value:
+            return None
+
+        def _query():
+            return self._client.table("products").select("brand").ilike("brand", value).limit(1).execute()
+
+        res = await asyncio.to_thread(_query)
+        return res.data[0]["brand"] if res.data else None
 
     async def get_product(self, product_id: str) -> Product | None:
         def _get():

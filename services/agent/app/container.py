@@ -18,6 +18,8 @@ from app.connectors import (
     TikiPublicConnector,
     WooCommerceStoreConnector,
 )
+from app.connectors.shopify_haravan import ShopifyHaravanConnector
+from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.harness import HarnessStore, MomoHarness2Engine
 from app.pipeline import (
     AgentOrchestrator,
@@ -69,6 +71,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     # When running in production/cloud without Supabase, automatically enable live Tiki search
     # so users still get real products, real images, and real links instead of placeholder SQLite demo cards.
     auto_live_tiki = cfg.enable_live_tiki or (is_cloud_runtime and repo.name != "supabase")
+    brand_shops_enabled = cfg.enable_live_local_brands if cfg.enable_live_local_brands is not None else is_cloud_runtime
 
     gemini_db = GeminiDatabaseConnector(
         repo=repo,
@@ -89,8 +92,10 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     primary_db_connector: BaseConnector = (
         gemini_db if gemini_db.is_enabled else IndexedCatalogConnector(repo=repo, llm=llm)
     )
+    brand_shops = ShopifyHaravanConnector(enabled_live=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds)
     connectors: list[BaseConnector] = [
         primary_db_connector,
+        brand_shops,
         TikiPublicConnector(enabled=auto_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
         WooCommerceStoreConnector(
             enabled_live=cfg.enable_live_woocommerce,
@@ -107,6 +112,9 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         fallback_connectors.append(TikiPublicConnector(enabled=True, timeout_seconds=cfg.source_timeout_seconds))
     if gemini_web.is_enabled:
         fallback_connectors.append(gemini_web)
+    shopify_enabled = cfg.enable_live_shopify if cfg.enable_live_shopify is not None else is_cloud_runtime
+    if shopify_enabled:
+        fallback_connectors.append(ShopifyStorefrontSearchConnector(timeout_seconds=cfg.source_timeout_seconds))
 
     # Legacy Affiliate Connectors — disabled by default unless explicitly opted in
     if cfg.enable_affiliate_connectors:
@@ -135,7 +143,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         enable_jina_reader=cfg.enable_jina_reader,
         timeout_seconds=cfg.extractor_timeout_seconds,
     )
-    intent_parser = IntentParser(llm=llm)
+    intent_parser = IntentParser(llm=llm, find_brand=repo.find_brand)
     search_engine = ParallelSearchEngine(
         connectors=connectors,
         cache=cache,
@@ -163,6 +171,8 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         enabled=cfg.enable_agent_runtime,
         max_steps=cfg.agent_max_steps,
         total_timeout_seconds=cfg.agent_timeout_seconds,
+        intent_parser=intent_parser,
+        brand_shops=brand_shops,
     )
     orchestrator = AgentOrchestrator(
         intent_parser=intent_parser,

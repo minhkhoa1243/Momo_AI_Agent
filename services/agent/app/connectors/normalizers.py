@@ -324,6 +324,8 @@ def infer_category(text: str, fallback: str = "tops") -> str:
             " giay ",
             " sneaker ",
             " sneakers ",
+            " trainer ",
+            " trainers ",
             " loafer ",
             " loafers ",
             " boot ",
@@ -420,7 +422,10 @@ def infer_category(text: str, fallback: str = "tops") -> str:
 NON_FASHION_TITLE = re.compile(
     r"\b(?:sua rua mat|sua uong|sua tuoi|len men|nuoc hoa|my pham|kem duong|dung dich ve sinh|"
     r"dau goi|prozyme|men tieu hoa|thuc an cho ca|dien thoai|op lung|"
-    r"face wash|cleanser|shampoo|fish food|phone case)\b"
+    r"face wash|cleanser|shampoo|fish food|phone case|tu truyen|hoi ky|tieu thuyet|"
+    r"khan giay|khan uot|giay uot|giay lau giay|khan lau giay|khan ve sinh giay|bo ve sinh giay|"
+    r"ve sinh (?:giay|sneakers?)|bot giat giay|"
+    r"paper towels?|wet wipes?|cleaning wipes?|tissues?|shoe cleaner|shoe cleaning|shoe wipes|sneaker wipes)\b"
 )
 
 

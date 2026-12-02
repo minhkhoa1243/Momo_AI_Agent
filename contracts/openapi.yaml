@@ -260,6 +260,8 @@ paths:
                 gender: { type: string, enum: [male, female, unisex], nullable: true }
                 num_combos: { type: integer, default: 3, minimum: 1, maximum: 4 }
                 seed: { type: integer, nullable: true }
+                style_query: { type: string, maxLength: 200, nullable: true }
+                locale: { type: string, enum: [vi, en], default: vi }
       responses:
         "200":
           description: Combo kèm điểm, lý do, ảnh flat-lay và tiền mua thêm
@@ -397,6 +399,26 @@ components:
         relaxed_constraints: { type: array, items: { type: string } }
         latency_ms: { type: number }
         trace: { type: array, items: { type: object } }
+        reference_status: { type: string, enum: [used, unavailable], nullable: true }
+        reference_photo:
+          type: object
+          nullable: true
+          required: [title, url, image_url, provider, query]
+          properties:
+            title: { type: string }
+            url: { type: string, format: uri }
+            image_url: { type: string, format: uri }
+            provider: { type: string, enum: [google_images, editorial] }
+            query: { type: string }
+        style_summary: { type: string, nullable: true }
+        references:
+          type: array
+          items:
+            type: object
+            required: [title, url]
+            properties:
+              title: { type: string }
+              url: { type: string, format: uri }
 
     OutfitCombo:
       type: object

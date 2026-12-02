@@ -273,6 +273,7 @@ class GeminiDatabaseConnector(BaseConnector):
                 price_max=intent.price_max,
                 query_embedding=query_embedding,
                 limit=per_call_limit,
+                brand=intent.brand,
             )
 
         batches = await asyncio.gather(*(_run_sub_query(t, c) for t, c in sub_calls), return_exceptions=True)

@@ -11,7 +11,7 @@
  * Trình duyệt KHÔNG gọi thẳng agent nữa (bản apps/web gọi NEXT_PUBLIC_AGENT_API_URL): trên cloud agent cần
  * AGENT_API_KEY, chỉ BFF giữ được bí mật đó.
  */
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -20,13 +20,14 @@ import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { OutfitStage, type OutfitItemData, type OutfitSlot, type ProductInfoPortContext } from "@/components/style-studio/outfit-ui";
 import { useViewer } from "@/hooks/use-viewer";
 import { ApiCallError, api } from "@/lib/api-client";
-import type { ComposeResponse, GarmentItem as CGarment, Occasion, ProductCutoutResponse } from "@/lib/contracts/outfit";
+import type { ComposeResponse, GarmentItem as CGarment, Occasion, OutfitPhotoReference, OutfitReference, ProductCutoutResponse } from "@/lib/contracts/outfit";
 import type { ProductCard, SearchResponse } from "@/lib/contracts/product";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
-  buildDemoSlots, candidateToUi, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isUsableProductImage, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
+  buildDemoSlots, candidateToUi, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isStudioGarment,
+  isUsableProductImage, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
   subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY,
 } from "@/lib/style-studio/layers";
 import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
@@ -38,6 +39,11 @@ const FONTS = "https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&fam
 const OCCASIONS: Occasion[] = ["casual", "work", "date", "party", "sport"];
 /** Dịp mặc → style (theme, chữ, màu nền) có sẵn trong outfit-catalog. */
 const OCCASION_STYLE: Record<Occasion, string> = { casual: "weekend", work: "minimal-office", date: "smart-casual", party: "monochrome", sport: "street-denim" };
+const OUTFIT_REFERENCE_QUERY: Record<Occasion, string> = {
+  casual: "casual outfit", work: "work", date: "date night outfit", party: "party outfit", sport: "athleisure",
+};
+const STYLING_AUDIENCES = ["male", "female"] as const;
+type StylingAudience = (typeof STYLING_AUDIENCES)[number];
 /** Style rìa ngoài → dịp mặc gửi cho /api/outfit/compose khi bấm Shuffle rìa. */
 const STYLE_OCCASION: Record<string, Occasion> = { weekend: "casual", "minimal-office": "work", "smart-casual": "date", monochrome: "party", "street-denim": "sport" };
 
@@ -76,16 +82,23 @@ function readSeedProduct(params: UrlParams): ProductCard | null {
   if (!params.has("seed")) return null;
   try {
     const p = JSON.parse(sessionStorage.getItem(STUDIO_SEED_KEY) ?? "null") as ProductCard | null;
-    return p?.title ? p : null;
+    return p?.title && isStudioGarment(p.title, p.category) ? p : null;
   } catch {
     return null;
   }
 }
 
-type Note = { kind: "info" | "error"; text: string; login?: boolean } | null;
+type Note = {
+  kind: "info" | "error";
+  text: string;
+  login?: boolean;
+  references?: OutfitReference[];
+  referencePhoto?: OutfitPhotoReference | null;
+} | null;
 
 function Studio({ params }: { params: UrlParams }) {
   const t = useTranslations("styleStudio");
+  const locale = useLocale();
   const { info } = useViewer();
   const user = info?.viewer.kind === "user" ? info.viewer : null;
 
@@ -103,6 +116,8 @@ function Studio({ params }: { params: UrlParams }) {
   const [pulse, setPulse] = useState(false);
   const [budget, setBudget] = useState<number | null>(null);
   const [occasion, setOccasion] = useState<Occasion | null>(null);
+  const [styleKeyword, setStyleKeyword] = useState<string | null>(null);
+  const [audience, setAudience] = useState<StylingAudience | null>(null);
   const [locked, setLocked] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<null | "compose" | "save">(null);
   const [note, setNote] = useState<Note>(null);
@@ -237,7 +252,9 @@ function Studio({ params }: { params: UrlParams }) {
   }, [user]);
 
   // ---------- Gợi ý cả bộ từ hàng thật (C: /api/outfit/compose, sản phẩm lấy từ kho của B) ----------
-  async function compose(over: { budget?: number | null; occasion?: Occasion | null; fallbackDemoIndex?: number } = {}) {
+  async function compose(over: {
+    budget?: number | null; occasion?: Occasion | null; fallbackDemoIndex?: number; styleQuery?: string;
+  } = {}) {
     const b = over.budget !== undefined ? over.budget : budget;
     const o = over.occasion !== undefined ? over.occasion : occasion;
     if (slots.every((s) => locked.has(s.slotId))) {
@@ -258,11 +275,18 @@ function Studio({ params }: { params: UrlParams }) {
       });
       const res = await api<ComposeResponse>("/api/outfit/compose", {
         method: "POST",
-        json: { items: req, constraints: { budget: b, occasion: o }, num_combos: 3, seed: seed.current++ },
+        json: {
+          items: req, constraints: { budget: b, occasion: o }, num_combos: 3, seed: seed.current++,
+          style_query: over.styleQuery, gender: audience, locale: locale === "en" ? "en" : "vi",
+        },
       });
       const combo = res.combos[0];
       if (!combo) {
-        if (over.fallbackDemoIndex !== undefined) {
+        if (res.reference_status === "unavailable") {
+          setNote({ kind: "info", text: t("noStyleReference") });
+        } else if (res.reference_status === "used") {
+          setNote({ kind: "info", text: t("noStyleProducts"), references: res.references, referencePhoto: res.reference_photo });
+        } else if (over.fallbackDemoIndex !== undefined) {
           setSlots(buildDemoSlots(over.fallbackDemoIndex));
           setTitle(null);
           changed();
@@ -280,7 +304,8 @@ function Studio({ params }: { params: UrlParams }) {
       let next = slots;
       for (const ci of combo.items) {
         const target = queue.get(ci.slot)?.shift();
-        if (!target || locked.has(target.slotId) || !ci.product) continue;
+        if (!target || locked.has(target.slotId) || !ci.product ||
+          !isStudioGarment(ci.product.title, ci.product.category, target.slotId)) continue;
         if (!isUsableProductImage(ci.product.images?.[0])) continue;
         const ui = candidateToUi(ci.product, subkindOf(target.item));
         next = next.map((s) => (s.slotId === target.slotId ? toSlot(ui, subkindOf(target.item)) : s));
@@ -292,7 +317,14 @@ function Studio({ params }: { params: UrlParams }) {
       setPulse(true);
       setTimeout(() => setPulse(false), 280);
       const total = formatVnd(combo.total_price);
-      setNote({ kind: "info", text: `${combo.reason ? `${combo.reason}. ` : ""}${total ? t("total", { total }) : ""}${combo.within_budget ? "" : ` · ${t("overBudget")}`}${res.relaxed_constraints?.length ? ` · ${t("relaxed")}` : ""}` });
+      const reason = res.style_summary || combo.reason;
+      setNote({
+        kind: "info",
+        references: res.references,
+        referencePhoto: res.reference_photo,
+        text: [reason, total ? t("total", { total }) : "", combo.within_budget ? "" : t("overBudget"),
+          res.relaxed_constraints?.length ? t(over.styleQuery ? "stylePartial" : "relaxed") : ""].filter(Boolean).join(" · "),
+      });
     } catch (e) {
       if (over.fallbackDemoIndex !== undefined) {
         setSlots(buildDemoSlots(over.fallbackDemoIndex));
@@ -335,7 +367,9 @@ function Studio({ params }: { params: UrlParams }) {
         method: "POST",
         json: { query: SUBKIND_ROTATE_QUERY[sub], intent: { category: SUBKIND_TO_CATEGORY[sub] }, limit: 16 },
       });
-      const realItems = filterUsableProducts(res.items ?? []).map((p) => productToUi(p, sub));
+      const realItems = filterUsableProducts(res.items ?? [])
+        .filter((p) => isStudioGarment(p.title, p.category, sub))
+        .map((p) => productToUi(p, sub));
       if (realItems.length > 0) {
         realPoolRef.current[sub] = realItems;
         const nextItem = rotatePoolItem(realItems, target.item.id, direction);
@@ -355,15 +389,17 @@ function Studio({ params }: { params: UrlParams }) {
 
   function onPrompt(text: string): boolean {
     const p = parseStudioPrompt(text);
-    if (!p.understood) {
-      setNote({ kind: "info", text: t("promptHelp") });
-      return false;
-    }
     const nb = p.clearBudget ? null : (p.budget ?? budget);
     const no = p.occasion ?? occasion;
+    const keyword = text
+      .replace(/(?:bỏ ngân sách|không giới hạn|no budget)/giu, " ")
+      .replace(/(?:dưới|dưới mức|trên|under|below|over|tối đa|ngân sách|budget)?\s*\d+(?:[.,]\d+)?\s*(?:k|nghìn|ngàn|triệu|tr|vnd|million|m)\b/giu, " ")
+      .replace(/^[\s,.-]+|[\s,.-]+$/g, "");
+    const query = keyword || styleKeyword || OUTFIT_REFERENCE_QUERY[no ?? STYLE_OCCASION[style.id] ?? "casual"];
+    if (keyword) setStyleKeyword(keyword);
     setBudget(nb);
     setOccasion(no);
-    void compose({ budget: nb, occasion: no });
+    void compose({ budget: nb, occasion: no, styleQuery: query });
     return true;
   }
 
@@ -383,9 +419,9 @@ function Studio({ params }: { params: UrlParams }) {
         method: "POST",
         json: { query: effectiveQuery, intent: category ? { category } : null, limit: 10 },
       });
-      const usable = filterUsableProducts(res.items ?? []).map((p) =>
-        productToUi(p, slotOrZone === "gap-top" ? undefined : slotOrZone),
-      );
+      const usable = filterUsableProducts(res.items ?? [])
+        .filter((p) => isStudioGarment(p.title, p.category, slotOrZone))
+        .map((p) => productToUi(p, slotOrZone === "gap-top" ? undefined : slotOrZone));
       if (!q && sub && usable.length > 0) {
         realPoolRef.current[sub] = usable;
       }
@@ -407,13 +443,15 @@ function Studio({ params }: { params: UrlParams }) {
         locked={locked}
         onToggleLock={(id) => setLocked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
         occasion={occasion}
-        onOccasion={(o) => { const next = occasion === o ? null : o; setOccasion(next); if (next) pickStyle(OCCASION_STYLE[next]); }}
+        onOccasion={(o) => { const next = occasion === o ? null : o; setOccasion(next); setStyleKeyword(null); if (next) pickStyle(OCCASION_STYLE[next]); }}
+        audience={audience}
+        onAudience={(choice) => setAudience((current) => current === choice ? null : choice)}
         budget={budget}
         onClearBudget={() => setBudget(null)}
         busy={busy}
         note={note}
         onPrompt={onPrompt}
-        onCompose={() => void compose()}
+        onCompose={() => void compose({ styleQuery: styleKeyword || OUTFIT_REFERENCE_QUERY[occasion ?? STYLE_OCCASION[style.id] ?? "casual"] })}
         onSave={() => void save()}
         savedDone={Boolean(savedId)}
       />
@@ -505,6 +543,8 @@ function Assistant(props: {
   onToggleLock: (slotId: string) => void;
   occasion: Occasion | null;
   onOccasion: (o: Occasion) => void;
+  audience: StylingAudience | null;
+  onAudience: (choice: StylingAudience) => void;
   budget: number | null;
   onClearBudget: () => void;
   busy: null | "compose" | "save";
@@ -520,6 +560,9 @@ function Assistant(props: {
   const [text, setText] = useState("");
   const total = outfitTotal(props.slots);
   const ordered = [...props.slots].sort((a, b) => a.layer - b.layer);
+  const photo = props.note?.referencePhoto;
+  const photoLink = photo?.url.startsWith("https://") && photo.image_url.startsWith("https://") ? photo : null;
+  const refs = props.note?.references?.filter((ref) => ref.url.startsWith("https://") && ref.url !== photoLink?.url);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -551,6 +594,27 @@ function Assistant(props: {
         )}
       </p>
 
+      {photoLink && (
+        <a className="studio-assistant__photo" href={photoLink.url} target="_blank" rel="noopener noreferrer">
+          {/* The source photo can come from any public publisher returned by image search. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photoLink.image_url} alt={photoLink.title} loading="lazy" referrerPolicy="no-referrer"
+            onError={(event) => { event.currentTarget.hidden = true; }} />
+          <span>
+            <strong>{t(photoLink.provider === "google_images" ? "googlePhoto" : "editorialPhoto")} ↗</strong>
+            <small>{photoLink.query}</small>
+          </span>
+        </a>
+      )}
+
+      {refs?.length ? (
+        <ul className="studio-assistant__references" aria-label={t("styleReferences")}>
+          {refs.map((ref) => (
+            <li key={ref.url}><a href={ref.url} target="_blank" rel="noopener noreferrer">{ref.title} ↗</a></li>
+          ))}
+        </ul>
+      ) : null}
+
       <details className="studio-assistant__list">
         <summary>
           {t("buyList")} · <b>{total > 0 ? formatVnd(total) : "—"}</b>
@@ -571,6 +635,14 @@ function Assistant(props: {
           ))}
         </ul>
       </details>
+
+      <div className="studio-assistant__chips" role="group" aria-label={t("audience")}>
+        {STYLING_AUDIENCES.map((choice) => (
+          <button key={choice} type="button" aria-pressed={props.audience === choice} className={props.audience === choice ? "is-on" : ""} onClick={() => props.onAudience(choice)} disabled={props.busy !== null}>
+            {t(choice === "male" ? "men" : "women")}
+          </button>
+        ))}
+      </div>
 
       <div className="studio-assistant__chips">
         {OCCASIONS.map((o) => (

@@ -14,7 +14,9 @@ from pydantic import BaseModel, Field
 from app.connectors.agentic_extractor import AgenticWebExtractor
 from app.connectors.gemini_db import GeminiDatabaseConnector, is_unrequested_intimate_or_swim
 from app.connectors.gemini_web_search import GeminiWebSearchConnector
+from app.connectors.shopify_haravan import ShopifyHaravanConnector
 from app.connectors.tiki import TikiPublicConnector
+from app.pipeline.intent_parser import IntentParser
 from app.pipeline.outfit_tools import OutfitToolsService
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.ranking import RankingEngine
@@ -61,7 +63,7 @@ At each step, inspect the conversation history, user message, and previous tool 
 
 Available tools:
 - search_catalog_db(query, category?, gender?, color?, brand?, price_min?, price_max?, limit?)
-- search_live_web(query, category?, gender?, color?, price_max?, limit?)
+- search_live_web(query, category?, gender?, color?, brand?, price_max?, limit?)
 - inspect_product(product_id)
 - extract_product_url(url)
 - compose_outfit(slots, occasion?, gender?, budget_max?)
@@ -155,6 +157,7 @@ class AgentEnvironment:
     """Per-turn stateful workspace where the LLM collects verified products and tool observations."""
 
     request: ChatStreamRequest
+    search_intent: ParsedIntent | None = None
     collected_products: dict[str, Product] = field(default_factory=dict)
     selected_product_ids: list[str] = field(default_factory=list)
     discovered_web_products: list[Product] = field(default_factory=list)
@@ -253,6 +256,7 @@ def _build_gemini_tool_declarations() -> Any:
                     "category": _s("Optional category: tops, bottoms, outerwear, dresses, shoes, bags, accessories"),
                     "gender": _s("Optional gender: male, female, unisex"),
                     "color": _s("Optional color"),
+                    "brand": _s("Optional exact brand name requested by the user"),
                     "price_max": _i("Optional maximum budget in VND"),
                     "limit": _i("Max items to return (3 to 12)"),
                 },
@@ -370,6 +374,8 @@ class MomoAgentRuntime:
         enabled: bool = True,
         max_steps: int = 4,
         total_timeout_seconds: float = 22.0,
+        intent_parser: IntentParser | None = None,
+        brand_shops: ShopifyHaravanConnector | None = None,
     ):
         self._llm = llm
         self._gemini_provider = gemini_provider or _resolve_gemini_provider(llm)
@@ -382,6 +388,8 @@ class MomoAgentRuntime:
         self._tiki_live = tiki_live
         self._extractor = extractor
         self._outfit_tools = outfit_tools
+        self._intent_parser = intent_parser or IntentParser(llm)
+        self._brand_shops = brand_shops
         self._enabled = enabled
         self._max_steps = max(1, min(max_steps, 6))
         self._total_timeout = total_timeout_seconds
@@ -427,6 +435,10 @@ class MomoAgentRuntime:
     ) -> AgentTraceStep:
         t0 = time.perf_counter()
         req = env.request
+        search_intent = env.search_intent or ParsedIntent(
+            raw_query=req.message, price_min=req.price_min, price_max=req.price_max, include_sources=list(req.sources)
+        )
+        tool_brand = search_intent.brand or str(args.get("brand") or "").strip() or None
 
         try:
             if tool_name == "present_products":
@@ -454,8 +466,14 @@ class MomoAgentRuntime:
                 category = str(args.get("category")).strip().lower() if args.get("category") else None
                 if category not in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}:
                     category = None
-                price_min = int(args["price_min"]) if args.get("price_min") is not None else req.price_min
-                price_max = int(args["price_max"]) if args.get("price_max") is not None else req.price_max
+                price_min = max(
+                    (int(value) for value in (args.get("price_min"), search_intent.price_min) if value is not None),
+                    default=None,
+                )
+                price_max = min(
+                    (int(value) for value in (args.get("price_max"), search_intent.price_max) if value is not None),
+                    default=None,
+                )
                 limit = min(max(int(args.get("limit") or 15), 5), 40)
 
                 query_embedding: list[float] | None = None
@@ -467,17 +485,19 @@ class MomoAgentRuntime:
                 terms = [t for t in query.split() if len(t) >= 2]
                 if query and query not in terms:
                     terms.insert(0, query)
-                if args.get("brand"):
-                    terms.append(str(args["brand"]))
+                if tool_brand:
+                    terms.append(tool_brand)
 
                 raw_items = await self._repo.search_products(
                     query_terms=terms,
-                    category=category,
-                    sources=req.sources or None,
+                    category=search_intent.category or category,
+                    sources=search_intent.include_sources or None,
+                    exclude_sources=search_intent.exclude_sources or None,
                     price_min=price_min,
                     price_max=price_max,
                     query_embedding=query_embedding,
                     limit=limit,
+                    brand=tool_brand,
                 )
                 items = [p for p in raw_items if not is_unrequested_intimate_or_swim(p.title, req.message)]
                 env.register_products(items)
@@ -489,20 +509,28 @@ class MomoAgentRuntime:
                 category = str(args.get("category")).strip().lower() if args.get("category") else None
                 gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
                 color = str(args.get("color")).strip().lower() if args.get("color") else None
-                price_max = int(args["price_max"]) if args.get("price_max") is not None else req.price_max
+                price_max = min(
+                    (int(value) for value in (args.get("price_max"), search_intent.price_max) if value is not None),
+                    default=None,
+                )
                 limit = min(max(int(args.get("limit") or 8), 3), 15)
 
                 web_intent = ParsedIntent(
                     raw_query=query,
-                    category=category
-                    if category in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}
-                    else None,
+                    category=search_intent.category
+                    or (
+                        category
+                        if category in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}
+                        else None
+                    ),
                     keywords_vi=[query],
                     gender=gender if gender in {"male", "female", "unisex"} else None,
                     color=color,
-                    price_min=req.price_min,
+                    brand=tool_brand,
+                    price_min=search_intent.price_min,
                     price_max=price_max,
-                    include_sources=req.sources,
+                    include_sources=search_intent.include_sources,
+                    exclude_sources=search_intent.exclude_sources,
                 )
 
                 web_tasks: list[tuple[str, Any]] = []
@@ -510,6 +538,8 @@ class MomoAgentRuntime:
                     web_tasks.append(("gemini_web_search", self._gemini_web.search(web_intent, limit=limit)))
                 if self._tiki_live is not None and self._tiki_live.is_enabled:
                     web_tasks.append(("tiki_live", self._tiki_live.search(web_intent, limit=limit)))
+                if tool_brand and self._brand_shops is not None and self._brand_shops.is_enabled:
+                    web_tasks.append((self._brand_shops.name, self._brand_shops.search(web_intent, limit=limit)))
 
                 found: list[Product] = []
                 if not web_tasks:
@@ -778,43 +808,12 @@ class MomoAgentRuntime:
         if not chosen:
             return []
 
-        intent = ParsedIntent(
-            raw_query=env.request.message,
-            locale=locale,
-            chips=list(env.request.chips),
-            price_min=env.request.price_min,
-            price_max=env.request.price_max,
-            include_sources=list(env.request.sources),
-        )
+        intent = env.search_intent or ParsedIntent(raw_query=env.request.message, locale=locale)
         cards: list[ProductCard] = []
-        for p in chosen[: env.request.limit]:
-            ranked_one = self._ranking.rank([p], intent, relevance_threshold=0.0)
-            if ranked_one:
-                cards.append(ranked_one[0])
-            else:
-                cards.append(
-                    ProductCard(
-                        id=p.id,
-                        source=p.source,
-                        external_id=p.external_id,
-                        title=p.title,
-                        brand=p.brand,
-                        category=p.category,
-                        price=p.price,
-                        original_price=p.original_price,
-                        currency=p.currency,
-                        rating=p.rating,
-                        rating_count=p.rating_count,
-                        sold_count=p.sold_count,
-                        shop_name=p.shop_name,
-                        shop_badge=p.shop_badge,
-                        url=p.url,
-                        affiliate_url=p.affiliate_url,
-                        images=p.images,
-                        attributes=p.attributes,
-                        fetched_at=p.fetched_at,
-                    )
-                )
+        for p in chosen:
+            cards.extend(self._ranking.rank([p], intent, relevance_threshold=0.0001))
+            if len(cards) >= env.request.limit:
+                break
         if len(cards) >= 2:
             cards, _ = group_and_compare_prices(cards)
         return cards
@@ -1001,7 +1000,20 @@ class MomoAgentRuntime:
         else typed structured-output loop) and stream SSE events.
         """
         t0 = time.perf_counter()
-        env = AgentEnvironment(request=req)
+        intent = self._intent_parser.parse_deterministic(req.message, req.locale, req.previous_intent, req.profile)
+        brand = await self._intent_parser.resolve_brand(req.message, intent)
+        lower_bounds = [value for value in (intent.price_min, req.price_min) if value is not None]
+        upper_bounds = [value for value in (intent.price_max, req.price_max) if value is not None]
+        intent = intent.model_copy(
+            update={
+                "price_min": max(lower_bounds, default=None),
+                "price_max": min(upper_bounds, default=None),
+                "chips": list(dict.fromkeys([*intent.chips, *req.chips])),
+                "include_sources": list(req.sources or intent.include_sources),
+                "brand": brand,
+            }
+        )
+        env = AgentEnvironment(request=req, search_intent=intent)
 
         yield _format_sse(
             "status",
@@ -1052,9 +1064,11 @@ class MomoAgentRuntime:
             for t in env.trace
         )
         if not selected_ids and search_tools_used and env.collected_products:
-            selected_ids = list(env.collected_products.keys())[: req.limit]
+            selected_ids = list(env.collected_products)
 
         cards = self._build_cards_from_selection(env, selected_ids, locale=locale)
+        if not cards and search_tools_used and len(selected_ids) < len(env.collected_products):
+            cards = self._build_cards_from_selection(env, list(env.collected_products), locale=locale)
         is_conversational = not env.trace and not cards
 
         if env.discovered_web_products:
@@ -1062,16 +1076,15 @@ class MomoAgentRuntime:
 
         reply_text = str(getattr(env, "_final_reply", "") or "").strip()
         inferred_cat = cards[0].category if cards and len({c.category for c in cards}) == 1 else None
-        intent_out = ParsedIntent(
-            raw_query=req.message,
-            locale=locale,
-            category=inferred_cat,
-            price_min=req.price_min,
-            price_max=req.price_max,
-            chips=list(req.chips),
-            include_sources=list(req.sources),
-            is_conversational=is_conversational,
-            conversational_reply=reply_text if is_conversational else None,
+        intent_out = intent.model_copy(
+            update={
+                "locale": locale,
+                "category": inferred_cat or intent.category,
+                "is_conversational": is_conversational,
+                "conversational_reply": reply_text if is_conversational else None,
+                "needs_clarification": False,
+                "clarify": None,
+            }
         )
         yield _format_sse("intent", intent_out.model_dump(mode="json"))
 

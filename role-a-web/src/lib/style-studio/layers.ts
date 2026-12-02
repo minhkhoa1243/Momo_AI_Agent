@@ -46,6 +46,13 @@ export function inferSubkind(text: string, category: string | null | undefined, 
   return "top";
 }
 
+export function isStudioGarment(title: string, category?: string | null, expectedSlot?: string): boolean {
+  if (expectedSlot !== "shoes" && inferSubkind(title, category) !== "shoes") return true;
+  const name = title.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, " ");
+  const cleaning = /\b(?:khan giay|khan uot|giay uot|giay lau|khan lau|ve sinh (?:giay|sneakers?)|tu truyen|hoi ky|tissues?|wet wipes?|shoe cleaner|shoe cleaning|(?:shoe|sneaker) wipes)\b/;
+  return !cleaning.test(name) && /\b(?:giay|dep|sneakers?|trainers?|boots?|loafers?|sandals?|shoes?|heels?|derby|oxford)\b/.test(name);
+}
+
 /** Loại món của 1 item đang hiện (ưu tiên nhãn đã gắn lúc tạo). */
 export function subkindOf(item: OutfitItemData): ItemSubkind {
   const s = item.productMeta?.extra?.subkind;
@@ -188,6 +195,8 @@ export function comboItemToSlot(ci: ComboItem): OutfitSlot | null {
   const p = ci.product;
   if (!p) return null;
   const a = (p.attributes?.style_studio ?? {}) as Partial<StudioAttrs>;
+  const knownDemo = a.catalogId && FALLBACK_CATALOG.some((item) => item.id === a.catalogId);
+  if (!knownDemo && !isStudioGarment(p.title, p.category, ci.slot)) return null;
   const subkind = a.subkind && (SUBKINDS as string[]).includes(a.subkind) ? a.subkind : inferSubkind(p.title, p.category);
   const ui = productToUi({ ...p, url: p.url ?? "", brand: a.brand ?? p.brand ?? undefined }, subkind);
   ui.backImage = a.backImage;

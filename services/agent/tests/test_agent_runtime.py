@@ -120,6 +120,44 @@ async def test_agent_runtime_direct_chat_without_tools(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_agent_runtime_rechecks_brand_price_and_footwear_before_rendering(tmp_path, monkeypatch):
+    repo = LocalSQLiteCatalogRepo(tmp_path / "agent_filters.db")
+    candidates = [
+        _make_product("over", "Giày sneaker Nike", "shoes", 510_000, "Nike"),
+        _make_product("wipes", "Khăn giấy lau sneaker Nike", "shoes", 30_000, "Nike"),
+        _make_product("wrong-brand", "Giày sneaker Adidas", "shoes", 400_000, "Adidas"),
+        _make_product("valid", "Giày sneaker Nike Court", "shoes", 490_000, "Nike"),
+    ]
+
+    async def search_products(**filters):
+        assert filters["category"] == "shoes"
+        assert filters["brand"] == "Nike"
+        assert filters["price_max"] == 500_000
+        return candidates
+
+    monkeypatch.setattr(repo, "search_products", search_products)
+    llm = ScriptedAgentLLM(
+        [
+            AgentDecision(
+                action="call_tools",
+                tool_calls=[ToolCallRequest(tool="search_catalog_db", query="sneaker", price_max=700_000)],
+            ),
+            AgentDecision(action="finish", selected_product_ids=[p.id for p in candidates[:3]]),
+        ]
+    )
+    runtime = MomoAgentRuntime(
+        llm=llm,
+        repo=repo,
+        ranking_engine=RankingEngine(),
+        observability=ObservabilityService(Settings(_env_file=None), repo),
+    )
+    req = ChatStreamRequest(message="Tìm giày sneaker Nike dưới 500k", locale="vi")
+    chunks = [chunk async for chunk in runtime.run_stream(req, trace_id="trace-hard-filters")]
+    products = next(data["items"] for name, data in _parse_sse_events(chunks) if name == "products")
+    assert [item["id"] for item in products] == ["local_brand:valid"]
+
+
+@pytest.mark.asyncio
 async def test_agent_runtime_multistep_db_then_web_and_save(tmp_path):
     repo = LocalSQLiteCatalogRepo(tmp_path / "agent_multi.db")
     await repo.upsert_products(

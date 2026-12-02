@@ -71,6 +71,7 @@ export type PriceCompare = z.infer<typeof PriceCompareSchema>;
 /** ParsedIntent của B. Chỉ khai báo các field UI dùng; còn lại giữ nguyên để gửi trả cho B (tinh chỉnh nhiều lượt). */
 export const IntentSchema = z.looseObject({
   category: z.string().nullish(),
+  brand: z.string().nullish(),
   gender: z.string().nullish(),
   keywords: z.array(z.string()).nullish(),
   color: z.string().nullish(),

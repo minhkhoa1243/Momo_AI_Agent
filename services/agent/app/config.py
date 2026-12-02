@@ -91,6 +91,8 @@ class Settings(BaseSettings):
     enable_agent_runtime: bool = True
     agent_max_steps: int = 4
     agent_timeout_seconds: float = 22.0
+    enable_live_shopify: bool | None = None
+    enable_live_local_brands: bool | None = None
     serper_api_key: str = ""
     apify_api_token: str = ""
 

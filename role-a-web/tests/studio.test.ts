@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, toSlot } from "@/lib/style-studio/layers";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, isStudioGarment, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, toSlot } from "@/lib/style-studio/layers";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 
@@ -34,6 +34,14 @@ describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
 });
 
 describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () => {
+  it("chặn khăn lau sneaker ngay cả khi sản phẩm có nhãn giày", () => {
+    expect(isStudioGarment("Khăn giấy ướt vệ sinh giày sneaker", "shoes", "shoes")).toBe(false);
+    expect(isStudioGarment("Giày Sneaker Nike Court", "shoes", "shoes")).toBe(true);
+    expect(comboItemToSlot({
+      slot: "shoes", locked: false,
+      product: { id: "wipes", source: "tiki", title: "Khăn giấy lau sneaker", category: "shoes", price: 20_000, images: [] },
+    })).toBeNull();
+  });
   it("outfit demo xếp đúng lớp giải phẫu: nón 10 → kính 20 → áo 30 → túi 40 → quần 50 → giày 60", () => {
     for (let i = 0; i < 5; i++) {
       const slots = buildDemoSlots(i);
