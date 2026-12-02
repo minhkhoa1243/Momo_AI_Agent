@@ -80,14 +80,9 @@
     "statusHintChecking": "Đang kiểm tra kết nối máy chủ…",
     "statusHintWaking": "Máy chủ đang khởi động lại — tự động thử lại sau vài giây",
     "statusHintOffline": "Không kết nối được máy chủ trợ lý — bấm để thử lại",
-    "emptyEyebrow": "Personal shopper · 5 sàn",
-    "sourcesLabel": "Các sàn được tìm",
     "resultsCount": "{count} món",
     "quotaEyebrow": "Hết lượt khách",
-    "outfitsTitle": "Outfit mẫu",
-    "outfitsEyebrow": "Style Studio",
-    "outfitsOpen": "Mở bộ \"{title}\" trong Style Studio",
-    "outfitsItems": "{count} món"
+    "suggestionsLabel": "Gợi ý tìm kiếm"
   },
   "chips": {
     "label": "Tiêu chí",

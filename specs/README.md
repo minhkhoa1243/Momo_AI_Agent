@@ -44,7 +44,7 @@ role-a-web/                     Next.js web + BFF (vai trò A). ĐỌC role-a-we
   src/hooks/use-agent-chat.ts   Đọc stream SSE từ agent
   src/lib/store/                Store interface (types.ts) + memory.ts + supabase.ts
   src/app/api/                  Route BFF
-supabase/migrations/            SQL đánh số 001…004. Chạy theo thứ tự.
+supabase/migrations/            SQL đánh số 001, 002…. Chạy theo thứ tự.
 contracts/openapi.yaml          Hợp đồng API giữa web và agent (gồm danh sách event SSE)
 .github/workflows/              CI + cron (sync-catalog.yml, sync-supabase-catalog.yml, outfit-jobs.yml)
 ```
@@ -68,7 +68,7 @@ Test cũ đang pass thì phải tiếp tục pass. Nếu một test cũ fail vì
 
 1. **Không bao giờ bịa giá, link, tồn kho, size.** Mọi con số hiển thị cho người dùng phải đến từ dữ liệu connector/DB đã xác minh. Không chắc thì không nói.
 2. **Không nới guardrail SSRF/CAPTCHA** trong `agentic_extractor.py`, `browser_agent/`, `harness/`. Gặp CAPTCHA/anti-bot thì dừng, đánh dấu nguồn lỗi, không vượt.
-3. **Migration SQL**: chỉ tạo file mới (`005_…`, `006_…`), **không sửa file cũ**. Mọi lệnh phải idempotent (`if not exists`, `drop policy if exists` rồi `create policy`…). Bảng có dữ liệu người dùng phải `enable row level security` + policy "chỉ chủ sở hữu".
+3. **Migration SQL**: chỉ tạo file mới (số kế tiếp sau file lớn nhất hiện có; kiểm tra `ls supabase/migrations` vì người khác có thể vừa thêm), **không sửa file cũ**. Mọi lệnh phải idempotent (`if not exists`, `drop policy if exists` rồi `create policy`…). Bảng có dữ liệu người dùng phải `enable row level security` + policy "chỉ chủ sở hữu".
 4. **Tiếng Việt không dấu dễ va chạm.** `normalize_vi()` bỏ dấu nên các cặp sau trùng nhau: `váy/vậy`, `đỏ/đồ/do`, `đen/đến`, `đầm/đám`, `kem (màu)/kem (mỹ phẩm)`, `bà/ba`, `nữ/nư`. Khi thêm từ khoá, ưu tiên cụm nhiều từ, hoặc so khớp trên chuỗi **có dấu** (`message.lower()`) khi từ đơn bị nhập nhằng. Mỗi từ khoá mới phải có test cho trường hợp va chạm.
 5. **Không commit `.env`**, key, token. Biến cấu hình mới phải được thêm vào `services/agent/.env.example` (và `config.py`) với giá trị mặc định an toàn.
 6. Code chạy được ở **chế độ local không key** (SQLite, `LocalHeuristicProvider`). Tính năng mới không được bắt buộc phải có LLM hay Supabase mới chạy được test.

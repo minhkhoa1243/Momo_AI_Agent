@@ -41,6 +41,10 @@
 }
 
 :root {
+  /* Một bộ chữ duy nhất cho toàn app (font hệ thống, đủ dấu tiếng Việt). Các tên cũ trỏ về cùng font để CSS cũ vẫn chạy. */
+  --font-app: Arial, Helvetica, sans-serif;
+  --font-display-serif: var(--font-app);
+  --font-label-mono: var(--font-app);
   --topbar-h: 58px;
   --room-ease: cubic-bezier(0.4, 0, 0.2, 1);
   /* 450ms (trước 900ms): mỗi khung hình chuyển màu, cả trang phải tính lại style + vẽ lại → ngắn = đỡ giật */
@@ -238,9 +242,9 @@
   --color-room-accent: var(--room-accent);
   --color-plum: var(--brand-plum);
   --color-rust: var(--brand-rust);
-  --font-sans: var(--font-app), system-ui, sans-serif;
-  --font-display: var(--font-display-serif), Georgia, serif;
-  --font-mono: var(--font-label-mono), ui-monospace, monospace;
+  --font-sans: Arial, Helvetica, sans-serif;
+  --font-display: Arial, Helvetica, sans-serif;
+  --font-mono: Arial, Helvetica, sans-serif;
 }
 
 html {
@@ -250,6 +254,24 @@ html {
 body {
   background: transparent;
   color: var(--foreground);
+  font-family: var(--font-app);
+  /* Dấu tiếng Việt chồng tầng (ớ, ệ, ụ, ẫ) cần khoảng dòng ≥ 1.5 để không bị cắt mép trên/dưới */
+  line-height: 1.5;
+}
+
+/* Không dùng chữ nghiêng trang trí: tiêu đề, nhãn đều chữ đứng cùng một font */
+.italic,
+.font-display {
+  font-style: normal;
+}
+
+/* Style Studio là CSS sinh tự động (tools/scope_css.py) có gắn tên font riêng → ép về cùng bộ chữ của app */
+.momo-style-studio,
+.momo-style-studio * {
+  --title-font: var(--font-app);
+  --eyebrow-font: var(--font-app);
+  font-family: var(--font-app) !important;
+  font-style: normal !important;
 }
 
 /* ================= Nền boutique (AmbientBackdrop) ================= */
@@ -395,7 +417,7 @@ body {
 .eyebrow-label {
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: 400;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--muted-foreground);
@@ -424,7 +446,7 @@ body {
 .momo-brand {
   justify-self: start;
   font-size: 23px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -1.6px;
   line-height: 1;
   color: var(--room-ink);
@@ -435,8 +457,7 @@ body {
 .momo-brand span {
   margin-left: 3px;
   font-family: var(--font-display);
-  font-weight: 500;
-  font-style: italic;
+  font-weight: 600;
   letter-spacing: -0.5px;
   color: var(--room-accent);
 }
@@ -458,7 +479,7 @@ body {
   padding: 0 16px;
   border-radius: 999px;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
   color: color-mix(in srgb, var(--room-ink) 62%, transparent);
   text-decoration: none;
   white-space: nowrap;
@@ -481,7 +502,7 @@ body {
   border-radius: 999px;
   font-family: var(--font-mono);
   font-size: 9.5px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--primary-foreground);
   background: var(--room-accent);
 }
@@ -549,7 +570,7 @@ body {
   border-radius: 999px;
   font-family: var(--font-mono);
   font-size: 10.5px;
-  font-weight: 500;
+  font-weight: 400;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -567,7 +588,7 @@ body {
   height: 34px;
   border-radius: 50%;
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   color: #416043;
   background: radial-gradient(circle at 30% 25%, #e9f3e9 0%, rgba(199, 220, 199, 0.9) 60%, rgba(160, 196, 165, 0.9) 100%);
   border: 1px solid rgba(255, 255, 255, 0.8);
@@ -670,11 +691,6 @@ body {
   scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
   contain: layout style;
   overscroll-behavior: contain;
-}
-
-/* Allow vertical wheels over the horizontal product list to reach the chat viewport. */
-.scroll-thin.chat-product-carousel {
-  overscroll-behavior-y: auto;
 }
 
 /* Hiện dần khi vào (thẻ sản phẩm, tin nhắn) — thuần GPU transform+opacity, bỏ filter:blur tốn rasterize */

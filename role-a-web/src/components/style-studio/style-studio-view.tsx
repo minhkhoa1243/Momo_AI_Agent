@@ -35,7 +35,6 @@ import { parseStudioPrompt } from "@/lib/studio-prompt";
 import "./style-studio.css";
 import "./style-studio-ports.css";
 
-const FONTS = "https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,500;0,600;1,500&display=swap";
 const OCCASIONS: Occasion[] = ["casual", "work", "date", "party", "sport"];
 /** Dịp mặc → style (theme, chữ, màu nền) có sẵn trong outfit-catalog. */
 const OCCASION_STYLE: Record<Occasion, string> = { casual: "weekend", work: "minimal-office", date: "smart-casual", party: "monochrome", sport: "street-denim" };
@@ -60,7 +59,6 @@ export function StyleStudioView() {
   const mounted = useSyncExternalStore(noop, () => true, () => false);
   return (
     <div className="momo-style-studio">
-      <link rel="stylesheet" href={FONTS} precedence="default" />
       {mounted ? <StudioFromUrl /> : null}
     </div>
   );

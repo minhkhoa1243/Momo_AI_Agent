@@ -144,7 +144,7 @@ export function LoginView() {
         {/* Lời chào + quyền lợi (ẩn trên điện thoại để form nằm ngay màn hình đầu) */}
         <section className="hidden flex-col gap-5 lg:flex">
           <p className="eyebrow-label">{t("eyebrow")}</p>
-          <h1 className="font-display text-5xl font-medium italic leading-[1.05] tracking-tight">{t("heroTitle")}</h1>
+          <h1 className="text-5xl font-bold leading-snug tracking-tight">{t("heroTitle")}</h1>
           <p className="max-w-sm text-sm text-muted-foreground">{t("subtitle")}</p>
           <ul className="flex flex-col gap-2.5">
             <Perk icon={<History />} text={t("perkHistory")} delay={80} />
@@ -155,10 +155,10 @@ export function LoginView() {
 
         <section className="glass-strong animate-glass-rise mx-auto flex w-full max-w-[400px] flex-col gap-4 rounded-[32px] p-6 sm:p-7" aria-labelledby="login-title">
           <header className="flex flex-col items-center gap-1 text-center">
-            <span className="mb-1 grid size-12 place-items-center rounded-full bg-[radial-gradient(circle_at_32%_28%,#ffffff_0%,#e7f1e9_45%,#a9c9b1_100%)] font-display text-xl italic text-[#1f342c] shadow-[inset_0_1px_0_#fff,0_10px_22px_-10px_rgba(20,34,28,0.45)]">
+            <span className="mb-1 grid size-12 place-items-center rounded-full bg-[radial-gradient(circle_at_32%_28%,#ffffff_0%,#e7f1e9_45%,#a9c9b1_100%)] text-xl font-semibold text-[#1f342c] shadow-[inset_0_1px_0_#fff,0_10px_22px_-10px_rgba(20,34,28,0.45)]">
               m
             </span>
-            <h1 id="login-title" className="font-display text-[28px] font-medium italic leading-tight">
+            <h1 id="login-title" className="text-[28px] font-bold leading-snug">
               {heading}
             </h1>
             {!user && mode !== "reset" && <p className="text-xs text-muted-foreground lg:hidden">{t("subtitle")}</p>}

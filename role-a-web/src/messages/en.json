@@ -80,14 +80,9 @@
     "statusHintChecking": "Checking assistant server connection…",
     "statusHintWaking": "Assistant server is waking up — retrying automatically",
     "statusHintOffline": "Cannot reach assistant server — click to retry",
-    "emptyEyebrow": "Personal shopper · 5 marketplaces",
-    "sourcesLabel": "Marketplaces searched",
     "resultsCount": "{count} items",
     "quotaEyebrow": "Guest limit reached",
-    "outfitsTitle": "Sample outfits",
-    "outfitsEyebrow": "Style Studio",
-    "outfitsOpen": "Open \"{title}\" in Style Studio",
-    "outfitsItems": "{count} items"
+    "suggestionsLabel": "Search suggestions"
   },
   "chips": {
     "label": "Criteria",

@@ -18,15 +18,23 @@
 
 1. Spec 01, task S1: chặn query ngoài thời trang. Xem [specs/01-search-scope.md](specs/01-search-scope.md).
 2. Spec 01, task S4: giữ scope qua nhiều lượt chat.
-3. Spec 02, task P1: migration `005_price_watch.sql`. Xem [specs/02-price-watch.md](specs/02-price-watch.md).
+3. Spec 02, task P1: migration `006_price_watch.sql`. Xem [specs/02-price-watch.md](specs/02-price-watch.md).
 
 ## Vấn đề đã biết / blocker
 
 - 2026-12-01: key OpenAI trong `services/agent/.env` local trả `401 Unauthorized`. Bước parse đang tự rơi về parser luật (`LocalHeuristicProvider`).
+- 2026-12-02: `role-a-web` typecheck báo lỗi ở `MannequinStage.tsx` nếu chưa cài `three`. Chạy `npm install` trong `role-a-web/` là hết (package đã có trong `package.json`). Nếu `next dev` vẫn báo thiếu `@tailwindcss/postcss` sau khi cài, xoá cache `role-a-web/.next/dev` rồi chạy lại.
 
 ## Nhật ký
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
+
+### 2026-12-02 · PhamMinhKhoa2550104 + Claude Code · Web UI tối giản (chat, card, font)
+- **Đã làm:** empty state chỉ còn tiêu đề, mô tả và gợi ý dạng dòng đơn; bỏ thanh outfit mẫu bên phải và dải tên sàn. Toàn app dùng một font Arial (bỏ Manrope/Playfair/DM Mono, bỏ chữ nghiêng, line-height 1.5 cho dấu tiếng Việt, ép cả Style Studio). Product card (chat và `/search`) chỉ còn ảnh nhỏ, tên, giá, tên sàn; cả thẻ mở trang sàn ở tab mới, giữ nút Phối đồ dạng icon.
+- **File:** `role-a-web/src/app/{layout.tsx,globals.css}`, `src/components/chat/{chat-app,message-list,product-card}.tsx`, `src/components/search/search-view.tsx`, `src/components/{saved,profile}/*`, `style-studio-view.tsx`, `src/messages/{vi,en}.json`; xoá `sample-outfits.tsx`, `price-compare.tsx`.
+- **Test:** `npm run test`: 93 passed. `npm run lint`: 0 lỗi (12 warning cũ ở `style-studio/outfit-ui`). `npm run typecheck`: sạch sau khi cài `three`. Đã chụp `/` và `/search` ở dark mode bằng `next dev`, hiển thị đúng.
+- **Còn dở / tiếp theo:** chưa commit. Chưa xem tận mắt danh sách kết quả trong khung chat (cùng component card với `/search`).
+- **Ghi chú:** card không còn hiện dòng so sánh giá đa sàn; dữ liệu `price_compare` vẫn được tải. Spec 02 đổi migration sang `006_price_watch.sql` vì đã có `005_scalable_context_and_studio_cutout.sql`.
 
 ### 2026-12-01 · PhamMinhKhoa2550104 + Claude Code · Lên spec
 - **Đã làm:** khảo sát pipeline search và tính năng lưu outfit, viết spec cho 2 tính năng; tạo `PROGRESS.md`, `AGENTS.md`, `CLAUDE.md`.

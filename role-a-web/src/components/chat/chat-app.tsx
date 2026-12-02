@@ -1,12 +1,12 @@
 "use client";
 /**
- * Ứng dụng chat 3 vùng (Overview §5): lịch sử trái · chat giữa (có kết quả) · outfit mẫu phải (≥ 1280px).
- * Trên điện thoại (390px): lịch sử là ngăn kéo, kết quả nằm trong carousel + trang "Xem tất cả".
+ * Ứng dụng chat 2 vùng: lịch sử trái · chat giữa (có kết quả). Thanh outfit mẫu bên phải đã bỏ để khung chat rộng, gọn.
+ * Trên điện thoại (390px): lịch sử là ngăn kéo, kết quả là danh sách gọn + trang "Xem tất cả".
  *
  * Dùng chung cho "/" và "/c/[id]". Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
  * history.replaceState (không điều hướng) để không cắt stream; ref `knownId` chặn việc nạp lại.
  */
-import { ArrowUpRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
+import { ArrowRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -25,7 +25,7 @@ import {
   recordSearchFrequency,
   type SearchFrequencyMap,
 } from "@/lib/chat-suggestions";
-import { SOURCES, toggleChip as toggle, type Chip, type SearchResponse } from "@/lib/contracts/product";
+import { toggleChip as toggle, type Chip, type SearchResponse } from "@/lib/contracts/product";
 import { guestStore, useGuestConversations } from "@/lib/guest-store";
 import type { HistoryItem } from "@/lib/history";
 import { useLocaleSetting } from "@/lib/i18n";
@@ -34,7 +34,6 @@ import { SEARCH_CTX_KEY } from "@/lib/session-keys";
 import { themeVars, type ThemeSetting } from "@/lib/theme";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
-import { SampleOutfits } from "./sample-outfits";
 import { ThemePicker } from "./theme-picker";
 
 type ProductsPart = Extract<MessagePart, { type: "products" }>;
@@ -255,7 +254,6 @@ export function ChatApp() {
     sessionStorage.setItem(SEARCH_CTX_KEY, JSON.stringify({ query: part.query, intent: part.intent, chips }));
   }
 
-  const hasResults = chat.messages.some((m) => m.parts.some((p) => p.type === "products" && p.items.length > 0));
   const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
 
   const activeTitle = historyItems.find((h) => h.id === chat.conversationId)?.title;
@@ -317,7 +315,7 @@ export function ChatApp() {
           >
             <span className={`size-2 shrink-0 rounded-full transition-colors duration-300 ${statusDotClass}`} aria-hidden />
             {activeTitle ? (
-              <span className="truncate font-display text-sm italic">{activeTitle}</span>
+              <span className="truncate text-sm font-semibold">{activeTitle}</span>
             ) : (
               <span className="eyebrow-label truncate text-[9.5px]">{statusLabel}</span>
             )}
@@ -352,7 +350,7 @@ export function ChatApp() {
           {chat.phase === "quota" && (
             <div className="glass mx-auto mb-4 max-w-3xl rounded-3xl p-5 text-sm" role="alert">
               <p className="eyebrow-label text-warning">{t("quotaEyebrow")}</p>
-              <p className="mt-1 font-display text-lg italic">{t("quotaTitle")}</p>
+              <p className="mt-1 text-lg font-semibold">{t("quotaTitle")}</p>
               <p className="mt-1 text-muted-foreground">
                 {t("quotaBody", { searches: info?.limits.guestDailySearches ?? 10, outfits: info?.limits.guestDailyOutfits ?? 1 })}
               </p>
@@ -366,49 +364,33 @@ export function ChatApp() {
         {!isUser && info && chat.messages.length > 0 && <p className="relative px-4 pb-1 text-center text-[11px] text-muted-foreground">{t("guestNotice")}</p>}
         <Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s, image) => void send(s, image)} onStop={chat.stop} streaming={chat.phase === "streaming"} />
       </section>
-      {/* Kết quả đã hiện trong khung chat → cột phải dành cho outfit mẫu của Style Studio */}
-      {hasResults && (
-        <aside className="glass animate-glass-rise scroll-thin hidden w-[22rem] shrink-0 overflow-y-auto rounded-[28px] p-4 xl:block" aria-label={t("outfitsTitle")}>
-          <SampleOutfits />
-        </aside>
-      )}
     </div>
   );
 }
 
 function EmptyState({ suggestions, onPick }: { suggestions: string[]; onPick: (s: string) => void }) {
   const t = useTranslations("chat");
-  const ts = useTranslations("sources");
   return (
-    <div className="mx-auto flex max-w-2xl flex-col items-center gap-3 px-4 pb-8 pt-[6vh] text-center">
-      {/* Icon Liquid Glass dựng bằng Blender (tools/blender_boutique_backdrops.py) */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/blender-icons/chat-bubble-glass.webp" alt="" width={112} height={112} fetchPriority="high" decoding="async" className="momo-float size-28 drop-shadow-[0_18px_30px_rgba(20,34,28,0.18)]" />
-      <p className="eyebrow-label">{t("emptyEyebrow")}</p>
-      <h1 className="font-display text-[clamp(28px,4vw,42px)] font-medium italic leading-tight tracking-tight">{t("emptyTitle")}</h1>
-      <p className="max-w-md text-sm text-muted-foreground">{t("emptySubtitle")}</p>
-      <div className="mt-4 grid w-full gap-3 sm:grid-cols-2">
-        {suggestions.map((s, i) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => onPick(s)}
-            className="glass group animate-glass-rise flex items-start gap-3 rounded-3xl p-4 text-left text-sm transition-transform duration-200 hover:-translate-y-0.5"
-            style={{ animationDelay: `${120 + i * 70}ms` }}
-          >
-            <span className="font-mono text-[10px] tracking-widest text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
-            <span className="flex-1 font-medium">{s}</span>
-            <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-room-accent" />
-          </button>
+    <div className="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 pb-8 pt-[10vh]">
+      <header className="flex flex-col gap-1.5 text-center">
+        <h1 className="text-[clamp(22px,3vw,28px)] font-bold leading-snug">{t("emptyTitle")}</h1>
+        <p className="text-sm leading-relaxed text-muted-foreground">{t("emptySubtitle")}</p>
+      </header>
+      {/* Gợi ý: danh sách dòng đơn, không khung/thẻ — chỉ nền mờ khi rê chuột */}
+      <ul className="flex flex-col" aria-label={t("suggestionsLabel")}>
+        {suggestions.map((s) => (
+          <li key={s}>
+            <button
+              type="button"
+              onClick={() => onPick(s)}
+              className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm leading-normal transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none"
+            >
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-room-accent" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{s}</span>
+            </button>
+          </li>
         ))}
-      </div>
-      <div className="mt-4 flex flex-wrap justify-center gap-1.5" aria-label={t("sourcesLabel")}>
-        {SOURCES.map((src) => (
-          <span key={src} className="glass-pill rounded-full px-3 py-1 font-mono text-[10px] tracking-wider text-muted-foreground">
-            {ts(src)}
-          </span>
-        ))}
-      </div>
+      </ul>
     </div>
   );
 }

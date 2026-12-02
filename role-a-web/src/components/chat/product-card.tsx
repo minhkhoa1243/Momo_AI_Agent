@@ -1,27 +1,16 @@
 "use client";
 /**
- * Thẻ sản phẩm (A5, Overview §3.5): ảnh, tên, giá hiện tại + giá gốc, sàn, sao + số đánh giá, đã bán,
- * shop + nhãn Mall/chính hãng, 1 dòng "vì sao gợi ý", "cập nhật X phút trước", nút Mua + Phối đồ.
+ * Thẻ sản phẩm tối giản: ảnh nhỏ, tên (tối đa 2 dòng), giá, tên sàn. Không sao/đã bán/giảm giá/mô tả —
+ * người dùng bấm vào thẻ để xem đầy đủ trên trang của sàn (tab mới).
+ * Cả thẻ là vùng bấm nhờ link "kéo giãn" (after:inset-0); nút Phối đồ nằm trên link nên vẫn bấm riêng được.
  * MỌI con số lấy từ dữ liệu nguồn (ProductCard) — UI không tự tính/bịa.
  */
-import { ExternalLink, Shirt, Star } from "lucide-react";
+import { Shirt } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { Badge } from "@/components/ui/misc";
-import { buttonVariants } from "@/components/ui/button";
-import { buyUrl, compareFromCard, type PriceCompare, type ProductCard as Card } from "@/lib/contracts/product";
+import { buyUrl, type ProductCard as Card } from "@/lib/contracts/product";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
-import { cn, formatVnd, minutesAgo } from "@/lib/utils";
-import { PriceCompareLine } from "./price-compare";
-
-const SOURCE_STYLE: Record<string, string> = {
-  shopee: "bg-orange-500 text-white",
-  lazada: "bg-indigo-600 text-white",
-  tiki: "bg-sky-500 text-white",
-  tiktok_shop: "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900",
-  local_brand: "bg-emerald-600 text-white",
-};
-
+import { cn, formatVnd } from "@/lib/utils";
 
 /** Báo B 1 lượt bấm ra sàn (unit economics). sendBeacon không chặn việc mở tab mới. */
 export function trackClickOut(p: Card) {
@@ -29,18 +18,12 @@ export function trackClickOut(p: Card) {
   navigator.sendBeacon?.("/api/events", new Blob([body], { type: "application/json" }));
 }
 
-export function SourceBadge({ source }: { source: string }) {
-  const t = useTranslations("sources");
-  return <Badge className={cn("border-transparent", SOURCE_STYLE[source] ?? "bg-muted")}>{t.has(source) ? t(source) : source}</Badge>;
-}
-
-export function ProductCard({ p, compare, className }: { p: Card; compare?: PriceCompare; className?: string }) {
+export function ProductCard({ p, className }: { p: Card; className?: string }) {
   const t = useTranslations("card");
   const ts = useTranslations("sources");
   const router = useRouter();
-  const mins = p.updated_minutes_ago ?? minutesAgo(p.fetched_at);
-  const group = compareFromCard(p) ?? compare;
-  const discount = p.original_price && p.original_price > p.price ? Math.round((1 - p.price / p.original_price) * 100) : 0;
+  const source = ts.has(p.source) ? ts(p.source) : p.source;
+  const image = p.images[0];
 
   function styleWith() {
     sessionStorage.setItem(STUDIO_SEED_KEY, JSON.stringify(p));
@@ -48,57 +31,40 @@ export function ProductCard({ p, compare, className }: { p: Card; compare?: Pric
   }
 
   return (
-    <article className={cn("glass-lite group flex w-56 shrink-0 flex-col overflow-hidden rounded-[22px] p-1.5 text-card-foreground transition-transform duration-300 hover:-translate-y-1", className)}>
-      <div className="relative overflow-hidden rounded-2xl">
-        {/* Ảnh từ CDN của nhiều sàn khác nhau (+ data URL ở mock) → dùng <img> thay vì next/image để khỏi khai báo từng domain */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={p.images[0]} alt={p.title} loading="lazy" className="aspect-square w-full bg-white/60 object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
-        <div className="absolute left-2 top-2 flex gap-1">
-          <SourceBadge source={p.source} />
-          {discount > 0 && <Badge className="border-transparent bg-destructive text-white">-{discount}%</Badge>}
-        </div>
-      </div>
-      <div className="flex flex-1 flex-col gap-1.5 px-2 pb-1.5 pt-2.5">
-        <h3 className="line-clamp-2 text-sm font-medium leading-snug" title={p.title}>
-          {p.title}
-        </h3>
-        <div className="flex items-baseline gap-2">
-          <span className="font-mono text-[15px] font-medium tracking-tight text-foreground">{formatVnd(p.price)}</span>
-          {p.original_price && p.original_price > p.price && <span className="text-xs text-muted-foreground line-through">{formatVnd(p.original_price)}</span>}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          {p.rating != null && (
-            <span className="inline-flex items-center gap-0.5">
-              <Star className="size-3 fill-amber-400 text-amber-400" />
-              {p.rating.toFixed(1)}
-              {!!p.rating_count && <span>({t("reviews", { count: p.rating_count.toLocaleString("vi-VN") })})</span>}
-            </span>
-          )}
-          {!!p.sold_count && <span>{t("sold", { count: p.sold_count.toLocaleString("vi-VN") })}</span>}
-        </div>
-        {p.shop_name && (
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <span className="truncate">{p.shop_name}</span>
-            {/* B gửi chữ hiển thị sẵn ("Shopee Mall"); khóa ngắn (mall/official) thì dịch */}
-            {p.shop_badge && <Badge className="border-room-accent/40 text-room-accent">{t.has(p.shop_badge) ? t(p.shop_badge) : p.shop_badge}</Badge>}
-          </div>
-        )}
-        {p.why_recommended && <p className="line-clamp-2 text-xs text-muted-foreground">✓ {p.why_recommended}</p>}
-        {group ? <PriceCompareLine group={group} /> : p.price_comparison_summary && <p className="rounded-xl bg-secondary px-2 py-1 text-xs text-secondary-foreground">{p.price_comparison_summary}</p>}
-        <p className="text-[11px] text-muted-foreground" title={t("finalPrice")}>
-          {mins == null ? "" : mins < 1 ? t("updatedNow") : t("updated", { minutes: mins })}
-        </p>
-        <div className="mt-auto flex flex-col gap-1.5 pt-1">
-          <a href={buyUrl(p)} target="_blank" rel="noopener noreferrer sponsored" className={buttonVariants({ size: "sm" })} onClick={() => trackClickOut(p)}>
-            <ExternalLink />
-            {t("buyOn", { source: ts.has(p.source) ? ts(p.source) : p.source })}
+    <article className={cn("group relative flex items-center gap-3 rounded-2xl p-2 text-card-foreground transition-colors hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.06]", className)}>
+      {image ? (
+        // Ảnh từ CDN của nhiều sàn khác nhau (+ data URL ở mock) → dùng <img> thay vì next/image để khỏi khai báo từng domain
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={image} alt="" loading="lazy" className="size-14 shrink-0 rounded-xl bg-white/60 object-cover" />
+      ) : (
+        <div className="size-14 shrink-0 rounded-xl bg-muted" aria-hidden />
+      )}
+      <div className="min-w-0 flex-1">
+        <h3 className="line-clamp-2 text-sm leading-snug" title={p.title}>
+          <a
+            href={buyUrl(p)}
+            target="_blank"
+            rel="noopener noreferrer sponsored"
+            onClick={() => trackClickOut(p)}
+            className="outline-none after:absolute after:inset-0 after:rounded-2xl after:content-['']"
+          >
+            {p.title}
           </a>
-          <button type="button" onClick={styleWith} className={buttonVariants({ size: "sm", variant: "outline" })}>
-            <Shirt />
-            {t("outfit")}
-          </button>
-        </div>
+        </h3>
+        <p className="mt-1 flex items-baseline gap-2 leading-normal">
+          <span className="text-sm font-bold">{formatVnd(p.price)}</span>
+          <span className="truncate text-xs text-muted-foreground">{source}</span>
+        </p>
       </div>
+      <button
+        type="button"
+        onClick={styleWith}
+        aria-label={t("outfit")}
+        title={t("outfit")}
+        className="relative z-10 grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground opacity-70 transition hover:bg-foreground/10 hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-4"
+      >
+        <Shirt />
+      </button>
     </article>
   );
 }

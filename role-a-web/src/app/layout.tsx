@@ -1,15 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { DM_Mono, Manrope, Playfair_Display } from "next/font/google";
 import { ViewTransition } from "react";
 import { Providers } from "@/components/providers";
 import { GlassTopbar } from "@/components/shell/glass-topbar";
 import { ROOM_BOOT_SCRIPT } from "@/components/shell/rooms";
 import "./globals.css";
 
-// Cùng bộ chữ với Style Studio: Manrope (có subset tiếng Việt), Playfair Display cho tiêu đề, DM Mono cho nhãn nhỏ
-const font = Manrope({ subsets: ["latin", "vietnamese"], weight: ["400", "500", "600", "700", "800"], variable: "--font-app" });
-const display = Playfair_Display({ subsets: ["latin", "vietnamese"], weight: ["500", "600"], style: ["normal", "italic"], variable: "--font-display-serif" });
-const mono = DM_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-label-mono" });
+// Một bộ chữ hệ thống duy nhất (Arial/Helvetica) cho toàn app: đủ dấu tiếng Việt, không tải font web.
+// Khai báo ở globals.css (--font-app, @theme --font-sans/--font-display/--font-mono).
 
 export const metadata: Metadata = {
   title: "MOMO — Trợ lý mua sắm đa sàn",
@@ -32,9 +29,8 @@ export const viewport: Viewport = {
  */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="vi" suppressHydrationWarning className={`${font.variable} ${display.variable} ${mono.variable} h-full antialiased`}>
+    <html lang="vi" suppressHydrationWarning className="h-full antialiased">
       <head>
-        <link rel="preload" as="image" href="/blender-icons/chat-bubble-glass.webp" type="image/webp" fetchPriority="high" />
         <link rel="preload" as="image" href="/blender-icons/chat-lounge-3d.webp" type="image/webp" />
       </head>
       <body className="min-h-full font-sans">

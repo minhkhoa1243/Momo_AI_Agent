@@ -40,14 +40,14 @@ Giá lúc lưu (`saved_price`) lấy từ `item.product.price` trong snapshot.
 
 ---
 
-## P1. Migration `supabase/migrations/005_price_watch.sql`
+## P1. Migration `supabase/migrations/006_price_watch.sql`
 
 **Đọc trước:** `001_init_products_and_events.sql` (bảng `products`), `002_outfit.sql` (style RLS), `003_web_accounts.sql`, `004_saved_outfits.sql` (style comment, idempotent).
 
 **Làm:** tạo file mới, idempotent, comment tiếng Việt như các file khác. Bản nháp:
 
 ```sql
--- 005_price_watch.sql — Theo dõi giá món trong outfit đã lưu. Chạy SAU 001–004. Idempotent.
+-- 006_price_watch.sql — Theo dõi giá món trong outfit đã lưu. Chạy SAU 001–005. Idempotent.
 
 create table if not exists public.price_watches (
   id                  uuid primary key default gen_random_uuid(),
@@ -111,7 +111,7 @@ create policy "notifications: chủ sở hữu đánh dấu đã đọc" on publ
   (orchestrator chỉ upsert nền tối đa 10 món, và chỉ khi repo là Supabase), nên FK sẽ làm insert watch thất bại. Snapshot `source/url/title/image_url` vào watch là để job tự lấy giá lại được.
 - Cho người dùng quyền INSERT vào `notifications` hoặc đọc/ghi `price_history`.
 
-**Xong khi:** chạy file 2 lần liên tiếp trên một Postgres/Supabase trống (sau 001–004) đều không lỗi. Nếu môi trường không có Postgres, ghi rõ "chưa chạy thử migration" trong báo cáo, không được tự nhận là đã kiểm.
+**Xong khi:** chạy file 2 lần liên tiếp trên một Postgres/Supabase trống (sau 001–005) đều không lỗi. Nếu môi trường không có Postgres, ghi rõ "chưa chạy thử migration" trong báo cáo, không được tự nhận là đã kiểm.
 
 ---
 

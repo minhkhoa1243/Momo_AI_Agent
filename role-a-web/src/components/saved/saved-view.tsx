@@ -49,7 +49,7 @@ export function SavedView() {
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-12 pt-8 sm:px-6">
       <header className="flex flex-col items-center gap-1 text-center">
         <p className="eyebrow-label">{t("eyebrow")}</p>
-        <h1 className="font-display text-[clamp(30px,4vw,44px)] font-medium italic leading-tight tracking-tight">{t("title")}</h1>
+        <h1 className="text-[clamp(30px,4vw,44px)] font-bold leading-snug tracking-tight">{t("title")}</h1>
         <p className="max-w-md text-sm text-muted-foreground">{t("subtitle")}</p>
       </header>
 
@@ -63,7 +63,7 @@ export function SavedView() {
         <div className="glass-strong animate-glass-rise mx-auto flex max-w-md flex-col items-center gap-3 rounded-[32px] p-8 text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/blender-icons/liquid-glass-box.png" alt="" width={88} height={88} className="momo-float size-22" />
-          <p className="font-display text-2xl italic">{t("guestTitle")}</p>
+          <p className="text-2xl font-semibold">{t("guestTitle")}</p>
           <p className="text-sm text-muted-foreground">{t("guestBody")}</p>
           <Link href="/login?next=/saved" className={cn(buttonVariants({ size: "lg" }), "mt-1")}>
             {t("login")}
@@ -84,7 +84,7 @@ export function SavedView() {
               <span className="ink-pill grid size-12 place-items-center rounded-full transition-transform group-hover:rotate-90">
                 <Plus className="size-5" />
               </span>
-              <span className="font-display text-xl italic">{t("newOutfit")}</span>
+              <span className="text-xl font-semibold">{t("newOutfit")}</span>
               <span className="text-xs text-muted-foreground">{t("newOutfitHint")}</span>
             </Link>
             {items === null
@@ -130,7 +130,7 @@ function OutfitCard({ o, index, onDelete }: { o: SavedOutfit; index: number; onD
         <p className="eyebrow-label text-[9px]">
           {o.occasion ? to(o.occasion) : t("outfit")} · {t("pieces", { count: o.items.length })}
         </p>
-        <h2 className="line-clamp-2 font-display text-lg font-medium italic leading-snug">{o.reason ?? "Outfit"}</h2>
+        <h2 className="line-clamp-2 text-lg font-bold leading-snug">{o.reason ?? "Outfit"}</h2>
         <p className="font-mono text-[13px] tracking-tight">
           {o.totalPrice > 0 ? formatVnd(o.totalPrice) : "—"} <span className="text-muted-foreground">· {date}</span>
         </p>

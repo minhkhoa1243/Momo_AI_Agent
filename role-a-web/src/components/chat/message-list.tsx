@@ -7,13 +7,9 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip, Skeleton } from "@/components/ui/misc";
 import type { ChatMessage } from "@/hooks/use-agent-chat";
-import type { PriceCompare, ProductCard as Card, Source } from "@/lib/contracts/product";
+import type { Source } from "@/lib/contracts/product";
 import type { MessagePart } from "@/lib/store/types";
 import { ProductCard } from "./product-card";
-
-export function compareFor(card: Card, groups: PriceCompare[]): PriceCompare | undefined {
-  return groups.find((g) => g.offers.some((o) => o.product_id === card.id) || card.id.endsWith(g.group_id));
-}
 
 export function searchHref(part: Extract<MessagePart, { type: "products" }>) {
   return `/search?q=${encodeURIComponent(part.query)}`;
@@ -144,9 +140,9 @@ function AssistantMessage({
             {t.has(`status.${m.status}`) ? t(`status.${m.status}`) : t("status.working")}
           </p>
           {m.status === "searching_sources" && (
-            <div className="flex gap-3 overflow-hidden">
-              {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="glass h-72 w-56 shrink-0 rounded-[22px]" />
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} className="glass h-[72px] rounded-2xl" />
               ))}
             </div>
           )}
@@ -176,9 +172,9 @@ function AssistantMessage({
               <Loader2 className="size-3 animate-spin" /> {tc("reordering")}
             </p>
           )}
-          <div className={`scroll-thin chat-product-carousel -mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 transition-opacity sm:-mx-4 sm:px-4 ${reordering ? "opacity-60" : ""}`}>
+          <div className={`grid gap-0.5 transition-opacity sm:grid-cols-2 ${reordering ? "opacity-60" : ""}`}>
             {products.items.map((p) => (
-              <ProductCard key={p.id} p={p} compare={compareFor(p, products.priceCompare)} className="snap-start" />
+              <ProductCard key={p.id} p={p} />
             ))}
           </div>
           {products.total > products.items.length && (

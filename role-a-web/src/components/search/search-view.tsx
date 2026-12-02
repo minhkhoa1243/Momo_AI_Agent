@@ -5,13 +5,12 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { compareFor } from "@/components/chat/message-list";
 import { ProductCard } from "@/components/chat/product-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/misc";
 import { api } from "@/lib/api-client";
 import { SEARCH_CTX_KEY } from "@/lib/session-keys";
-import { SORTS, SOURCES, type Chip, type Filters, type Intent, type PriceCompare, type ProductCard as Card, type SearchResponse, type Sort } from "@/lib/contracts/product";
+import { SORTS, SOURCES, type Chip, type Filters, type Intent, type ProductCard as Card, type SearchResponse, type Sort } from "@/lib/contracts/product";
 
 
 function readCtx(query: string): { intent: Intent | null; chips: Chip[] } {
@@ -34,7 +33,6 @@ export function SearchView() {
   const [draft, setDraft] = useState<Filters>({});
   const [sort, setSort] = useState<Sort>("relevance");
   const [items, setItems] = useState<Card[]>([]);
-  const [compare, setCompare] = useState<PriceCompare[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -53,7 +51,6 @@ export function SearchView() {
         const res = await api<SearchResponse>("/api/search", { method: "POST", json: { query, intent: ctx.intent, chips: ctx.chips, filters, sort, cursor: from, limit: 24 } });
         if (seq !== reqSeq.current) return; // đã có request mới hơn (đổi bộ lọc) → bỏ kết quả cũ
         setItems((prev) => (from ? [...prev, ...res.items] : res.items));
-        setCompare((prev) => (from ? [...prev, ...(res.price_compare ?? [])] : (res.price_compare ?? [])));
         setCursor(res.next_cursor ?? null);
         setTotal(res.total);
       } catch (e) {
@@ -163,7 +160,7 @@ export function SearchView() {
         <section className="min-w-0 flex-1">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h1 className="font-display text-2xl font-medium italic">{t("title")}</h1>
+              <h1 className="text-2xl font-bold leading-snug">{t("title")}</h1>
               {query && <p className="text-sm text-muted-foreground">{t("results", { total, query })}</p>}
             </div>
             <label className="flex items-center gap-2 text-sm">
@@ -191,9 +188,9 @@ export function SearchView() {
             </p>
           )}
           {query && !loading && !error && items.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{t("empty")}</p>}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          <div className="grid gap-0.5 sm:grid-cols-2 xl:grid-cols-3">
             {items.map((p) => (
-              <ProductCard key={p.id} p={p} compare={compareFor(p, compare)} className="w-full" />
+              <ProductCard key={p.id} p={p} />
             ))}
           </div>
           <div ref={sentinel} className="flex h-16 items-center justify-center text-sm text-muted-foreground">
