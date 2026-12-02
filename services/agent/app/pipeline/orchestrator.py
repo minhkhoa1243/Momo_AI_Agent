@@ -147,6 +147,10 @@ class AgentOrchestrator:
     async def stream_chat(self, req: ChatStreamRequest) -> AsyncGenerator[str, None]:
         t0 = time.perf_counter()
         trace_id = self._obs.new_trace_id()
+        fallback_reason: str | None = None
+        gemini_model: str | None = None
+        if self._agent_runtime is not None:
+            gemini_model = getattr(getattr(self._agent_runtime, "_gemini_provider", None), "_model", None)
         try:
             # Primary path when a live LLM is configured: run the true tool-calling agent environment.
             if self._agent_runtime is not None and self._agent_runtime.is_enabled:
@@ -160,8 +164,16 @@ class AgentOrchestrator:
                 except Exception as exc:
                     if emitted_content:
                         raise
-                    logger.warning("AgentRuntime fell back to deterministic pipeline: %s", exc)
+                    fallback_reason = f"{type(exc).__name__}: {exc}"
+                    logger.warning("AgentRuntime fell back to deterministic pipeline: %s", fallback_reason)
+            else:
+                fallback_reason = (
+                    "agent_runtime_not_wired"
+                    if self._agent_runtime is None
+                    else f"agent_runtime_disabled(llm={self._llm.name})"
+                )
 
+            steps_telemetry: list[dict[str, Any]] = []
             yield format_sse(
                 "status",
                 {
@@ -172,6 +184,7 @@ class AgentOrchestrator:
                 },
             )
 
+            t_intent = time.perf_counter()
             intent, usage_intent = await self._intent_parser.parse(
                 message=req.message,
                 locale=req.locale,
@@ -181,6 +194,15 @@ class AgentOrchestrator:
                 ui_sources=req.sources,
                 previous_intent=req.previous_intent,
                 profile=req.profile,
+            )
+            steps_telemetry.append(
+                {
+                    "step": 1,
+                    "stage": "intent_parse",
+                    "result_count": 1,
+                    "latency_ms": int((time.perf_counter() - t_intent) * 1000),
+                    "error": None,
+                }
             )
             yield format_sse("intent", intent.model_dump(mode="json"))
 
@@ -201,6 +223,21 @@ class AgentOrchestrator:
                         piece += " "
                     yield format_sse("token", {"text": piece})
                 latency_ms = int((time.perf_counter() - t0) * 1000)
+                telemetry = {
+                    "trace_id": trace_id,
+                    "query": req.message,
+                    "locale": intent.locale,
+                    "pipeline_mode": "deterministic_fallback",
+                    "llm_provider": self._llm.name,
+                    "gemini_model": gemini_model,
+                    "fallback_reason": fallback_reason,
+                    "latency_ms": latency_ms,
+                    "result_count": 0,
+                    "failed_sources": [],
+                    "steps": steps_telemetry,
+                }
+                self._obs.record_trace(telemetry)
+                yield format_sse("telemetry", telemetry)
                 yield format_sse(
                     "done",
                     {
@@ -209,6 +246,7 @@ class AgentOrchestrator:
                         "estimated_cost_vnd": usage_intent.estimated_cost_vnd(),
                         "total_found": 0,
                         "needs_clarification": False,
+                        "telemetry": telemetry,
                     },
                 )
                 return
@@ -217,6 +255,21 @@ class AgentOrchestrator:
             if intent.needs_clarification and intent.clarify:
                 yield format_sse("clarify", intent.clarify.model_dump(mode="json"))
                 latency_ms = int((time.perf_counter() - t0) * 1000)
+                telemetry = {
+                    "trace_id": trace_id,
+                    "query": req.message,
+                    "locale": intent.locale,
+                    "pipeline_mode": "deterministic_fallback",
+                    "llm_provider": self._llm.name,
+                    "gemini_model": gemini_model,
+                    "fallback_reason": fallback_reason,
+                    "latency_ms": latency_ms,
+                    "result_count": 0,
+                    "failed_sources": [],
+                    "steps": steps_telemetry,
+                }
+                self._obs.record_trace(telemetry)
+                yield format_sse("telemetry", telemetry)
                 yield format_sse(
                     "done",
                     {
@@ -225,6 +278,7 @@ class AgentOrchestrator:
                         "estimated_cost_vnd": usage_intent.estimated_cost_vnd(),
                         "total_found": 0,
                         "needs_clarification": True,
+                        "telemetry": telemetry,
                     },
                 )
                 return
@@ -239,7 +293,17 @@ class AgentOrchestrator:
                 },
             )
 
+            t_search = time.perf_counter()
             cards, relaxed, failed_sources = await self._execute_search_with_relaxation(intent)
+            steps_telemetry.append(
+                {
+                    "step": 2,
+                    "stage": "parallel_search_and_rank",
+                    "result_count": len(cards),
+                    "latency_ms": int((time.perf_counter() - t_search) * 1000),
+                    "error": f"failed_sources={failed_sources}" if failed_sources else None,
+                }
+            )
             top_cards = cards[: req.limit]
 
             yield format_sse(
@@ -252,7 +316,17 @@ class AgentOrchestrator:
                 },
             )
 
+            t_sum = time.perf_counter()
             summary_text, usage_summary = await self._build_summary_text(intent, cards, relaxed, failed_sources)
+            steps_telemetry.append(
+                {
+                    "step": 3,
+                    "stage": "product_rag_summary",
+                    "result_count": len(top_cards),
+                    "latency_ms": int((time.perf_counter() - t_sum) * 1000),
+                    "error": None,
+                }
+            )
             # Stream summary in smooth chunks for typewriter UX
             words = summary_text.split(" ")
             chunk_size = 6
@@ -264,6 +338,22 @@ class AgentOrchestrator:
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
             total_cost = usage_intent.estimated_cost_vnd() + usage_summary.estimated_cost_vnd()
+            telemetry = {
+                "trace_id": trace_id,
+                "query": req.message,
+                "locale": intent.locale,
+                "pipeline_mode": "deterministic_fallback",
+                "llm_provider": self._llm.name,
+                "gemini_model": gemini_model,
+                "fallback_reason": fallback_reason,
+                "latency_ms": latency_ms,
+                "result_count": len(cards),
+                "failed_sources": failed_sources,
+                "relaxed_constraints": relaxed,
+                "estimated_cost_vnd": total_cost,
+                "steps": steps_telemetry,
+            }
+            self._obs.record_trace(telemetry)
             await self._obs.log_search(
                 trace_id=trace_id,
                 query=req.message,
@@ -272,8 +362,10 @@ class AgentOrchestrator:
                 result_count=len(cards),
                 failed_sources=failed_sources,
                 user_id=req.user_id,
+                telemetry=telemetry,
             )
 
+            yield format_sse("telemetry", telemetry)
             yield format_sse(
                 "done",
                 {
@@ -282,6 +374,7 @@ class AgentOrchestrator:
                     "estimated_cost_vnd": total_cost,
                     "total_found": len(cards),
                     "needs_clarification": False,
+                    "telemetry": telemetry,
                 },
             )
         except Exception as exc:

@@ -147,6 +147,7 @@ class AgentTraceStep:
     observation: str
     result_count: int = 0
     latency_ms: int = 0
+    error: str | None = None
 
 
 @dataclass
@@ -676,8 +677,18 @@ class MomoAgentRuntime:
                 count = 0
         except Exception as exc:
             logger.warning("Agent tool '%s' failed: %s", tool_name, exc)
-            obs = f"Tool error ({tool_name}): {exc}"
-            count = 0
+            err_msg = f"{type(exc).__name__}: {exc}"
+            obs = f"Tool error ({tool_name}): {err_msg}"
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            return AgentTraceStep(
+                step=step_num,
+                tool=tool_name,
+                arguments=args,
+                observation=obs,
+                result_count=0,
+                latency_ms=latency_ms,
+                error=err_msg,
+            )
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         return AgentTraceStep(
@@ -1089,16 +1100,48 @@ class MomoAgentRuntime:
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         total_cost = env.total_usage.estimated_cost_vnd()
+        failed_sources = list(dict.fromkeys(env.failed_sources))
+        telemetry = {
+            "trace_id": trace_id,
+            "query": req.message,
+            "locale": locale,
+            "pipeline_mode": "gemini_native_fc" if self.uses_native_gemini_fc else "structured_agent",
+            "llm_provider": self._llm.name,
+            "gemini_model": getattr(self._gemini_provider, "_model", None),
+            "fallback_reason": None,
+            "latency_ms": latency_ms,
+            "result_count": len(cards),
+            "collected_count": len(env.collected_products),
+            "selected_product_ids": selected_ids,
+            "failed_sources": failed_sources,
+            "input_tokens": env.total_usage.input_tokens,
+            "output_tokens": env.total_usage.output_tokens,
+            "estimated_cost_vnd": total_cost,
+            "steps": [
+                {
+                    "step": s.step,
+                    "stage": f"tool:{s.tool}",
+                    "args": s.arguments,
+                    "result_count": s.result_count,
+                    "latency_ms": s.latency_ms,
+                    "error": s.error,
+                }
+                for s in env.trace
+            ],
+        }
+        self._obs.record_trace(telemetry)
         await self._obs.log_search(
             trace_id=trace_id,
             query=req.message,
             latency_ms=latency_ms,
             estimated_cost_vnd=total_cost,
             result_count=len(cards),
-            failed_sources=list(dict.fromkeys(env.failed_sources)),
+            failed_sources=failed_sources,
             user_id=req.user_id,
+            telemetry=telemetry,
         )
 
+        yield _format_sse("telemetry", telemetry)
         yield _format_sse(
             "done",
             {
@@ -1108,5 +1151,6 @@ class MomoAgentRuntime:
                 "total_found": len(cards),
                 "needs_clarification": False,
                 "agent_steps": len(env.trace),
+                "telemetry": telemetry,
             },
         )

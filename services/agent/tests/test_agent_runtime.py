@@ -340,3 +340,61 @@ async def test_agent_runtime_clarify_action(tmp_path):
     assert "products" not in event_names
     done_ev = next(data for name, data in events if name == "done")
     assert done_ev["needs_clarification"] is True
+
+
+@pytest.mark.asyncio
+async def test_telemetry_captures_exact_gemini_fallback_reason(tmp_path):
+    from app.connectors.catalog import IndexedCatalogConnector
+    from app.pipeline.intent_parser import IntentParser
+    from app.pipeline.orchestrator import AgentOrchestrator
+    from app.pipeline.parallel_search import ParallelSearchEngine
+    from app.providers.cache import build_cache_provider
+    from app.providers.llm import LocalHeuristicProvider
+
+    repo = LocalSQLiteCatalogRepo(tmp_path / "telemetry.db")
+    await repo.upsert_products([_make_product("tee-1", "Áo thun cotton basic", "tops", 149000, "Coolmate")])
+    obs = ObservabilityService(Settings(_env_file=None), repo)
+
+    class FailingGeminiModels:
+        def generate_content(self, **kwargs):
+            raise RuntimeError("404 NOT_FOUND: models/gemini-3.5-flash-lite is not found")
+
+    failing_gemini = SimpleNamespace(
+        name="gemini",
+        _client=SimpleNamespace(models=FailingGeminiModels()),
+        _model="gemini-3.5-flash-lite",
+    )
+    heuristic_llm = LocalHeuristicProvider()
+    runtime = MomoAgentRuntime(
+        llm=heuristic_llm,
+        repo=repo,
+        ranking_engine=RankingEngine(),
+        observability=obs,
+        gemini_provider=failing_gemini,  # type: ignore[arg-type]
+    )
+    orch = AgentOrchestrator(
+        intent_parser=IntentParser(llm=heuristic_llm),
+        search_engine=ParallelSearchEngine(
+            connectors=[IndexedCatalogConnector(repo=repo, llm=heuristic_llm)],
+            cache=build_cache_provider(Settings(_env_file=None)),
+        ),
+        ranking_engine=RankingEngine(),
+        repo=repo,
+        llm=heuristic_llm,
+        observability=obs,
+        agent_runtime=runtime,
+    )
+
+    req = ChatStreamRequest(message="áo nào được nhiều người mặc", locale="vi")
+    chunks = [chunk async for chunk in orch.stream_chat(req)]
+    events = _parse_sse_events(chunks)
+
+    telemetry_ev = next(data for name, data in events if name == "telemetry")
+    assert telemetry_ev["pipeline_mode"] == "deterministic_fallback"
+    assert telemetry_ev["gemini_model"] == "gemini-3.5-flash-lite"
+    assert "404 NOT_FOUND" in (telemetry_ev["fallback_reason"] or "")
+    assert len(telemetry_ev["steps"]) >= 2
+
+    last = obs.get_last_trace_summary()
+    assert last is not None
+    assert "404 NOT_FOUND" in (last["fallback_reason"] or "")

@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from app.outfit.deps import get_container as get_outfit_container
 
@@ -15,12 +15,23 @@ async def health(request: Request) -> dict[str, Any]:
     container = request.app.state.container
     count = await container.repo.count_products()
     outfit_container = getattr(request.app.state, "outfit_container", None) or get_outfit_container()
+    agent_rt = getattr(container.orchestrator, "_agent_runtime", None)
+    agent_mode = (
+        "gemini_native_fc"
+        if (agent_rt is not None and agent_rt.is_enabled and agent_rt.uses_native_gemini_fc)
+        else ("structured_agent" if (agent_rt is not None and agent_rt.is_enabled) else "disabled")
+    )
+    fallback_connectors = [c.name for c in getattr(container.search_engine, "_fallback_connectors", []) if c.is_enabled]
     return {
         "status": "ok",
         "mode": container.settings.app_env,
         "llm_mode": container.settings.normalized_llm_mode,
         "gemini_enabled": container.settings.uses_gemini,
+        "gemini_model": container.settings.gemini_model,
         "openai_enabled": container.settings.uses_openai,
+        "embedding_backend": container.llm.embedding_backend,
+        "agent_runtime_enabled": bool(agent_rt is not None and agent_rt.is_enabled),
+        "agent_runtime_mode": agent_mode,
         "non_affiliate_mode": not container.settings.enable_affiliate_connectors,
         "harness2_enabled": container.settings.enable_harness2,
         "visual_browser_enabled": container.settings.enable_visual_browser_agent,
@@ -29,9 +40,23 @@ async def health(request: Request) -> dict[str, Any]:
         "db_backend": container.repo.name,
         "cache_backend": container.cache.name,
         "enabled_connectors": [c.name for c in container.connectors if c.is_enabled],
+        "fallback_connectors": fallback_connectors,
         "catalog_count": count,
+        "last_trace": container.observability.get_last_trace_summary(),
         "outfit": outfit_container.describe(),
         "uptime_seconds": round(time.monotonic() - container.started_at, 2),
+    }
+
+
+@router.get("/v1/diagnostics/traces")
+async def recent_traces(request: Request, limit: int = Query(default=15, ge=1, le=40)) -> dict[str, Any]:
+    """Return recent detailed per-step execution traces (pipeline mode, Gemini errors, tool timings)."""
+    container = request.app.state.container
+    traces = container.observability.get_recent_traces(limit=limit)
+    return {
+        "status": "ok",
+        "count": len(traces),
+        "traces": traces,
     }
 
 

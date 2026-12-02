@@ -658,7 +658,20 @@ class IntentParser:
             )
         ):
             chips.append(ChipType.TOP_RATED)
-        if any(k in norm for k in ("ban chay", "nhieu nguoi mua", "hot", "best selling", "bestseller")):
+        if any(
+            k in norm
+            for k in (
+                "ban chay",
+                "nhieu nguoi mua",
+                "nhieu nguoi mac",
+                "nhieu nguoi dung",
+                "pho bien",
+                "ua chuong",
+                "hot",
+                "best selling",
+                "bestseller",
+            )
+        ):
             chips.append(ChipType.BEST_SELLING)
 
         # Source include / exclude
