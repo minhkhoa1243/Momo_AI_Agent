@@ -244,14 +244,14 @@ class StudioGeneration:
         ).hexdigest()[:32]
         job = StudioJob(id=job_id)
         current = await self.get(job_id)
-        if current:
+        if current and current.stage != "failed":
             return current
         lock = f"studio:running:{job_id}"
         if not await self.store.claim(lock, 480):
             return await self.get(job_id) or job
         try:
             current = await self.get(job_id)
-            if current:
+            if current and current.stage != "failed":
                 await self.store.release(lock)
                 return current
             await self._save(job, 420)

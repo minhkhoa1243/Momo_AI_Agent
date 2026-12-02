@@ -192,8 +192,8 @@ class GeminiVision:
                 if should_retry_aq_in_ai_studio(key, exc):
                     try:
                         ai_client = build_gemini_client(key, vertexai=False)
-                        self._clients_by_key[key] = ai_client
                         resp = await _call_client(ai_client)
+                        self._clients_by_key[key] = ai_client
                         self._key_pool.mark_success(key)
                         break
                     except Exception as retry_exc:

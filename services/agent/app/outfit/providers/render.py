@@ -131,7 +131,7 @@ class NanoBananaRender:
         cfg = types.GenerateContentConfig(response_modalities=["IMAGE"])
 
         async def _call_client(client) -> bytes | None:
-            last_404: Exception | None = None
+            last_retryable: Exception | None = None
             for cand_model in candidate_models:
                 try:
                     resp = await client.aio.models.generate_content(
@@ -145,12 +145,13 @@ class NanoBananaRender:
                                 return part.inline_data.data
                     return None
                 except Exception as exc:
-                    if "404" in str(exc) or "NOT_FOUND" in str(exc):
-                        last_404 = exc
+                    msg = str(exc).upper()
+                    if any(tok in msg for tok in ("404", "NOT_FOUND", "429", "RESOURCE_EXHAUSTED")):
+                        last_retryable = exc
                         continue
                     raise
-            if last_404 is not None:
-                raise last_404
+            if last_retryable is not None:
+                raise last_retryable
             return None
 
         if self._client is not None:
@@ -175,9 +176,9 @@ class NanoBananaRender:
                 if should_retry_aq_in_ai_studio(key, exc):
                     try:
                         ai_client = build_gemini_client(key, vertexai=False)
-                        self._clients_by_key[key] = ai_client
                         data = await _call_client(ai_client)
                         if data:
+                            self._clients_by_key[key] = ai_client
                             self._key_pool.mark_success(key)
                             return data
                     except Exception as retry_exc:

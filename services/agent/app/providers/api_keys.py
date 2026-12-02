@@ -75,10 +75,13 @@ def should_retry_aq_in_ai_studio(api_key: str, exc: BaseException | str) -> bool
     Google AI Studio now also issues `AQ.` keys alongside Vertex AI Express Mode.
     When an `AQ.` key sent to `vertexai=True` fails with a Vertex-API-disabled / 403 error,
     retrying that same key on Google AI Studio (`vertexai=False`) makes it work automatically!
+    Skip retry when the error explicitly indicates a Vertex paid-billing/region restriction.
     """
     if not is_vertex_express_key(api_key):
         return False
     msg = str(exc).upper()
+    if "ELIGIBLE PAID BILLING" in msg:
+        return False
     return any(
         tok in msg
         for tok in (
@@ -234,9 +237,15 @@ class ApiKeyPool:
             return True, self._timeout_cd, "timeout"
         name = type(exc).__name__.upper() if isinstance(exc, BaseException) else ""
         msg = str(exc).upper()
-        if any(tok in msg or tok in name for tok in ("TIMEOUT", "TIMED OUT", "DEADLINE_EXCEEDED", "READTIMEOUT", "CONNECTTIMEOUT")):
+        if any(
+            tok in msg or tok in name
+            for tok in ("TIMEOUT", "TIMED OUT", "DEADLINE_EXCEEDED", "READTIMEOUT", "CONNECTTIMEOUT")
+        ):
             return True, self._timeout_cd, "timeout"
-        if any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "RATE_LIMIT", "RATE LIMIT", "TOO MANY REQUESTS")):
+        if any(
+            tok in msg
+            for tok in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "RATE_LIMIT", "RATE LIMIT", "TOO MANY REQUESTS")
+        ):
             return True, self._rate_limit_cd, "rate_limit"
         if any(
             tok in msg
@@ -256,7 +265,15 @@ class ApiKeyPool:
             return True, self._auth_cd, "billing_or_gone"
         if any(
             tok in msg
-            for tok in ("401", "403", "UNAUTHENTICATED", "PERMISSION_DENIED", "API_KEY_INVALID", "INVALID_API_KEY", "API KEY NOT VALID")
+            for tok in (
+                "401",
+                "403",
+                "UNAUTHENTICATED",
+                "PERMISSION_DENIED",
+                "API_KEY_INVALID",
+                "INVALID_API_KEY",
+                "API KEY NOT VALID",
+            )
         ):
             return True, self._auth_cd, "auth_error"
         if any(tok in msg for tok in ("500", "502", "503", "504", "UNAVAILABLE", "OVERLOADED", "SERVICE_UNAVAILABLE")):
@@ -328,9 +345,7 @@ class ApiKeyPool:
                 "soonest_recovery_s": soonest,
             }
             if self.provider == "gemini" and n:
-                out["key_modes"] = [
-                    "vertex_express" if is_vertex_express_key(k) else "ai_studio" for k in self._keys
-                ]
+                out["key_modes"] = ["vertex_express" if is_vertex_express_key(k) else "ai_studio" for k in self._keys]
             if cooled:
                 out["cooldown_details"] = cooled
             return out
