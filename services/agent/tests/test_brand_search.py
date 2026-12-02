@@ -164,3 +164,37 @@ def test_brand_search_rejects_different_labeled_brand_even_if_title_mentions_req
 def test_brand_search_ignores_complementary_item_when_classifying_product():
     assert classify_fashion_title("THẢM THỂ DỤC ADIDAS (TẶNG KÈM TÚI ĐỰNG THẢM)") is None
     assert classify_fashion_title("Áo thun Adidas (tặng kèm túi vải)") == "tops"
+
+
+@pytest.mark.asyncio
+async def test_fnos_falls_back_to_public_storefront_when_api_is_unavailable(monkeypatch):
+    def respond(request):
+        if request.url.path.startswith("/wp-json/"):
+            return httpx.Response(503)
+        assert request.url.path == "/shop/"
+        return httpx.Response(
+            200,
+            text="""
+            <li class="wc-block-product post-12 instock purchasable">
+              <img src="https://fnos.vn/wp-content/uploads/hoodie.jpg" />
+              <h3 class="wp-block-post-title"><a href="https://fnos.vn/san-pham/hoodie/">FNOS Hoodie</a></h3>
+              <del><bdi>650.000&nbsp;<span class="woocommerce-Price-currencySymbol">&#8363;</span></bdi></del>
+              <ins><bdi>450.000&nbsp;<span class="woocommerce-Price-currencySymbol">&#8363;</span></bdi></ins>
+            </li>
+            <li class="wc-block-product post-13 outofstock purchasable">
+              <h3 class="wp-block-post-title"><a href="https://fnos.vn/san-pham/shorts/">FNOS Shorts</a></h3>
+              <bdi>250.000&nbsp;<span class="woocommerce-Price-currencySymbol">&#8363;</span></bdi>
+            </li>
+            """,
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    [product] = await WooCommerceStoreConnector(enabled_live=True).search(ParsedIntent(raw_query="fnos", brand="FNOS"))
+    assert (product.id, product.price, product.images) == (
+        "local_brand:fnos-12",
+        450_000,
+        ["https://fnos.vn/wp-content/uploads/hoodie.jpg"],
+    )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import unescape
@@ -16,6 +17,38 @@ from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
 logger = logging.getLogger(__name__)
+
+_FNOS_PRODUCT = re.compile(r'<li class="wc-block-product post-(\d+)([^"]*)"[^>]*>(.*?)</li>', re.DOTALL)
+_FNOS_TITLE = re.compile(
+    r'<h3[^>]*class="wp-block-post-title[^"]*"[^>]*>\s*<a href="(https://fnos\.vn/san-pham/[^"]+)"[^>]*>([^<]+)</a>'
+)
+_FNOS_PRICE = re.compile(
+    r'<bdi>\s*([\d.]+)(?:&nbsp;|\s)*<span class="woocommerce-Price-currencySymbol">(?:&#8363;|₫)</span>\s*</bdi>'
+)
+_FNOS_IMAGE = re.compile(r'<img\b[^>]*\bsrc="(https://fnos\.vn/wp-content/[^"]+)"')
+
+
+def _fnos_shop_items(html: str) -> list[dict[str, Any]]:
+    items = []
+    for product_id, classes, card in _FNOS_PRODUCT.findall(html):
+        if "instock" not in classes.split() or "purchasable" not in classes.split():
+            continue
+        title = _FNOS_TITLE.search(card)
+        sale = re.search(r"<ins\b[^>]*>(.*?)</ins>", card, re.DOTALL)
+        price = _FNOS_PRICE.findall(sale[1] if sale else card)
+        if not title or len(price) != 1:
+            continue
+        image = _FNOS_IMAGE.search(card)
+        items.append(
+            {
+                "id": product_id,
+                "name": title[2],
+                "permalink": title[1],
+                "prices": {"price": price[0].replace(".", ""), "currency_code": "VND"},
+                "images": [{"src": image[1]}] if image else [],
+            }
+        )
+    return items
 
 
 @dataclass(frozen=True)
@@ -139,15 +172,32 @@ class WooCommerceStoreConnector(BaseConnector):
         params: dict[str, Any] = {"per_page": min(limit, 50)}
         if search_query:
             params["search"] = search_query
+        if store.brand_name == "FNOS":
+            params.update(
+                per_page=min(limit, 20),
+                _fields="id,name,permalink,prices,images,categories,is_in_stock,is_purchasable,average_rating,review_count",
+            )
         headers = {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
             "Accept": "application/json",
         }
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds, follow_redirects=True) as client:
-                resp = await client.get(url, params=params, headers=headers)
-                resp.raise_for_status()
-                data = resp.json()
+                if store.brand_name == "FNOS":
+                    try:
+                        resp = await client.get(url, params=params, headers=headers, timeout=self.timeout_seconds / 2)
+                        resp.raise_for_status()
+                        data = resp.json()
+                    except (httpx.HTTPError, ValueError):
+                        data = []
+                    if not data or not isinstance(data, list):
+                        page = await client.get(f"{store.base_url}/shop/", timeout=self.timeout_seconds / 2)
+                        page.raise_for_status()
+                        data = _fnos_shop_items(page.text)
+                else:
+                    resp = await client.get(url, params=params, headers=headers)
+                    resp.raise_for_status()
+                    data = resp.json()
             if not isinstance(data, list):
                 return []
             return self.normalize_products(store, data, limit=limit)
