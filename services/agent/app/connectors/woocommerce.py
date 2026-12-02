@@ -118,8 +118,9 @@ class WooCommerceStoreConnector(BaseConnector):
                 continue
 
             prices = raw.get("prices") or {}
+            currency = str(prices.get("currency_code") or "VND").upper()
             price = _parse_wc_price(prices, "price")
-            if price <= 0:
+            if price <= 0 or currency != "VND":
                 continue
             reg = _parse_wc_price(prices, "regular_price")
             original_price = reg if reg > price else None
@@ -147,7 +148,7 @@ class WooCommerceStoreConnector(BaseConnector):
                     },
                     price=price,
                     original_price=original_price,
-                    currency=str(prices.get("currency_code") or "VND"),
+                    currency=currency,
                     rating=float(raw["average_rating"])
                     if raw.get("average_rating") and float(raw["average_rating"]) > 0
                     else None,

@@ -28,6 +28,7 @@ from app.schemas.product import ProductSource
         ("local brand Devotus", "Devotus", None),
         ("Levents", "Levents", None),
         ("fnos", "FNOS", None),
+        ("FNOS Official", "FNOS", None),
         ("RVB", "RVB", None),
         ("Ranverbae", "RVB", None),
         ("giày Adidas", "Adidas", "shoes"),
@@ -121,7 +122,8 @@ async def test_fnos_and_rvb_use_official_catalogs_with_current_vnd_prices(monkey
                 "permalink": "https://fnos.vn/product/washed-basic-hoodie/",
                 "is_in_stock": True,
             }
-            return httpx.Response(200, json=[item, {**item, "id": 11, "is_in_stock": False}])
+            wrong_currency = {**item, "id": 12, "prices": {"price": "1499", "currency_code": "USD"}}
+            return httpx.Response(200, json=[item, {**item, "id": 11, "is_in_stock": False}, wrong_currency])
         assert request.url.host == "rvb.vn"
         assert request.url.path == "/vi/shop"
         return httpx.Response(
