@@ -59,26 +59,46 @@ async def health(request: Request) -> dict[str, Any]:
         "fallback_connectors": fallback_connectors,
         "api_budget": container.api_budget.snapshot() if getattr(container, "api_budget", None) else None,
         "key_pools": {
-            name: pool.snapshot()
-            for name, pool in getattr(container, "key_pools", {}).items()
-            if pool.total_keys > 0
+            name: pool.snapshot() for name, pool in getattr(container, "key_pools", {}).items() if pool.total_keys > 0
         },
         "catalog_count": count,
         "last_trace": container.observability.get_last_trace_summary(),
+        "api_metrics": container.observability.get_api_metrics(),
+        "component_health": container.observability.get_component_summary(),
         "outfit": outfit_container.describe(),
         "uptime_seconds": round(time.monotonic() - container.started_at, 2),
     }
 
 
 @router.get("/v1/diagnostics/traces")
-async def recent_traces(request: Request, limit: int = Query(default=15, ge=1, le=40)) -> dict[str, Any]:
-    """Return recent detailed per-step execution traces (pipeline mode, Gemini errors, tool timings)."""
+async def recent_traces(
+    request: Request,
+    limit: int = Query(default=15, ge=1, le=60),
+    component: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Return recent detailed per-step execution traces across chat, search, outfit studio, and extract."""
     container = request.app.state.container
-    traces = container.observability.get_recent_traces(limit=limit)
+    traces = container.observability.get_recent_traces(limit=limit, component=component)
     return {
         "status": "ok",
+        "component": component,
         "count": len(traces),
         "traces": traces,
+    }
+
+
+@router.get("/v1/diagnostics/apis")
+async def api_diagnostics(request: Request) -> dict[str, Any]:
+    """Return per-endpoint latency/error metrics, component health, API budget, and key pool states."""
+    container = request.app.state.container
+    return {
+        "status": "ok",
+        "api_metrics": container.observability.get_api_metrics(),
+        "component_health": container.observability.get_component_summary(),
+        "api_budget": container.api_budget.snapshot() if getattr(container, "api_budget", None) else None,
+        "key_pools": {
+            name: pool.snapshot() for name, pool in getattr(container, "key_pools", {}).items() if pool.total_keys > 0
+        },
     }
 
 

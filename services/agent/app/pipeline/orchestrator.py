@@ -108,7 +108,9 @@ class AgentOrchestrator:
         self._rag = ProductRAG(llm)
         self._obs = observability
         self._agent_runtime = agent_runtime
-        self._outfit_tools = outfit_tools or OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
+        self._outfit_tools = outfit_tools or OutfitToolsService(
+            search_engine=search_engine, ranking_engine=ranking_engine
+        )
         self._api_budget = api_budget
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
@@ -501,7 +503,11 @@ class AgentOrchestrator:
         card_by_id: dict[str, ProductCard] = {}
         now = datetime.now(UTC)
         if anchor_product is not None:
-            fetched = anchor_product.fetched_at if anchor_product.fetched_at.tzinfo else anchor_product.fetched_at.replace(tzinfo=UTC)
+            fetched = (
+                anchor_product.fetched_at
+                if anchor_product.fetched_at.tzinfo
+                else anchor_product.fetched_at.replace(tzinfo=UTC)
+            )
             card_by_id[anchor_product.id] = ProductCard(
                 id=anchor_product.id,
                 source=anchor_product.source,
@@ -600,7 +606,9 @@ class AgentOrchestrator:
                 for it in combo.items:
                     price_fmt = f"{it.price:,}đ".replace(",", ".") if it.price else ""
                     tag = (" [chosen item]" if en else " [món bạn chọn]") if it.locked else ""
-                    lines.append(f"- {it.slot.capitalize()}: {it.title}{tag}" + (f" — {price_fmt}" if price_fmt else ""))
+                    lines.append(
+                        f"- {it.slot.capitalize()}: {it.title}{tag}" + (f" — {price_fmt}" if price_fmt else "")
+                    )
             summary_text = "\n".join(lines)
         else:
             summary_text = (
@@ -668,7 +676,9 @@ class AgentOrchestrator:
             "status",
             {
                 "step": "tool:evaluate_offers_and_reviews",
-                "message": "Evaluating ratings, reviews & prices..." if en else "Đang tổng hợp đánh giá, lượt mua & so sánh giá...",
+                "message": "Evaluating ratings, reviews & prices..."
+                if en
+                else "Đang tổng hợp đánh giá, lượt mua & so sánh giá...",
             },
         )
         prev_products = [pp.to_product() for pp in req.previous_products]
@@ -681,8 +691,12 @@ class AgentOrchestrator:
                 "category": prev_ctx.get("category") or preview_intent.category,
                 "gender": prev_ctx.get("gender") or preview_intent.gender,
                 "brand": prev_ctx.get("brand") or preview_intent.brand,
-                "price_min": prev_ctx.get("price_min") if prev_ctx.get("price_min") is not None else preview_intent.price_min,
-                "price_max": prev_ctx.get("price_max") if prev_ctx.get("price_max") is not None else preview_intent.price_max,
+                "price_min": prev_ctx.get("price_min")
+                if prev_ctx.get("price_min") is not None
+                else preview_intent.price_min,
+                "price_max": prev_ctx.get("price_max")
+                if prev_ctx.get("price_max") is not None
+                else preview_intent.price_max,
                 "is_conversational": False,
                 "needs_clarification": False,
                 "clarify": None,
@@ -709,9 +723,7 @@ class AgentOrchestrator:
             else:
                 rev_txt = "no published store rating yet" if en else "cửa hàng chưa công khai số sao"
             sold_txt = (
-                (f" · {p.sold_count:,} sold" if en else f" · đã bán {p.sold_count:,}")
-                if p.sold_count > 0
-                else ""
+                (f" · {p.sold_count:,} sold" if en else f" · đã bán {p.sold_count:,}") if p.sold_count > 0 else ""
             )
             hl_raw = p.attributes.get("review_highlights")
             hl_txt = (
@@ -1032,9 +1044,7 @@ class AgentOrchestrator:
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
             total_cost = usage_intent.estimated_cost_vnd() + usage_summary.estimated_cost_vnd()
-            turn_mode = classify_turn_mode(
-                req.message, intent, has_previous_products=bool(req.previous_products)
-            )
+            turn_mode = classify_turn_mode(req.message, intent, has_previous_products=bool(req.previous_products))
             telemetry = {
                 "trace_id": trace_id,
                 "query": req.message,
@@ -1131,11 +1141,13 @@ class AgentOrchestrator:
         if req.gender:
             intent.gender = req.gender
 
+        search_meta: dict[str, Any] = {}
         cards, relaxed, failed_sources = await self._execute_search_with_relaxation(
             intent,
             sort_by=req.sort_by,
             group_by_product=False if req.fast_mode else req.group_by_product,
             all_sources=not req.fast_mode,
+            search_meta=search_meta,
         )
 
         if req.sort_by == "relevance" and not intent.chips:
@@ -1145,6 +1157,40 @@ class AgentOrchestrator:
         page_items = cards[start:end]
         latency_ms = int((time.perf_counter() - t0) * 1000)
 
+        telemetry = {
+            "component": "search",
+            "trace_id": trace_id,
+            "query": req.query,
+            "locale": intent.locale,
+            "pipeline_mode": "search_fast_mode" if req.fast_mode else "search_api",
+            "routing_decision": "fast_mode" if req.fast_mode else "full_search",
+            "cache_hit": search_meta.get("cache_hit", False),
+            "llm_provider": self._llm.name,
+            "api_budget": {
+                "mode_used": search_meta.get("strategy_used", "live_first"),
+                "reason": search_meta.get("budget_reason", "live_first"),
+            },
+            "intent_snapshot": _intent_snapshot(intent),
+            "connector_stats": search_meta.get("connector_stats", []),
+            "ranking_diagnostics": search_meta.get("ranking_diagnostics", {}),
+            "latency_ms": latency_ms,
+            "result_count": len(cards),
+            "failed_sources": failed_sources,
+            "relaxed_constraints": relaxed,
+            "estimated_cost_vnd": usage.estimated_cost_vnd(),
+            "steps": [
+                {
+                    "step": 1,
+                    "stage": "parallel_search_and_rank",
+                    "result_count": len(cards),
+                    "latency_ms": latency_ms,
+                    "error": f"failed_sources={failed_sources}" if failed_sources else None,
+                }
+            ],
+        }
+        if hasattr(self._obs, "record_trace"):
+            self._obs.record_trace(telemetry)
+
         await self._obs.log_search(
             trace_id=trace_id,
             query=req.query,
@@ -1152,6 +1198,7 @@ class AgentOrchestrator:
             estimated_cost_vnd=usage.estimated_cost_vnd(),
             result_count=len(cards),
             failed_sources=failed_sources,
+            telemetry=telemetry,
         )
 
         return SearchResponse(

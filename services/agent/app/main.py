@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -105,6 +107,48 @@ def create_app(
         ),
         lifespan=lifespan,
     )
+
+    def _normalize_route_label(path: str) -> str:
+        if path.startswith("/v1/products/groups/") and path.endswith("/compare"):
+            return "/v1/products/groups/{group_id}/compare"
+        if path.startswith("/v1/products/"):
+            return "/v1/products/{product_id}"
+        if path.startswith("/v1/outfit/render/"):
+            return "/v1/outfit/render/{render_id}"
+        if path.startswith("/v1/outfit/studio-ai/"):
+            return "/v1/outfit/studio-ai/{job_id}"
+        return re.sub(r"/[0-9a-fA-F]{12,}", "/{id}", path)
+
+    @app.middleware("http")
+    async def api_telemetry_middleware(request: Request, call_next):
+        path = request.url.path
+        track = request.method != "OPTIONS" and path.startswith("/v1/") and not path.startswith("/v1/diagnostics/")
+        if not track:
+            return await call_next(request)
+        t0 = time.perf_counter()
+        obs = getattr(getattr(request.app.state, "container", None), "observability", None)
+        route_label = _normalize_route_label(path)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            if obs is not None:
+                obs.record_api_request(
+                    request.method,
+                    route_label,
+                    500,
+                    int((time.perf_counter() - t0) * 1000),
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            raise
+        if obs is not None:
+            obs.record_api_request(
+                request.method,
+                route_label,
+                response.status_code,
+                int((time.perf_counter() - t0) * 1000),
+                error=f"HTTP {response.status_code}" if response.status_code >= 400 else None,
+            )
+        return response
 
     @app.middleware("http")
     async def bearer_auth_middleware(request: Request, call_next):

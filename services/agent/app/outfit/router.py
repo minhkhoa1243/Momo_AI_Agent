@@ -19,9 +19,11 @@ Header X-Request-Id (nếu có) được dùng làm request id trong log/trace.
 from __future__ import annotations
 
 import re
+import time
 import uuid
+from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, HttpUrl
 
 from .deps import OutfitContainer, get_container
@@ -44,6 +46,13 @@ from .studio_generation import STUDIO_ID, StudioJob, StudioRequest
 
 router = APIRouter(prefix="/v1", tags=["outfit"])
 ALLOWED_UPLOAD = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+def _record_outfit_trace(request: Request, component: str, trace: dict[str, Any]) -> None:
+    obs = getattr(getattr(request.app.state, "container", None), "observability", None)
+    if obs is None:
+        return
+    obs.record_trace({"component": component, "trace_id": obs.new_trace_id(), **trace})
 
 
 class ProductCutoutRequest(BaseModel):
@@ -71,7 +80,12 @@ class ProductCutoutBatchResponse(BaseModel):
 
 
 @router.post("/outfit/product-cutout", response_model=ProductCutoutResponse)
-async def product_cutout(req: ProductCutoutRequest, c: OutfitContainer = Depends(get_container)):
+async def product_cutout(
+    req: ProductCutoutRequest,
+    request: Request,
+    c: OutfitContainer = Depends(get_container),
+):
+    t0 = time.perf_counter()
     try:
         outcome = await c.product_cutout.run_smart(
             str(req.image_url),
@@ -81,17 +95,51 @@ async def product_cutout(req: ProductCutoutRequest, c: OutfitContainer = Depends
             product_id=req.product_id,
             fast_only=req.fast_only,
         )
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        _record_outfit_trace(
+            request,
+            "outfit_cutout",
+            {
+                "pipeline_mode": outcome.quality or "cutout",
+                "latency_ms": latency_ms,
+                "result_count": 1 if outcome.image_url else 0,
+                "error": None if outcome.image_url else f"rejected:{outcome.quality}",
+                "steps": [
+                    {
+                        "stage": "product_cutout",
+                        "result_count": 1 if outcome.image_url else 0,
+                        "latency_ms": latency_ms,
+                        "error": None if outcome.image_url else outcome.quality,
+                    }
+                ],
+            },
+        )
         return ProductCutoutResponse(
             image_url=outcome.image_url,
             render_as_pair=outcome.render_as_pair,
             quality=outcome.quality,
         )
     except ImageLoadError as e:
+        _record_outfit_trace(
+            request,
+            "outfit_cutout",
+            {
+                "pipeline_mode": "cutout",
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+                "result_count": 0,
+                "error": f"ImageLoadError: {e}",
+            },
+        )
         raise HTTPException(422, "Không đọc được ảnh sản phẩm.") from e
 
 
 @router.post("/outfit/product-cutout/batch", response_model=ProductCutoutBatchResponse)
-async def product_cutout_batch(req: ProductCutoutBatchRequest, c: OutfitContainer = Depends(get_container)):
+async def product_cutout_batch(
+    req: ProductCutoutBatchRequest,
+    request: Request,
+    c: OutfitContainer = Depends(get_container),
+):
+    t0 = time.perf_counter()
     outcomes = await c.product_cutout.run_batch(
         [
             {
@@ -104,6 +152,20 @@ async def product_cutout_batch(req: ProductCutoutBatchRequest, c: OutfitContaine
             for item in req.items[:8]
         ],
         fast_only=req.fast_only,
+    )
+    ok_count = sum(1 for out in outcomes if out.image_url)
+    latency_ms = int((time.perf_counter() - t0) * 1000)
+    _record_outfit_trace(
+        request,
+        "outfit_cutout",
+        {
+            "pipeline_mode": "cutout_batch",
+            "latency_ms": latency_ms,
+            "result_count": ok_count,
+            "steps": [
+                {"stage": "product_cutout_batch", "result_count": ok_count, "latency_ms": latency_ms, "error": None}
+            ],
+        },
     )
     return ProductCutoutBatchResponse(
         results=[
@@ -119,34 +181,135 @@ async def product_cutout_batch(req: ProductCutoutBatchRequest, c: OutfitContaine
 
 @router.post("/outfit/decompose", response_model=DecomposeResponse, response_model_exclude_none=True)
 async def decompose(
-    req: DecomposeRequest, c: OutfitContainer = Depends(get_container), x_request_id: str | None = Header(default=None)
+    req: DecomposeRequest,
+    request: Request,
+    c: OutfitContainer = Depends(get_container),
+    x_request_id: str | None = Header(default=None),
 ):
+    t0 = time.perf_counter()
     try:
-        return await c.decompose.run(req, x_request_id)
+        resp = await c.decompose.run(req, x_request_id)
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        _record_outfit_trace(
+            request,
+            "outfit_decompose",
+            {
+                "pipeline_mode": c.decompose.vision.name,
+                "latency_ms": latency_ms,
+                "result_count": len(resp.items),
+                "steps": [
+                    {"stage": "decompose", "result_count": len(resp.items), "latency_ms": latency_ms, "error": None}
+                ],
+            },
+        )
+        return resp
     except ImageLoadError as e:
+        _record_outfit_trace(
+            request,
+            "outfit_decompose",
+            {
+                "pipeline_mode": c.decompose.vision.name,
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+                "result_count": 0,
+                "error": f"ImageLoadError: {e}",
+            },
+        )
         raise HTTPException(422, f"Không đọc được ảnh: {e}") from e
 
 
 @router.post("/outfit/compose", response_model=ComposeResponse, response_model_exclude_none=True)
 async def compose(
-    req: ComposeRequest, c: OutfitContainer = Depends(get_container), x_request_id: str | None = Header(default=None)
+    req: ComposeRequest,
+    request: Request,
+    c: OutfitContainer = Depends(get_container),
+    x_request_id: str | None = Header(default=None),
 ):
-    return await c.compose.run(req, x_request_id)
+    t0 = time.perf_counter()
+    resp = await c.compose.run(req, x_request_id)
+    latency_ms = int((time.perf_counter() - t0) * 1000)
+    _record_outfit_trace(
+        request,
+        "outfit_compose",
+        {
+            "query": req.style_query or f"gender={req.gender} fast={req.fast_mode}",
+            "pipeline_mode": "compose_fast" if req.fast_mode else "compose_full",
+            "latency_ms": latency_ms,
+            "result_count": len(resp.combos),
+            "relaxed_constraints": resp.relaxed_constraints,
+            "steps": [
+                {
+                    "stage": "compose",
+                    "result_count": len(resp.combos),
+                    "latency_ms": latency_ms,
+                    "error": resp.reference_status if resp.reference_status == "unavailable" else None,
+                }
+            ],
+        },
+    )
+    return resp
 
 
 @router.post("/outfit/render", response_model=RenderJob, status_code=202)
-async def render(req: RenderRequest, c: OutfitContainer = Depends(get_container)):
+async def render(req: RenderRequest, request: Request, c: OutfitContainer = Depends(get_container)):
+    t0 = time.perf_counter()
     try:
-        return await c.render.start(req)
+        job = await c.render.start(req)
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        _record_outfit_trace(
+            request,
+            "outfit_render",
+            {
+                "pipeline_mode": job.provider or "render_start",
+                "latency_ms": latency_ms,
+                "result_count": 1,
+                "steps": [{"stage": "render_start", "result_count": 1, "latency_ms": latency_ms, "error": job.error}],
+            },
+        )
+        return job
     except NotFound as e:
+        _record_outfit_trace(
+            request,
+            "outfit_render",
+            {
+                "pipeline_mode": "render_start",
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+                "result_count": 0,
+                "error": f"NotFound: {e}",
+            },
+        )
         raise HTTPException(404, str(e)) from e
 
 
 @router.post("/outfit/studio-ai", response_model=StudioJob, status_code=202)
-async def studio_ai(req: StudioRequest, c: OutfitContainer = Depends(get_container)):
+async def studio_ai(req: StudioRequest, request: Request, c: OutfitContainer = Depends(get_container)):
+    t0 = time.perf_counter()
     try:
-        return await c.studio_generation.start(req)
+        job = await c.studio_generation.start(req)
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        _record_outfit_trace(
+            request,
+            "outfit_studio_ai",
+            {
+                "pipeline_mode": job.provider or "studio_ai_start",
+                "latency_ms": latency_ms,
+                "result_count": 1,
+                "steps": [
+                    {"stage": "studio_ai_start", "result_count": 1, "latency_ms": latency_ms, "error": job.error}
+                ],
+            },
+        )
+        return job
     except ValueError as exc:
+        _record_outfit_trace(
+            request,
+            "outfit_studio_ai",
+            {
+                "pipeline_mode": "studio_ai_start",
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+                "result_count": 0,
+                "error": f"ValueError: {exc}",
+            },
+        )
         raise HTTPException(422, "Ảnh tham chiếu phải là JPEG hợp lệ, tối đa 768 px mỗi chiều.") from exc
 
 
