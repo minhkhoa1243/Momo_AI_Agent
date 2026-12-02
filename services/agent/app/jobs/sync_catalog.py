@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.connectors import (
     AgenticWebExtractor,
     ApifyManagedConnector,
+    MarketplacePublicSearchConnector,
     SerperShoppingConnector,
     ShopifyHaravanConnector,
     TikiPublicConnector,
@@ -16,20 +17,49 @@ from app.connectors import (
 )
 from app.jobs.seed_demo import get_demo_products
 from app.providers import build_catalog_repository, build_llm_provider
+from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
 TIKI_SYNC_KEYWORDS = [
-    "áo khoác bomber nam",
+    # Tops
     "áo thun trắng basic nam",
-    "quần jean ống rộng nữ",
-    "giày sneaker trắng",
+    "áo thun nữ form rộng",
     "áo sơ mi công sở nam",
-    "túi tote vải canvas",
-    "váy midi đen dự tiệc",
+    "áo sơ mi nữ đi làm",
+    "áo polo nam thoáng mát",
+    "áo len cổ lọ nữ",
+    # Outerwear
+    "áo khoác bomber nam",
+    "áo khoác blazer nữ công sở",
+    "áo hoodie unisex nỉ bông",
+    "áo khoác cardigan len nữ",
+    "áo khoác gió chống nắng",
+    # Bottoms
+    "quần jean ống rộng nữ",
     "quần tây nam công sở",
+    "quần kaki nam ống suông",
+    "quần cargo túi hộp nam",
+    "quần short kaki nam",
+    "chân váy xếp ly nữ",
+    # Dresses
+    "váy midi đen dự tiệc",
+    "đầm công sở nữ thanh lịch",
+    "váy hoa nhí đi biển",
+    # Shoes
+    "giày sneaker trắng",
+    "giày chạy bộ thể thao",
+    "giày loafer da nam",
+    "giày cao gót nữ công sở",
+    # Bags & Accessories
+    "túi tote vải canvas",
+    "túi đeo chéo nữ thời trang",
+    "balo laptop thời trang",
+    "mũ lưỡi trai unisex",
+    "kính mát thời trang",
+    "thắt lưng da nam",
 ]
 
 
@@ -39,9 +69,11 @@ async def run_sync(
     sync_local_brands: bool = False,
     sync_woocommerce: bool = False,
     sync_yody: bool = False,
+    sync_shopee_tiktok: bool = False,
     serper_queries: list[str] | None = None,
     extract_urls: list[str] | None = None,
     apify_shopee_dataset: str = "",
+    apify_tiktok_dataset: str = "",
 ) -> int:
     """
     B4 & B5 Non-Affiliate Cloud Ingestion Cron Job:
@@ -62,19 +94,19 @@ async def run_sync(
 
     if sync_local_brands:
         lb_connector = ShopifyHaravanConnector()
-        lb_items = await lb_connector.sync_all(limit_per_brand=30)
+        lb_items = await lb_connector.sync_all(limit_per_brand=50)
         collected.extend(lb_items)
         logger.info("Synced %d products from Haravan/Sapo/Shopify VN local brands.", len(lb_items))
 
     if sync_woocommerce:
         wc_connector = WooCommerceStoreConnector()
-        wc_items = await wc_connector.sync_all(limit_per_store=25)
+        wc_items = await wc_connector.sync_all(limit_per_store=40)
         collected.extend(wc_items)
         logger.info("Synced %d products from WooCommerce VN stores (LaForce, Gento).", len(wc_items))
 
     if sync_yody:
         yody_connector = YodyPublicConnector()
-        yody_items = await yody_connector.sync_catalog(limit=40)
+        yody_items = await yody_connector.sync_catalog(limit=80)
         collected.extend(yody_items)
         logger.info("Synced %d products from Yody public catalog API.", len(yody_items))
 
@@ -117,11 +149,39 @@ async def run_sync(
             except Exception as exc:
                 logger.warning("Agentic extraction failed for %s: %s", url, exc)
 
+    if sync_shopee_tiktok:
+        mkt = MarketplacePublicSearchConnector(
+            gemini_api_key=settings.gemini_api_key if settings.uses_gemini else "",
+            gemini_model=settings.gemini_model,
+            serper_api_key=settings.serper_api_key,
+            google_cse_api_key=settings.google_cse_api_key,
+            google_cse_cx=settings.google_cse_cx,
+            enabled=True,
+            timeout_seconds=max(settings.marketplace_search_timeout_seconds, 12.0),
+        )
+        if mkt.is_enabled:
+            mkt_count = 0
+            for kw in TIKI_SYNC_KEYWORDS:
+                try:
+                    items = await mkt.search(ParsedIntent(raw_query=kw, keywords_vi=[kw]), limit=12)
+                    collected.extend(items)
+                    mkt_count += len(items)
+                    await asyncio.sleep(0.5)
+                except Exception as exc:
+                    logger.warning("Shopee/TikTok Shop non-affiliate sync failed for '%s': %s", kw, exc)
+            logger.info("Finished non-affiliate Shopee & TikTok Shop sync (%d products).", mkt_count)
+
     if apify_shopee_dataset and settings.apify_api_token:
         apify = ApifyManagedConnector(api_token=settings.apify_api_token)
         apify_items = await apify.fetch_dataset_items(apify_shopee_dataset, ProductSource.SHOPEE, limit=300)
         collected.extend(apify_items)
         logger.info("Loaded %d items from Apify Shopee dataset.", len(apify_items))
+
+    if apify_tiktok_dataset and settings.apify_api_token:
+        apify = ApifyManagedConnector(api_token=settings.apify_api_token)
+        apify_tt = await apify.fetch_dataset_items(apify_tiktok_dataset, ProductSource.TIKTOK_SHOP, limit=300)
+        collected.extend(apify_tt)
+        logger.info("Loaded %d items from Apify TikTok Shop dataset.", len(apify_tt))
 
     if not collected:
         raise RuntimeError("Catalog sync fetched no products. Check the enabled sources and previous warnings.")
@@ -202,13 +262,19 @@ def main() -> None:
     parser.add_argument("--sync-woocommerce", action="store_true", help="Fetch WooCommerce Store API VN brands")
     parser.add_argument("--sync-yody", action="store_true", help="Fetch Yody public JSON catalog")
     parser.add_argument(
+        "--sync-shopee-tiktok",
+        action="store_true",
+        help="Fetch non-affiliate Shopee & TikTok Shop listings via Serper / Google CSE / Gemini Search Grounding",
+    )
+    parser.add_argument(
         "--sync-all-public", action="store_true", help="Run all verified non-affiliate public connectors"
     )
     parser.add_argument("--serper-query", action="append", default=[], help="Optional Serper Google Shopping VN query")
     parser.add_argument(
         "--extract-url", action="append", default=[], help="Extract specific local brand URL via Web Agent"
     )
-    parser.add_argument("--apify-shopee-dataset", default="", help="Optional Apify dataset ID")
+    parser.add_argument("--apify-shopee-dataset", default="", help="Optional Apify Shopee dataset ID")
+    parser.add_argument("--apify-tiktok-dataset", default="", help="Optional Apify TikTok Shop dataset ID")
     args = parser.parse_args()
 
     all_pub = args.sync_all_public
@@ -218,9 +284,11 @@ def main() -> None:
         or args.sync_local_brands
         or args.sync_woocommerce
         or args.sync_yody
+        or args.sync_shopee_tiktok
         or bool(args.serper_query)
         or bool(args.extract_url)
         or bool(args.apify_shopee_dataset)
+        or bool(args.apify_tiktok_dataset)
     )
     asyncio.run(
         run_sync(
@@ -229,9 +297,11 @@ def main() -> None:
             sync_local_brands=args.sync_local_brands or all_pub,
             sync_woocommerce=args.sync_woocommerce or all_pub,
             sync_yody=args.sync_yody or all_pub,
+            sync_shopee_tiktok=args.sync_shopee_tiktok,
             serper_queries=args.serper_query,
             extract_urls=args.extract_url,
             apify_shopee_dataset=args.apify_shopee_dataset,
+            apify_tiktok_dataset=args.apify_tiktok_dataset,
         )
     )
 

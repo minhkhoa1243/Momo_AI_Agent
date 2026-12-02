@@ -107,7 +107,7 @@ export function GarmentBackdropSlot({
   const imageKey = JSON.stringify([displayed.id, displayed.image, displayed.backImage, displayed.originalImage]);
   const tileTier = slot.tileTier ?? "top";
   const isUncutExternal =
-    /^https?:\/\//i.test(displayed.image) && !displayed.image.includes("/product-cutouts/");
+    /^https?:\/\//i.test(displayed.image) && !displayed.image.includes("/product-cutouts/v4-");
   const garmentImgClass = isUncutExternal ? "garment-img garment-img--uncut" : "garment-img";
   const activeImgSrc =
     viewSide === "back" && displayed.backImage ? displayed.backImage : displayed.image;

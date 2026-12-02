@@ -13,6 +13,7 @@ from app.connectors import (
     GeminiWebSearchConnector,
     IndexedCatalogConnector,
     LazadaAffiliateConnector,
+    MarketplacePublicSearchConnector,
     SerperShoppingConnector,
     ShopeeAffiliateConnector,
     TikiPublicConnector,
@@ -91,6 +92,15 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         enabled=cfg.enable_gemini_web_search and cfg.uses_gemini,
         timeout_seconds=cfg.gemini_web_search_timeout_seconds,
     )
+    marketplace_search = MarketplacePublicSearchConnector(
+        gemini_api_key=cfg.gemini_api_key if cfg.uses_gemini else "",
+        gemini_model=cfg.gemini_model,
+        serper_api_key=cfg.serper_api_key,
+        google_cse_api_key=cfg.google_cse_api_key,
+        google_cse_cx=cfg.google_cse_cx,
+        enabled=cfg.enable_non_affiliate_marketplace_search,
+        timeout_seconds=cfg.marketplace_search_timeout_seconds,
+    )
 
     # Non-Affiliate-First Real-Time Connectors:
     # When Gemini is active, GeminiDatabaseConnector leads DB retrieval (with query planning & semantic filtering);
@@ -119,6 +129,8 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     fallback_connectors: list[BaseConnector] = []
     if is_cloud_runtime:
         fallback_connectors.append(TikiPublicConnector(enabled=True, timeout_seconds=cfg.source_timeout_seconds))
+    if marketplace_search.is_enabled:
+        fallback_connectors.append(marketplace_search)
     if gemini_web.is_enabled:
         fallback_connectors.append(gemini_web)
     shopify_enabled = cfg.enable_live_shopify if cfg.enable_live_shopify is not None else is_cloud_runtime
@@ -186,6 +198,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         intent_parser=intent_parser,
         brand_shops=brand_shops,
         shopify_storefront=shopify_storefront,
+        marketplace_search=marketplace_search,
         search_engine=search_engine,
     )
     orchestrator = AgentOrchestrator(
@@ -196,6 +209,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         llm=llm,
         observability=obs,
         agent_runtime=agent_runtime,
+        outfit_tools=outfit_tools,
     )
     harness_store = HarnessStore(cfg.resolved_harness2_store_dir)
     harness_engine = MomoHarness2Engine(

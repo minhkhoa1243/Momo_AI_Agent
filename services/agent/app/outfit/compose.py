@@ -104,6 +104,32 @@ def _padded_title(value: str) -> str:
     return f" {' '.join(re.findall(r'[a-z0-9]+', normalize_vi(value)))} "
 
 
+def _effective_product_gender(product: CandidateProduct | None, source_item: GarmentItem | None = None) -> str:
+    """Resolve concrete garment gender (male / female / unisex) checking both metadata and title."""
+    if product is not None:
+        title_g = infer_gender(product.title, default="unisex")
+        meta_g = (product.gender or str(product.attributes.get("gender") or "unisex")).lower()
+        if title_g in {"male", "female"}:
+            return title_g
+        if meta_g in {"male", "female"}:
+            return meta_g
+    if source_item is not None and source_item.gender in {"male", "female"}:
+        return source_item.gender
+    return "unisex"
+
+
+def _combo_gender_coherent(items: list[ComboItem], requested_gender: Gender | None) -> bool:
+    """Ensure an outfit NEVER mixes men's and women's garments in the same combo."""
+    genders = {
+        g for item in items if (g := _effective_product_gender(item.product, item.source_item)) in {"male", "female"}
+    }
+    if len(genders) > 1:
+        return False
+    if requested_gender in {"male", "female"} and genders and requested_gender not in genders:
+        return False
+    return True
+
+
 def _matches_style(product: CandidateProduct, gender: Gender | None, guidance: StyleSlot | None) -> bool:
     title = _padded_title(product.title)
     age = _padded_title(str(product.attributes.get("age_group") or ""))
@@ -237,7 +263,7 @@ class ComposeService:
             require_studio_ready=req.fast_mode,
             fast_mode=req.fast_mode,
             price_max=slot_price_max,
-            limit=CANDIDATES_PER_SLOT,
+            limit=18 if req.fast_mode else CANDIDATES_PER_SLOT,
         )
         products = await self.search.search(q)
 
@@ -245,6 +271,8 @@ class ComposeService:
             if p.category != category:
                 return False
             if it.category == "shoes" and classify_fashion_title(p.title) != "shoes":
+                return False
+            if req.fast_mode and p.attributes.get("studio_ready") is False:
                 return False
             if not _matches_style(p, gender, strict_guidance):
                 return False
@@ -273,7 +301,15 @@ class ComposeService:
         relaxed: list[str] = []
         unavailable_slots: list[str] = []
         reused_existing = False
-        gender = req.gender or next((i.gender for i in req.items if i.gender), None)
+        gender = req.gender or next((i.gender for i in req.items if i.gender in {"male", "female"}), None)
+        if gender is None:
+            # Propagate explicit gender from any locked product so suggested slots match it!
+            for item in req.items:
+                if item.locked and item.product is not None:
+                    lg = _effective_product_gender(item.product, item)
+                    if lg in {"male", "female"}:
+                        gender = lg  # type: ignore[assignment]
+                        break
         wants_reference = bool(req.style_query and req.style_query.strip())
         recommendation = StyleRecommendation()
         if wants_reference and self.inspiration:
@@ -322,7 +358,8 @@ class ComposeService:
                 pools[it.id] = res
             s["sizes"] = ",".join(f"{i.category}={len(pools[i.id])}" for i in unlocked)
 
-        # Slot rỗng → bỏ ràng buộc giá/style; vẫn rỗng → giữ nguyên món gốc (coi như khóa)
+        # Slot rỗng → bỏ ràng buộc giá/style (song song); vẫn rỗng → giữ nguyên món gốc (coi như khóa)
+        empty_no_plan: list[GarmentItem] = []
         for it in list(unlocked):
             if pools[it.id]:
                 continue
@@ -341,18 +378,28 @@ class ComposeService:
                     locked.append(it.model_copy(update={"locked": True}))
                     relaxed.append(f"Chưa tìm được món {it.category} phù hợp")
                 continue
-            async with tr.step("relax", slot=it.category) as s:
-                try:
-                    pools[it.id] = await self._find(it, req, gender, True)
-                except Exception as e:
-                    tr.fail("relax_search", str(e), slot=it.category)
-                if pools[it.id]:
-                    relaxed.append(f"Bỏ giới hạn giá/phong cách cho {it.category}")
-                else:
-                    relaxed.append(f"Không tìm được {it.category} thay thế, giữ món gốc")
-                    unlocked.remove(it)
-                    locked.append(it.model_copy(update={"locked": True}))
-                s["n"] = len(pools[it.id])
+            empty_no_plan.append(it)
+
+        if empty_no_plan:
+            async with tr.step("relax", slot=",".join(i.category for i in empty_no_plan)) as s:
+                relax_results = await asyncio.gather(
+                    *(self._find(it, req, gender, True) for it in empty_no_plan),
+                    return_exceptions=True,
+                )
+                found_total = 0
+                for it, r_res in zip(empty_no_plan, relax_results, strict=True):
+                    if isinstance(r_res, BaseException):
+                        tr.fail("relax_search", str(r_res), slot=it.category)
+                        r_res = []
+                    pools[it.id] = r_res
+                    found_total += len(r_res)
+                    if r_res:
+                        relaxed.append(f"Bỏ giới hạn giá/phong cách cho {it.category}")
+                    else:
+                        relaxed.append(f"Không tìm được {it.category} thay thế, giữ món gốc")
+                        unlocked.remove(it)
+                        locked.append(it.model_copy(update={"locked": True}))
+                s["n"] = found_total
 
         # Món khóa có thể là ảnh cắt từ ảnh mẫu (không giá) hoặc sản phẩm thật từ thẻ "Phối đồ với món này"
         locked_items = []
@@ -377,6 +424,8 @@ class ComposeService:
                     ComboItem(slot=it.category, locked=False, product=p) for it, p in zip(unlocked, choice, strict=True)
                 ]
                 items = locked_items + new_items
+                if not _combo_gender_coherent(items, gender):
+                    continue
                 br, reason = score_combo([i.color for i in items], [i.style for i in items], req.constraints.occasion)
                 budget = req.constraints.budget  # ngân sách chỉ áp cho phần CÒN LẠI (Overview §4.1)
                 combo = Combo(

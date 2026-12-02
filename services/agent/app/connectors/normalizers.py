@@ -436,6 +436,9 @@ def infer_category(text: str, fallback: str = "tops") -> str:
 NON_FASHION_TITLE = re.compile(
     r"\b(?:sua rua mat|sua uong|sua tuoi|len men|nuoc hoa|my pham|kem duong|dung dich ve sinh|"
     r"dau goi|prozyme|men tieu hoa|thuc an cho ca|dien thoai|op lung|"
+    r"do choi|mo hinh|suu tam|mini brands?|zuru|bup be barbie|lego|"
+    r"hop dung giay|sneaker box|tui giay|moc ao|qua tang khong ban|basic sample|"
+    r"lot giay|day giay|xịt khu mui|xit khu mui|cay giu form|shoe tree|xi ve sinh|"
     r"face wash|cleanser|shampoo|perfume|fragrance|fish food|phone case|tu truyen|hoi ky|tieu thuyet|"
     r"khan giay|khan uot|giay uot|giay lau giay|khan lau giay|khan ve sinh giay|bo ve sinh giay|"
     r"ve sinh (?:giay|sneakers?)|bot giat giay|tham (?:tap|yoga|the duc|gym)|yoga mat|exercise mat|"
@@ -494,3 +497,49 @@ def infer_material(text: str) -> str | None:
         if any(k in t for k in kws):
             return mat
     return None
+
+
+_TIKI_SMALL_THUMB_RE = re.compile(r"(/cache/)(?:200x200|280x280|w200|w280)(/)", re.IGNORECASE)
+_SUSPICIOUS_IMAGE_RE = re.compile(
+    r"(?:favicon|brand[-_]?logo|/logo[._/-]|/icons?/|sprite|placeholder|placehold\.co|via\.placeholder|"
+    r"dummyimage\.com|no[-_]?image|default[-_]?avatar|vertexaisearch\.cloud\.google\.com|"
+    r"google\.com/images/branding|gstatic\.com/images/branding|\.svg(?:\?|$))",
+    re.IGNORECASE,
+)
+_DEMOTED_PRIMARY_IMAGE_RE = re.compile(
+    r"(?:size[-_]?chart|bang[-_]?size|huong[-_]?dan[-_]?chon[-_]?size|lookbook|(?:^|[_/-])look\d+(?:[_.-]|$)|"
+    r"banner|promo[-_]?frame|voucher|freeship|screenshot)",
+    re.IGNORECASE,
+)
+
+
+def is_suspicious_image_url(url: str | None) -> bool:
+    """Reject logos, favicons, SVGs, placeholders, or search redirect URLs that are never real product photos."""
+    raw = (url or "").strip()
+    if not raw:
+        return True
+    if not (raw.startswith(("http://", "https://")) or raw.startswith("/")):
+        return True
+    return bool(_SUSPICIOUS_IMAGE_RE.search(raw))
+
+
+def normalize_product_images(images: list[str] | None) -> list[str]:
+    """Upgrade tiny Tiki thumbnails to 750x750, dedupe, and move lookbook/size-chart shots behind clean product shots."""
+    if not images:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in images:
+        u = str(raw or "").strip()
+        if not u:
+            continue
+        if "tikicdn.com" in u.lower():
+            u = _TIKI_SMALL_THUMB_RE.sub(r"\g<1>750x750\g<2>", u)
+        if u not in seen:
+            seen.add(u)
+            cleaned.append(u)
+    if len(cleaned) <= 1:
+        return cleaned
+    preferred = [u for u in cleaned if not _DEMOTED_PRIMARY_IMAGE_RE.search(u)]
+    demoted = [u for u in cleaned if _DEMOTED_PRIMARY_IMAGE_RE.search(u)]
+    return [*preferred, *demoted] if preferred else cleaned

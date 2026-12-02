@@ -6,24 +6,51 @@ import logging
 import re
 import time
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
 from typing import Any
 
-from app.connectors.normalizers import normalize_color
+from app.connectors.normalizers import infer_gender, normalize_color, normalize_product_images
 from app.pipeline.agent_runtime import MomoAgentRuntime
 from app.pipeline.image_search import PhotoGarment, identify_photo
 from app.pipeline.intent_parser import IntentParser
+from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
 from app.pipeline.parallel_search import ParallelSearchEngine, ParallelSearchResult
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.product_rag import ProductRAG
-from app.pipeline.ranking import RankingEngine, cover_product_sources
+from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources
 from app.providers.database import CatalogRepository, normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
 from app.providers.observability import ObservabilityService
 from app.schemas.chat import ChatStreamRequest
 from app.schemas.intent import ChipType, ParsedIntent
+from app.schemas.outfit import ComposeOutfitsRequest, FindAlternativesRequest, OutfitItemSpec
 from app.schemas.product import Product, ProductCard, SearchRequest, SearchResponse
 
 logger = logging.getLogger(__name__)
+
+_OUTFIT_REQUEST_RE = re.compile(
+    r"\b(?:"
+    r"phoi\s+do|phoi\s+set|phoi\s+bo|phoi\s+(?:\w+\s+){0,3}voi|len\s+do|len\s+set|mix\s+do|mix\s+match|"
+    r"mac\s+(?:cung|voi)\s+gi|ket\s+hop\s+voi|"
+    r"(?:lam|tao|goi\s+y|len)\s+(?:cho\s+\w+\s+)?(?:giup\s+\w+\s+)?(?:\d+\s+)?(?:bo\s+|set\s+)?(?:outfit|bo\s+do|set\s+do)|"
+    r"style\s+(?:this|it|them|these|that|the\b|me\b)|"
+    r"how\s+to\s+style|"
+    r"(?:make|build|create|put\s+together|suggest|give\s+me)\s+(?:me\s+)?(?:an?\s+|some\s+|\d+\s+)?outfits?|"
+    r"outfits?\s+(?:with|for|around|ideas?|from)|"
+    r"what\s+(?:to|should\s+i|can\s+i)\s+wear\s+with"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_outfit_request(message: str, *, has_previous_products: bool = False) -> bool:
+    """Detect when a user asks to style a product or compose a complete outfit in chat."""
+    norm = normalize_vi(message)
+    if _OUTFIT_REQUEST_RE.search(norm):
+        return True
+    if has_previous_products and re.search(r"\b(?:outfit|outfits|phoi|style|styling|mix)\b", norm):
+        return True
+    return False
 
 
 def format_sse(event: str, data: dict[str, Any]) -> str:
@@ -68,6 +95,7 @@ class AgentOrchestrator:
         llm: LLMProvider,
         observability: ObservabilityService,
         agent_runtime: MomoAgentRuntime | None = None,
+        outfit_tools: OutfitToolsService | None = None,
     ):
         self._intent_parser = intent_parser
         self._search = search_engine
@@ -77,6 +105,7 @@ class AgentOrchestrator:
         self._rag = ProductRAG(llm)
         self._obs = observability
         self._agent_runtime = agent_runtime
+        self._outfit_tools = outfit_tools or OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     async def _execute_search_with_relaxation(
@@ -121,8 +150,9 @@ class AgentOrchestrator:
 
         # When real live products (non-placeholder images) are available alongside SQLite demo cards,
         # prefer real products so placeholder demo cards don't crowd out real photos/links.
+        # On cloud Supabase, never return synthetic placehold.co demo cards at all.
         real_cards = [c for c in cards if c.images and not all("placehold.co" in str(u) for u in c.images)]
-        if real_cards:
+        if real_cards or self._repo.name == "supabase":
             cards = [c for c in cards if not c.images or not all("placehold.co" in str(u) for u in c.images)]
 
         # Self-enriching catalog: persist freshly fetched live products (with embeddings) to Supabase in background.
@@ -365,6 +395,253 @@ class AgentOrchestrator:
             },
         )
 
+    async def _stream_outfit_compose(
+        self,
+        req: ChatStreamRequest,
+        intent: ParsedIntent,
+        trace_id: str,
+        t0: float,
+        routing_decision: str,
+        fallback_reason: str | None,
+    ) -> AsyncGenerator[str, None]:
+        """Deterministic outfit composition around an optional previous chat product (works offline & on LLM fallback)."""
+        locale = intent.locale
+        en = locale == "en"
+        yield format_sse(
+            "status",
+            {
+                "step": "tool:compose_outfit",
+                "message": "Composing outfit combinations..." if en else "Đang phối bộ trang phục phù hợp...",
+            },
+        )
+
+        # Pick anchor item from recently shown products if available
+        anchor_product: Product | None = None
+        if req.previous_products:
+            msg_norm = normalize_vi(req.message)
+            picked_idx = 0
+            m_num = re.search(r"(?:#|so\s*|thu\s*)(\d+)\b", msg_norm)
+            if m_num:
+                idx_val = int(m_num.group(1)) - 1
+                if 0 <= idx_val < len(req.previous_products):
+                    picked_idx = idx_val
+            elif any(w in msg_norm for w in ("thu hai", "second", "2nd")) and len(req.previous_products) >= 2:
+                picked_idx = 1
+            elif any(w in msg_norm for w in ("thu ba", "third", "3rd")) and len(req.previous_products) >= 3:
+                picked_idx = 2
+            anchor_product = req.previous_products[picked_idx].to_product()
+
+        slots = complementary_slots_for(anchor_product.category if anchor_product else None)
+        occasion = intent.occasion or "casual"
+        gender = intent.gender
+        if gender is None and anchor_product is not None:
+            ag = infer_gender(
+                anchor_product.title,
+                default=str(anchor_product.attributes.get("gender") or "unisex"),
+            )
+            if ag in {"male", "female"}:
+                gender = ag
+        if gender is None and req.previous_intent:
+            prev_g = str(req.previous_intent.get("gender") or "").strip().lower()
+            if prev_g in {"male", "female"}:
+                gender = prev_g
+        if gender is None and req.profile and req.profile.gender:
+            gender = req.profile.gender
+
+        budget_max = intent.price_max or req.price_max
+        slot_budget = int(budget_max * 0.75) if (budget_max and len(slots) >= 2) else budget_max
+        locked_items: list[OutfitItemSpec] = []
+        if anchor_product is not None:
+            anchor_imgs = normalize_product_images(anchor_product.images)
+            locked_items.append(
+                OutfitItemSpec(
+                    slot=anchor_product.category,
+                    title=anchor_product.title,
+                    category=anchor_product.category,
+                    color=anchor_product.attributes.get("color"),
+                    style=anchor_product.attributes.get("style"),
+                    gender=infer_gender(
+                        anchor_product.title,
+                        default=str(anchor_product.attributes.get("gender") or "unisex"),
+                    ),
+                    price=anchor_product.price,
+                    product_id=anchor_product.id,
+                    image_url=anchor_imgs[0] if anchor_imgs else None,
+                    buy_url=anchor_product.effective_buy_url,
+                    locked=True,
+                )
+            )
+
+        alt_resps = await asyncio.gather(
+            *(
+                self._outfit_tools.find_alternatives(
+                    FindAlternativesRequest(
+                        slot=slot,
+                        occasion=occasion,
+                        gender=gender,
+                        budget_max=slot_budget,
+                        limit=6,
+                    )
+                )
+                for slot in slots
+            ),
+            return_exceptions=True,
+        )
+        candidate_slots: dict[str, list[Any]] = {}
+        card_by_id: dict[str, ProductCard] = {}
+        now = datetime.now(UTC)
+        if anchor_product is not None:
+            fetched = anchor_product.fetched_at if anchor_product.fetched_at.tzinfo else anchor_product.fetched_at.replace(tzinfo=UTC)
+            card_by_id[anchor_product.id] = ProductCard(
+                id=anchor_product.id,
+                source=anchor_product.source,
+                external_id=anchor_product.external_id,
+                title=anchor_product.title,
+                brand=anchor_product.brand,
+                category=anchor_product.category,
+                price=anchor_product.price,
+                original_price=anchor_product.original_price,
+                currency=anchor_product.currency,
+                rating=anchor_product.rating,
+                rating_count=anchor_product.rating_count,
+                sold_count=anchor_product.sold_count,
+                shop_name=anchor_product.shop_name,
+                shop_badge=anchor_product.shop_badge,
+                url=anchor_product.url,
+                affiliate_url=anchor_product.affiliate_url,
+                images=normalize_product_images(anchor_product.images),
+                attributes=anchor_product.attributes,
+                why_recommended=build_why_recommended(anchor_product, intent),
+                relevance_score=1.0,
+                final_score=1.0,
+                fetched_at=fetched,
+                updated_minutes_ago=max(0, int((now - fetched).total_seconds() // 60)),
+            )
+        for slot, resp in zip(slots, alt_resps, strict=False):
+            if isinstance(resp, BaseException):
+                continue
+            candidate_slots[slot] = resp.candidates
+            for cand in resp.candidates:
+                if cand.product is not None:
+                    card_by_id[cand.product.id] = cand.product
+
+        composed = self._outfit_tools.compose_outfits(
+            ComposeOutfitsRequest(
+                locked_items=locked_items,
+                candidate_slots=candidate_slots,
+                occasion=occasion,
+                budget_max=budget_max,
+                num_combos=3,
+            )
+        )
+
+        # Collect unique cards from top outfits (best combo first, plus alternative swaps up to req.limit)
+        outfit_cards: list[ProductCard] = []
+        seen_card_ids: set[str] = set()
+        for combo in composed.combos:
+            for item in combo.items:
+                if item.product_id and item.product_id in card_by_id and item.product_id not in seen_card_ids:
+                    seen_card_ids.add(item.product_id)
+                    outfit_cards.append(card_by_id[item.product_id])
+                    if len(outfit_cards) >= req.limit:
+                        break
+            if len(outfit_cards) >= req.limit:
+                break
+
+        intent_out = intent.model_copy(
+            update={
+                "category": None,
+                "gender": gender,
+                "occasion": occasion,
+                "is_conversational": False,
+                "needs_clarification": False,
+                "clarify": None,
+            }
+        )
+        yield format_sse("intent", intent_out.model_dump(mode="json"))
+
+        if outfit_cards:
+            yield format_sse(
+                "products",
+                {
+                    "items": [c.model_dump(mode="json") for c in outfit_cards],
+                    "total": len(outfit_cards),
+                    "relaxed_constraints": [],
+                    "failed_sources": [],
+                },
+            )
+
+        if composed.combos:
+            lines: list[str] = []
+            if anchor_product is not None:
+                lines.append(
+                    f"Here are {len(composed.combos)} outfit combinations styled around **{anchor_product.title}**:"
+                    if en
+                    else f"Mình đã phối {len(composed.combos)} bộ trang phục xoay quanh **{anchor_product.title}**:"
+                )
+            else:
+                lines.append(
+                    f"Here are {len(composed.combos)} outfit combinations from verified items:"
+                    if en
+                    else f"Mình đã phối {len(composed.combos)} bộ trang phục từ kho sản phẩm thật:"
+                )
+            for idx, combo in enumerate(composed.combos[:2], start=1):
+                lines.append(f"\n**Outfit {idx}** ({combo.reason})")
+                for it in combo.items:
+                    price_fmt = f"{it.price:,}đ".replace(",", ".") if it.price else ""
+                    tag = (" [chosen item]" if en else " [món bạn chọn]") if it.locked else ""
+                    lines.append(f"- {it.slot.capitalize()}: {it.title}{tag}" + (f" — {price_fmt}" if price_fmt else ""))
+            summary_text = "\n".join(lines)
+        else:
+            summary_text = (
+                "I couldn't find enough matching pieces in stock to complete this outfit yet. Try adjusting your budget or occasion."
+                if en
+                else "Chưa đủ món phù hợp trong kho để ghép trọn bộ outfit này. Bạn thử nới ngân sách hoặc đổi dịp mặc nhé!"
+            )
+
+        words = summary_text.split(" ")
+        for idx in range(0, len(words), 6):
+            piece = " ".join(words[idx : idx + 6])
+            if idx + 6 < len(words):
+                piece += " "
+            yield format_sse("token", {"text": piece})
+
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        telemetry = {
+            "trace_id": trace_id,
+            "query": req.message,
+            "locale": locale,
+            "pipeline_mode": "outfit_compose",
+            "routing_decision": routing_decision,
+            "llm_provider": self._llm.name,
+            "fallback_reason": fallback_reason,
+            "latency_ms": latency_ms,
+            "result_count": len(outfit_cards),
+            "failed_sources": [],
+            "steps": [
+                {
+                    "step": 1,
+                    "stage": "outfit_compose",
+                    "result_count": len(outfit_cards),
+                    "latency_ms": latency_ms,
+                    "error": None,
+                }
+            ],
+        }
+        self._obs.record_trace(telemetry)
+        yield format_sse("telemetry", telemetry)
+        yield format_sse(
+            "done",
+            {
+                "trace_id": trace_id,
+                "latency_ms": latency_ms,
+                "estimated_cost_vnd": 0.0,
+                "total_found": len(outfit_cards),
+                "needs_clarification": False,
+                "telemetry": telemetry,
+            },
+        )
+
     async def stream_chat(self, req: ChatStreamRequest) -> AsyncGenerator[str, None]:
         t0 = time.perf_counter()
         trace_id = self._obs.new_trace_id()
@@ -378,6 +655,7 @@ class AgentOrchestrator:
                 async for event in self._stream_photo_search(req, trace_id, t0):
                     yield event
                 return
+            outfit_req = is_outfit_request(req.message, has_previous_products=bool(req.previous_products))
             runtime = self._agent_runtime
             if runtime is not None and runtime.is_enabled:
                 preview = self._intent_parser.parse_deterministic(
@@ -385,12 +663,15 @@ class AgentOrchestrator:
                 )
                 norm = normalize_vi(req.message)
                 shopping_words = bool(re.search(r"\b(?:tim|mua|search|find|buy|san pham)\b", norm))
-                styling_question = re.search(r"\b(?:nao duoc|nen mac|phoi .+ voi|how to style|what .+ wear)\b", norm)
+                styling_question = outfit_req or bool(
+                    re.search(r"\b(?:nao duoc|nen mac|phoi .+ voi|how to style|what .+ wear)\b", norm)
+                )
                 tool_request = re.search(
                     r"https?://|\b(?:thong ke|inventory|cap nhat|sua thong tin|update|database)\b", norm
                 )
                 direct_search = (
-                    not (preview.is_conversational or tool_request)
+                    not outfit_req
+                    and not (preview.is_conversational or tool_request)
                     and (shopping_words or not styling_question)
                     and (
                         preview.brand
@@ -424,6 +705,21 @@ class AgentOrchestrator:
                     if self._agent_runtime is None
                     else f"agent_runtime_disabled(llm={self._llm.name})"
                 )
+
+            if outfit_req:
+                outfit_intent = self._intent_parser.parse_deterministic(
+                    req.message, req.locale, req.previous_intent, req.profile
+                )
+                async for event in self._stream_outfit_compose(
+                    req,
+                    outfit_intent,
+                    trace_id,
+                    t0,
+                    routing_decision="outfit_compose",
+                    fallback_reason=fallback_reason,
+                ):
+                    yield event
+                return
 
             steps_telemetry: list[dict[str, Any]] = []
             yield format_sse(

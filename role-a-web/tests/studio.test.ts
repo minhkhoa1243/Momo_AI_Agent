@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, isStudioGarment, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot } from "@/lib/style-studio/layers";
-import type { Combo } from "@/lib/contracts/outfit";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot } from "@/lib/style-studio/layers";
+import { resolveOutfitEndpoint, type Combo } from "@/lib/contracts/outfit";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 
@@ -55,18 +55,29 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     expect(options.map(({ slots }) => slots.find((slot) => slot.slotId === "shoes")?.item.id)).toEqual(["shoe-a", "shoe-c"]);
     expect(options[1].slots.find((slot) => slot.slotId === "top")).toBe(base.find((slot) => slot.slotId === "top"));
   });
-  it("chặn khăn lau sneaker và combo nhiều áo/quần xếp chồng trên sân khấu Studio", () => {
+  it("chặn khăn lau sneaker, đồ chơi mini và combo/set bộ trên sân khấu Studio", () => {
     expect(isStudioGarment("Khăn giấy ướt vệ sinh giày sneaker", "shoes", "shoes")).toBe(false);
+    expect(isStudioGarment("Zuru Đồ Chơi Sưu Tầm Mini Brands Sneaker", "shoes", "shoes")).toBe(false);
     expect(isStudioGarment("Giày Sneaker Nike Court", "shoes", "shoes")).toBe(true);
     expect(isStudioGarment("Combo 4 Áo Thun Cotton Nam Đủ Màu", "tops", "top")).toBe(false);
     expect(isStudioGarment("Set 3 quần short mặc nhà", "bottoms", "bottom")).toBe(false);
+    expect(isStudioGarment("Bộ Vest Be Sáng Kẻ Sọc", "tops", "top")).toBe(false);
+    expect(isStudioGarment("Set bộ pijama kẻ sọc hồng", "bottoms", "bottom")).toBe(false);
     expect(isStudioGarment("Áo Thun Cotton Compact Trắng", "tops", "top")).toBe(true);
     expect(comboItemToSlot({
       slot: "shoes", locked: false,
       product: { id: "wipes", source: "tiki", title: "Khăn giấy lau sneaker", category: "shoes", price: 20_000, images: [] },
     })).toBeNull();
   });
-  it("ưu tiên cutout_url sẵn có và tôn trọng cờ render_as_pair cho ảnh 2 chiếc giày", () => {
+  it("chỉ ưu tiên cutout_url v4 đã xác thực, bỏ qua cutout v3 cũ và hỗ trợ endpoint batch", () => {
+    expect(isCurrentCutoutUrl("https://cdn/product-cutouts/v4-none-shoe.png")).toBe(true);
+    expect(isCurrentCutoutUrl("https://cdn/product-cutouts/v3-none-shoe.png")).toBe(false);
+    expect(resolveOutfitEndpoint(["product-cutout", "batch"], "POST")).toEqual({
+      name: "product_cutout_batch",
+      method: "POST",
+      path: "/v1/outfit/product-cutout/batch",
+    });
+
     const pairShoe = productToUi({
       id: "shoe-pair",
       source: "local_brand",
@@ -76,14 +87,31 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
       category: "shoes",
       images: ["https://cdn/raw-cover.jpg", "https://cdn/clean-shot.jpg"],
       attributes: {
-        cutout_url: "https://cdn/product-cutouts/v3-shoe-pair.png",
+        cutout_url: "https://cdn/product-cutouts/v4-none-shoe-pair.png",
         render_as_pair: false,
+        gender: "male",
         gallery_images: ["https://cdn/raw-cover.jpg", "https://cdn/clean-shot.jpg"],
       },
     });
-    expect(pairShoe.image).toBe("https://cdn/product-cutouts/v3-shoe-pair.png");
+    expect(pairShoe.image).toBe("https://cdn/product-cutouts/v4-none-shoe-pair.png");
     expect(pairShoe.renderAsPair).toBe(false);
+    expect(pairShoe.productMeta?.extra?.gender).toBe("male");
     expect(pairShoe.productMeta?.extra?.candidateUrls).toEqual(["https://cdn/raw-cover.jpg", "https://cdn/clean-shot.jpg"]);
+
+    // Legacy v3 cutout is ignored so the UI automatically re-cuts with v4!
+    const legacyV3 = productToUi({
+      id: "legacy-shirt",
+      source: "tiki",
+      title: "Áo Sơ Mi Công Sở",
+      price: 350_000,
+      url: "https://tiki.vn/p1",
+      category: "tops",
+      images: ["https://cdn/raw-shirt.jpg"],
+      attributes: {
+        cutout_url: "https://cdn/product-cutouts/v3-none-broken.png",
+      },
+    });
+    expect(legacyV3.image).toBe("https://cdn/raw-shirt.jpg");
   });
   it("outfit demo xếp đúng lớp giải phẫu: nón 10 → kính 20 → áo 30 → túi 40 → quần 50 → giày 60", () => {
     for (let i = 0; i < 5; i++) {

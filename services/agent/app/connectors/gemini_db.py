@@ -271,7 +271,12 @@ class GeminiDatabaseConnector(BaseConnector):
             embed_input = " ".join(base_terms)
 
         query_embedding: list[float] | None = None
-        if embed_input:
+        # Skip expensive external embedding API calls for generic Style Studio category/facet slot browses
+        # (e.g. raw_query="áo" with category="tops" & require_studio_ready=True) so Shuffle stays <150ms!
+        is_generic_studio_slot = bool(
+            intent.require_studio_ready and intent.category and not base_terms and not intent.brand
+        )
+        if embed_input and not is_generic_studio_slot:
             try:
                 query_embedding = await asyncio.wait_for(self._llm.embed_text(embed_input), timeout=2.5)
             except Exception as exc:

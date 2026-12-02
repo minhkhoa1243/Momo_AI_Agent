@@ -67,6 +67,11 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
       const asstId = newId();
       const asst: ChatMessage = { id: asstId, role: "assistant", content: "", parts: [], createdAt: new Date().toISOString(), pending: true };
       const history = messages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
+      const recentProductsPart = [...messages]
+        .reverse()
+        .find((m) => m.role === "assistant" && !m.pending && m.parts.some((p) => p.type === "products" && p.items.length > 0))
+        ?.parts.find((p): p is Extract<MessagePart, { type: "products" }> => p.type === "products" && p.items.length > 0);
+      const previousProducts = recentProductsPart?.items.slice(0, 8);
       setMessages((list) => [...list, { ...userMsg, imageData: opts.imageData }, asst]);
       setPhase("streaming");
       setEvents([]);
@@ -90,7 +95,14 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
             imageData: opts.imageData,
             chips: opts.chips,
             locale,
-            ...(isUser ? {} : { previousIntent: lastIntent, history: history.slice(-10), profile: guestProfileHint() }),
+            ...(isUser
+              ? {}
+              : {
+                  previousIntent: lastIntent,
+                  previousProducts,
+                  history: history.slice(-10),
+                  profile: guestProfileHint(),
+                }),
           }),
         });
         setRequestId(res.headers.get("x-request-id"));

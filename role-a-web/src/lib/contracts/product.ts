@@ -103,6 +103,7 @@ export interface SearchRequest {
   sort?: Sort;
   cursor?: string | null;
   limit?: number;
+  fast_mode?: boolean;
 }
 
 /** Response NỘI BỘ của BFF cho UI (HttpAgentClient đổi từ dạng page/page_size của B sang cursor). */

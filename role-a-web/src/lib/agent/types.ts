@@ -6,7 +6,7 @@
  */
 import type { UiEvent } from "@/lib/contracts/events";
 import type { OutfitEndpoint } from "@/lib/contracts/outfit";
-import type { Chip, Filters, Intent, SearchRequest, SearchResponse } from "@/lib/contracts/product";
+import type { Chip, Filters, Intent, ProductCard, SearchRequest, SearchResponse } from "@/lib/contracts/product";
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -28,6 +28,7 @@ export interface ChatRequest {
   messages: ChatTurn[]; // lượt mới nhất ở cuối
   imageData?: string;
   previousIntent?: Intent | null;
+  previousProducts?: ProductCard[];
   chips: Chip[];
   filters?: Filters;
   locale: "vi" | "en";

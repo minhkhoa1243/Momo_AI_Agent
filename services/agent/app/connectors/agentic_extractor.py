@@ -427,15 +427,16 @@ class AgenticWebExtractor:
 
         prompt = (
             f"Read this fashion product page URL and extract the exact product metadata:\n{safe_url}\n"
-            "Return valid JSON matching the schema. Do not invent prices or attributes not on the page."
+            "Return ONLY a valid JSON object with keys: title, brand, category, price, original_price, "
+            "shop_name, color, material, fit, gender, sizes, size_chart. "
+            "Do not invent prices or attributes not on the page."
         )
 
         def _call():
+            # Gemini API rejects combining `tools=[UrlContext()]` with `response_mime_type="application/json"` (HTTP 400).
             config = types.GenerateContentConfig(
                 system_instruction=EXTRACTOR_SYSTEM_PROMPT,
                 tools=[types.Tool(url_context=types.UrlContext())],
-                response_mime_type="application/json",
-                response_schema=_LLMExtractedSchema,
                 temperature=0.0,
             )
             return gemini._client.models.generate_content(
@@ -451,7 +452,12 @@ class AgenticWebExtractor:
                 raw_text = str(getattr(response, "text", "") or "").strip()
                 if not raw_text:
                     return None
-                parsed = _LLMExtractedSchema.model_validate_json(raw_text)
+                from app.connectors.gemini_web_search import _extract_json_array_or_object
+
+                payload = _extract_json_array_or_object(raw_text)
+                if not isinstance(payload, dict):
+                    return None
+                parsed = _LLMExtractedSchema.model_validate(payload)
             if not parsed.title or len(parsed.title.strip()) < 3:
                 return None
 
@@ -506,10 +512,20 @@ class AgenticWebExtractor:
 
     @staticmethod
     def to_canonical_product(extracted: ExtractedProduct) -> Product:
+        from app.connectors.gemini_web_search import _infer_source_from_url
+
+        source = _infer_source_from_url(extracted.url, shop_name=extracted.shop_name)
         ext_id = hashlib.sha1(extracted.url.encode("utf-8")).hexdigest()[:12]
+        default_badge = {
+            ProductSource.SHOPEE: "Shopee",
+            ProductSource.TIKTOK_SHOP: "TikTok Shop",
+            ProductSource.LAZADA: "Lazada",
+            ProductSource.TIKI: "Tiki",
+            ProductSource.LOCAL_BRAND: "Official Local Brand",
+        }[source]
         return Product(
-            id=f"local_brand:web-{ext_id}",
-            source=ProductSource.LOCAL_BRAND,
+            id=f"{source.value}:web-{ext_id}",
+            source=source,
             external_id=f"web-{ext_id}",
             title=extracted.title,
             brand=extracted.brand,
@@ -530,8 +546,8 @@ class AgenticWebExtractor:
             rating=None,
             rating_count=0,
             sold_count=0,
-            shop_name=extracted.shop_name or extracted.brand or "Local Brand",
-            shop_badge="Official Local Brand",
+            shop_name=extracted.shop_name or extracted.brand or default_badge,
+            shop_badge=default_badge,
             url=extracted.url,
             images=extracted.images,
             fetched_at=datetime.now(UTC),

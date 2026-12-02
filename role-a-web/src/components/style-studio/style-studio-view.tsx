@@ -20,14 +20,22 @@ import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { OutfitStage, type OutfitItemData, type OutfitSlot, type ProductInfoPortContext } from "@/components/style-studio/outfit-ui";
 import { useViewer } from "@/hooks/use-viewer";
 import { ApiCallError, api } from "@/lib/api-client";
-import type { ComposeResponse, GarmentItem as CGarment, Occasion, OutfitPhotoReference, OutfitReference, ProductCutoutResponse } from "@/lib/contracts/outfit";
+import type {
+  ComposeResponse,
+  GarmentItem as CGarment,
+  Occasion,
+  OutfitPhotoReference,
+  OutfitReference,
+  ProductCutoutBatchResponse,
+  ProductCutoutResponse,
+} from "@/lib/contracts/outfit";
 import type { ProductCard, SearchResponse } from "@/lib/contracts/product";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
-  buildDemoSlots, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isStudioGarment,
-  isUsableProductImage, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
+  buildDemoSlots, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
+  isStudioGarment, isUsableProductImage, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
   studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
 } from "@/lib/style-studio/layers";
 import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
@@ -100,6 +108,16 @@ type Note = {
   referencePhoto?: OutfitPhotoReference | null;
 } | null;
 
+function inferProductAudience(p: ProductCard | null): StylingAudience | null {
+  if (!p) return null;
+  const g = typeof p.attributes?.gender === "string" ? p.attributes.gender.toLowerCase() : "";
+  if (g === "male" || g === "female") return g;
+  const t = p.title.toLowerCase();
+  if (/(nữ|váy|đầm|women|female|blouse)/.test(t)) return "female";
+  if (/(\bnam\b|\bmen\b|male)/.test(t)) return "male";
+  return null;
+}
+
 function Studio({ params }: { params: UrlParams }) {
   const t = useTranslations("styleStudio");
   const locale = useLocale();
@@ -108,9 +126,13 @@ function Studio({ params }: { params: UrlParams }) {
 
   const [styleIndex, setStyleIndex] = useState(() => initialStyleIndex(params));
   const [pickedProduct] = useState(() => readSeedProduct(params));
+  const pickedSlotId = pickedProduct ? toSlot(productToUi(pickedProduct)).slotId : null;
   const [slots, setSlots] = useState<OutfitSlot[]>(() => {
     const base = buildDemoSlots(initialStyleIndex(params));
-    return pickedProduct ? upsertSlot(base, toSlot(productToUi(pickedProduct))) : base;
+    if (!pickedProduct) return base;
+    const seeded = toSlot(productToUi(pickedProduct));
+    const filtered = pickedProduct.category === "dresses" ? base.filter((s) => s.slotId !== "bottom") : base;
+    return upsertSlot(filtered, seeded);
   });
   const pickedImage = pickedProduct?.images?.[0];
   const [cutoutState, setCutoutState] = useState<"working" | "unavailable" | null>(() =>
@@ -121,8 +143,9 @@ function Studio({ params }: { params: UrlParams }) {
   const [budget, setBudget] = useState<number | null>(null);
   const [occasion, setOccasion] = useState<Occasion | null>(null);
   const [styleKeyword, setStyleKeyword] = useState<string | null>(null);
-  const [audience, setAudience] = useState<StylingAudience | null>(null);
-  const [locked, setLocked] = useState<Set<string>>(() => new Set());
+  const [audience, setAudience] = useState<StylingAudience | null>(() => inferProductAudience(pickedProduct));
+  // Khóa sẵn món được chuyển từ Chat ("Phối đồ với món này") để gợi ý bộ không ghi đè mất món người dùng vừa chọn
+  const [locked, setLocked] = useState<Set<string>>(() => (pickedSlotId ? new Set([pickedSlotId]) : new Set()));
   const [busy, setBusy] = useState<null | "compose" | "save">(null);
   const [note, setNote] = useState<Note>(null);
   const [suggestions, setSuggestions] = useState<StudioSuggestion[]>([]);
@@ -133,11 +156,25 @@ function Studio({ params }: { params: UrlParams }) {
   const rotatingRef = useRef<Set<string>>(new Set());
   const cutoutCacheRef = useRef<Map<string, ProductCutoutResponse>>(new Map());
   const cutoutInFlightRef = useRef<Set<string>>(new Set());
+  const rejectedProductIdsRef = useRef<Set<string>>(new Set());
+  const comboDeckRef = useRef<Map<string, StudioSuggestion[]>>(new Map());
+  const composeSeqRef = useRef(0);
+  const composeAbortRef = useRef<AbortController | null>(null);
 
-  // Khi người dùng đổi giới tính, dịp mặc, ngân sách hoặc từ khóa style → xóa pool xoay cũ để ‹ › luôn đúng ngữ cảnh
+  const deckKey = (o: Occasion | null, a: StylingAudience | null, b: number | null, sq?: string | null) =>
+    `${o ?? "any"}|${a ?? "any"}|${b ?? "any"}|${sq ?? ""}`;
+
+  // Khi người dùng đổi giới tính, dịp mặc, ngân sách, khóa món hoặc từ khóa style → xóa cache pool & deck cũ
   useEffect(() => {
     realPoolRef.current = {};
-  }, [audience, occasion, budget, styleKeyword]);
+    comboDeckRef.current.clear();
+  }, [audience, occasion, budget, styleKeyword, locked]);
+
+  useEffect(() => {
+    return () => {
+      composeAbortRef.current?.abort();
+    };
+  }, []);
 
   const style = OUTFIT_STYLES[styleIndex] ?? OUTFIT_STYLES[0];
   const pickStyle = (id: string) => setStyleIndex(Math.max(0, OUTFIT_STYLES.findIndex((s) => s.id === id)));
@@ -146,94 +183,279 @@ function Studio({ params }: { params: UrlParams }) {
   const fail = (e: unknown) =>
     setNote({ kind: "error", text: e instanceof Error ? e.message : String(e), login: e instanceof ApiCallError && (e.status === 401 || e.status === 429) && !user });
 
-  // Tự động cắt nền (/api/outfit/product-cutout) cho MỌI ảnh sản phẩm thật đang lên sân khấu (từ chat, tìm kiếm, xoay hoặc compose).
+  const cutoutKeyForSlot = (entry: OutfitSlot): {
+    url: string;
+    cat: string;
+    candidateUrls: string[];
+    productId: string | null;
+    cacheKey: string;
+  } => {
+    const url = entry.item.image;
+    const sub = subkindOf(entry.item);
+    const cat = SUBKIND_TO_CATEGORY[sub];
+    const extra = entry.item.productMeta?.extra as { source?: string; candidateUrls?: string[] } | undefined;
+    const candidateUrls = Array.isArray(extra?.candidateUrls) ? extra.candidateUrls : [];
+    const productId = extra?.source && extra.source !== "demo" ? entry.item.id : null;
+    const cacheKey = `${cat}|${url}|${candidateUrls.slice(0, 3).join(",")}`;
+    return { url, cat, candidateUrls, productId, cacheKey };
+  };
+
+  const applyCachedCutoutsToSlots = useCallback((inputSlots: OutfitSlot[]): OutfitSlot[] =>
+    inputSlots.map((slot) => {
+      if (!isUsableProductImage(slot.item.image) || !/^https?:\/\//i.test(slot.item.image) || isCurrentCutoutUrl(slot.item.image)) {
+        return slot;
+      }
+      const { cacheKey } = cutoutKeyForSlot(slot);
+      const cached = cutoutCacheRef.current.get(cacheKey);
+      if (cached?.image_url) {
+        return {
+          ...slot,
+          item: {
+            ...slot.item,
+            image: cached.image_url,
+            renderAsPair: typeof cached.render_as_pair === "boolean" ? cached.render_as_pair : slot.item.renderAsPair,
+          },
+        };
+      }
+      return slot;
+    }), []);
+
+  const findCleanReplacement = useCallback((slotId: string, sub: ItemSubkind, excludeId: string): OutfitSlot | null => {
+    // 1. Try clean items from prefetched combo decks
+    for (const deck of comboDeckRef.current.values()) {
+      for (const opt of deck) {
+        const cand = opt.slots.find((s) => s.slotId === slotId);
+        if (!cand || cand.item.id === excludeId || rejectedProductIdsRef.current.has(cand.item.id)) continue;
+        const { cacheKey } = cutoutKeyForSlot(cand);
+        const cached = cutoutCacheRef.current.get(cacheKey);
+        if (cached && !cached.image_url) continue;
+        return cached?.image_url
+          ? {
+              ...cand,
+              item: {
+                ...cand.item,
+                image: cached.image_url,
+                renderAsPair: typeof cached.render_as_pair === "boolean" ? cached.render_as_pair : cand.item.renderAsPair,
+              },
+            }
+          : cand;
+      }
+    }
+    // 2. Try cached real pool items for this subkind
+    const pool = realPoolRef.current[sub] ?? [];
+    for (const item of pool) {
+      if (item.id === excludeId || rejectedProductIdsRef.current.has(item.id)) continue;
+      return toSlot(item, sub);
+    }
+    // 3. Final safety net: clean transparent catalog cutout (never leave an ugly un-cut lifestyle room photo!)
+    const demoPool = getItemsBySubkind(FALLBACK_CATALOG, sub).map(catalogToUi);
+    return demoPool[0] ? toSlot(demoPool[0], sub) : null;
+  }, []);
+
+  const prewarmCutouts = useCallback((options: StudioSuggestion[]) => {
+    const batchEntries: Array<{
+      slot: OutfitSlot;
+      url: string;
+      cat: string;
+      candidateUrls: string[];
+      productId: string | null;
+      cacheKey: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const opt of options.slice(0, 2)) {
+      for (const s of opt.slots) {
+        const url = s.item.image;
+        if (isCurrentCutoutUrl(url) && typeof window !== "undefined") {
+          const img = new window.Image();
+          img.src = url;
+          continue;
+        }
+        if (!isUsableProductImage(url) || !/^https?:\/\//i.test(url) || isCurrentCutoutUrl(url)) continue;
+        const meta = cutoutKeyForSlot(s);
+        if (seen.has(meta.cacheKey) || cutoutCacheRef.current.has(meta.cacheKey) || cutoutInFlightRef.current.has(meta.cacheKey)) {
+          continue;
+        }
+        seen.add(meta.cacheKey);
+        batchEntries.push({ slot: s, ...meta });
+        if (batchEntries.length >= 6) break;
+      }
+      if (batchEntries.length >= 6) break;
+    }
+    if (!batchEntries.length) return;
+    for (const item of batchEntries) cutoutInFlightRef.current.add(item.cacheKey);
+    void api<ProductCutoutBatchResponse>("/api/outfit/product-cutout/batch", {
+      method: "POST",
+      json: {
+        fast_only: true,
+        items: batchEntries.map((e) => ({
+          image_url: e.url,
+          candidate_urls: e.candidateUrls,
+          slot: e.cat,
+          title: e.slot.item.name,
+          product_id: e.productId,
+        })),
+      },
+    })
+      .then((res) => {
+        const results = res.results ?? [];
+        batchEntries.forEach((entry, idx) => {
+          const out = results[idx] ?? { image_url: null };
+          cutoutCacheRef.current.set(entry.cacheKey, out);
+          if (out.image_url && typeof window !== "undefined") {
+            const img = new window.Image();
+            img.src = out.image_url;
+          } else if (!out.image_url) {
+            rejectedProductIdsRef.current.add(entry.slot.item.id);
+          }
+        });
+      })
+      .catch(() => {
+        /* ignore background prewarm errors */
+      })
+      .finally(() => {
+        for (const item of batchEntries) cutoutInFlightRef.current.delete(item.cacheKey);
+      });
+  }, []);
+
+  // Tự động cắt nền v4 theo lô (/api/outfit/product-cutout/batch) cho mọi món thật đang lên sân khấu;
+  // nếu ảnh gốc bị từ chối (ảnh phòng/người mẫu/banner không tách được), tự đổi sang món sạch kế tiếp!
   useEffect(() => {
     const slotEntries = slots.filter((s) => {
       const url = s.item.image;
-      return (
-        isUsableProductImage(url) &&
-        /^https?:\/\//i.test(url) &&
-        !url.includes("/product-cutouts/")
-      );
+      return isUsableProductImage(url) && /^https?:\/\//i.test(url) && !isCurrentCutoutUrl(url);
     });
     if (!slotEntries.length) return;
     let alive = true;
-    for (const entry of slotEntries) {
-      const url = entry.item.image;
-      const sub = subkindOf(entry.item);
-      const cat = SUBKIND_TO_CATEGORY[sub];
-      const extra = entry.item.productMeta?.extra as { source?: string; candidateUrls?: string[] } | undefined;
-      const candidateUrls = Array.isArray(extra?.candidateUrls) ? extra.candidateUrls : [];
-      const cacheKey = `${cat}|${url}|${candidateUrls.slice(0, 3).join(",")}`;
 
-      if (cutoutCacheRef.current.has(cacheKey)) {
-        const cached = cutoutCacheRef.current.get(cacheKey);
-        if (cached?.image_url) {
-          Promise.resolve().then(() => {
-            if (!alive) return;
-            setSlots((cur) =>
-              cur.map((s) =>
-                s.item.image === url
-                  ? {
-                      ...s,
-                      item: {
-                        ...s.item,
-                        image: cached.image_url!,
-                        renderAsPair: typeof cached.render_as_pair === "boolean" ? cached.render_as_pair : s.item.renderAsPair,
-                      },
-                    }
-                  : s,
-              ),
-            );
-          });
+    const toFetch: Array<{
+      entry: OutfitSlot;
+      url: string;
+      cat: string;
+      candidateUrls: string[];
+      productId: string | null;
+      cacheKey: string;
+    }> = [];
+    const immediateHits = new Map<string, ProductCutoutResponse>();
+    const immediateRejected: OutfitSlot[] = [];
+
+    for (const entry of slotEntries) {
+      const meta = cutoutKeyForSlot(entry);
+      if (cutoutCacheRef.current.has(meta.cacheKey)) {
+        const cached = cutoutCacheRef.current.get(meta.cacheKey)!;
+        if (cached.image_url) {
+          immediateHits.set(meta.url, cached);
+        } else {
+          immediateRejected.push(entry);
         }
         continue;
       }
-      if (cutoutInFlightRef.current.has(cacheKey)) continue;
-      cutoutInFlightRef.current.add(cacheKey);
-      void api<ProductCutoutResponse>("/api/outfit/product-cutout", {
-        method: "POST",
-        json: {
-          image_url: url,
-          candidate_urls: candidateUrls,
-          slot: cat,
-          title: entry.item.name,
-          product_id: extra?.source && extra.source !== "demo" ? entry.item.id : null,
-        },
-      })
-        .then((res) => {
-          cutoutCacheRef.current.set(cacheKey, res);
-          if (!alive) return;
-          if (res.image_url) {
-            setSlots((cur) =>
-              cur.map((s) =>
-                s.item.image === url
-                  ? {
-                      ...s,
-                      item: {
-                        ...s.item,
-                        image: res.image_url!,
-                        renderAsPair: typeof res.render_as_pair === "boolean" ? res.render_as_pair : s.item.renderAsPair,
-                      },
-                    }
-                  : s,
-              ),
-            );
-          }
-          if (url === pickedImage) setCutoutState(res.image_url ? null : "unavailable");
-        })
-        .catch(() => {
-          cutoutCacheRef.current.set(cacheKey, { image_url: null });
-          if (alive && url === pickedImage) setCutoutState("unavailable");
-        })
-        .finally(() => {
-          cutoutInFlightRef.current.delete(cacheKey);
-        });
+      if (cutoutInFlightRef.current.has(meta.cacheKey)) continue;
+      cutoutInFlightRef.current.add(meta.cacheKey);
+      toFetch.push({ entry, ...meta });
     }
+
+    if (immediateHits.size > 0 || immediateRejected.length > 0) {
+      Promise.resolve().then(() => {
+        if (!alive) return;
+        setSlots((cur) =>
+          cur.map((s) => {
+            const hit = immediateHits.get(s.item.image);
+            if (hit?.image_url) {
+              return {
+                ...s,
+                item: {
+                  ...s.item,
+                  image: hit.image_url,
+                  renderAsPair: typeof hit.render_as_pair === "boolean" ? hit.render_as_pair : s.item.renderAsPair,
+                },
+              };
+            }
+            const rej = immediateRejected.find((r) => r.slotId === s.slotId && r.item.id === s.item.id);
+            if (rej && s.item.id !== pickedProduct?.id) {
+              const replacement = findCleanReplacement(s.slotId, subkindOf(s.item), s.item.id);
+              if (replacement) return replacement;
+            }
+            return s;
+          }),
+        );
+      });
+    }
+
+    if (!toFetch.length) {
+      return () => {
+        alive = false;
+      };
+    }
+
+    void api<ProductCutoutBatchResponse>("/api/outfit/product-cutout/batch", {
+      method: "POST",
+      json: {
+        fast_only: false,
+        items: toFetch.map((e) => ({
+          image_url: e.url,
+          candidate_urls: e.candidateUrls,
+          slot: e.cat,
+          title: e.entry.item.name,
+          product_id: e.productId,
+        })),
+      },
+    })
+      .then((res) => {
+        const results = res.results ?? [];
+        const resolvedByUrl = new Map<string, ProductCutoutResponse>();
+        const newlyRejected = new Map<string, OutfitSlot>();
+
+        toFetch.forEach((item, idx) => {
+          const out = results[idx] ?? { image_url: null };
+          cutoutCacheRef.current.set(item.cacheKey, out);
+          if (out.image_url) {
+            resolvedByUrl.set(item.url, out);
+          } else {
+            rejectedProductIdsRef.current.add(item.entry.item.id);
+            newlyRejected.set(item.entry.slotId, item.entry);
+          }
+          if (alive && item.url === pickedImage) {
+            setCutoutState(out.image_url ? null : "unavailable");
+          }
+        });
+
+        if (!alive || (resolvedByUrl.size === 0 && newlyRejected.size === 0)) return;
+        setSlots((cur) =>
+          cur.map((s) => {
+            const hit = resolvedByUrl.get(s.item.image);
+            if (hit?.image_url) {
+              return {
+                ...s,
+                item: {
+                  ...s.item,
+                  image: hit.image_url,
+                  renderAsPair: typeof hit.render_as_pair === "boolean" ? hit.render_as_pair : s.item.renderAsPair,
+                },
+              };
+            }
+            const rej = newlyRejected.get(s.slotId);
+            if (rej && rej.item.id === s.item.id && s.item.id !== pickedProduct?.id) {
+              const replacement = findCleanReplacement(s.slotId, subkindOf(s.item), s.item.id);
+              if (replacement) return replacement;
+            }
+            return s;
+          }),
+        );
+      })
+      .catch(() => {
+        for (const item of toFetch) {
+          cutoutCacheRef.current.set(item.cacheKey, { image_url: null });
+          if (alive && item.url === pickedImage) setCutoutState("unavailable");
+        }
+      })
+      .finally(() => {
+        for (const item of toFetch) cutoutInFlightRef.current.delete(item.cacheKey);
+      });
+
     return () => {
       alive = false;
     };
-  }, [slots, pickedImage]);
+  }, [slots, pickedImage, pickedProduct?.id, findCleanReplacement]);
 
   // Màu nhấn + mực của style hiện tại → thanh tab chung (globals.css: --room-accent/--room-ink chuyển dần).
   // Mực của style là màu TỐI (cho nền sáng) → chế độ tối thì KHÔNG đè, giữ --room-ink sáng của .dark
@@ -302,9 +524,29 @@ function Studio({ params }: { params: UrlParams }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ mở 1 lần khi biết là user
   }, [user]);
 
+  // ---------- Tự phối ngay các món thật quanh món vừa gửi từ Chat (/studio?seed=1) ----------
+  const autoSeedComposedRef = useRef(false);
+  useEffect(() => {
+    if (!pickedProduct || autoSeedComposedRef.current) return;
+    autoSeedComposedRef.current = true;
+    void compose({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ tự phối 1 lần khi mới mở từ nút "Phối đồ với món này"
+  }, [pickedProduct]);
+
   // ---------- Gợi ý cả bộ từ hàng thật (C: /api/outfit/compose, sản phẩm lấy từ kho của B) ----------
+  const effectiveAudienceForSlots = useCallback((currentSlots: OutfitSlot[]): StylingAudience | null => {
+    if (audience) return audience;
+    for (const s of currentSlots) {
+      const extra = s.item.productMeta?.extra as { source?: string; gender?: string } | undefined;
+      if (extra?.source === "demo") continue;
+      if (extra?.gender === "male" || extra?.gender === "female") return extra.gender;
+    }
+    return null;
+  }, [audience]);
+
   function showSuggestion(option: StudioSuggestion) {
-    setSlots((current) => option.slots.map((slot) =>
+    const resolved = applyCachedCutoutsToSlots(option.slots);
+    setSlots((current) => resolved.map((slot) =>
       locked.has(slot.slotId) ? current.find((existing) => existing.slotId === slot.slotId) ?? slot : slot,
     ));
     setSelectedCombo(option.combo.id);
@@ -315,26 +557,49 @@ function Studio({ params }: { params: UrlParams }) {
   }
 
   async function compose(over: {
-    budget?: number | null; occasion?: Occasion | null; fallbackDemoIndex?: number; styleQuery?: string;
+    budget?: number | null;
+    occasion?: Occasion | null;
+    fallbackDemoIndex?: number;
+    styleQuery?: string;
+    silentPrefetch?: boolean;
   } = {}) {
     const b = over.budget !== undefined ? over.budget : budget;
     const o = over.occasion !== undefined ? over.occasion : occasion;
-    if (slots.every((s) => locked.has(s.slotId))) {
+    const key = deckKey(o, audience, b, over.styleQuery);
+
+    if (!over.silentPrefetch && slots.every((s) => locked.has(s.slotId))) {
       setNote({ kind: "info", text: t("allLocked") });
       return;
     }
-    setBusy("compose");
-    setNote(null);
-    setSuggestions([]);
-    setSelectedCombo(undefined);
+
+    let reqSeq = composeSeqRef.current;
+    let signal: AbortSignal | undefined;
+    if (!over.silentPrefetch) {
+      composeAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      composeAbortRef.current = ctrl;
+      signal = ctrl.signal;
+      reqSeq = ++composeSeqRef.current;
+      setBusy("compose");
+      setNote(null);
+      setSuggestions([]);
+      setSelectedCombo(undefined);
+    }
+
     try {
       const present = new Set(slots.map((s) => s.slotId));
-      const missing = buildDemoSlots(styleIndex).filter((s) => !s.removable && !present.has(s.slotId));
+      const hasLockedDress = slots.some(
+        (s) => locked.has(s.slotId) && (s.item.productMeta?.extra as { category?: string } | undefined)?.category === "dresses",
+      );
+      const missing = buildDemoSlots(styleIndex).filter(
+        (s) => !s.removable && !present.has(s.slotId) && !(hasLockedDress && s.slotId === "bottom"),
+      );
       const planned = [...slots, ...missing];
       const empty = new Set(missing.map((s) => s.slotId));
       const req: CGarment[] = planned.map((s) => {
-        const cat = SUBKIND_TO_CATEGORY[subkindOf(s.item)];
+        const extraCat = (s.item.productMeta?.extra as { category?: CGarment["category"] } | undefined)?.category;
         const keep = !empty.has(s.slotId) && locked.has(s.slotId);
+        const cat = (keep && extraCat) ? extraCat : SUBKIND_TO_CATEGORY[subkindOf(s.item)];
         return {
           id: s.slotId, category: cat, locked: keep,
           image_url: !empty.has(s.slotId) && /^https?:/.test(s.item.image) ? s.item.image : null,
@@ -343,13 +608,33 @@ function Studio({ params }: { params: UrlParams }) {
       });
       const res = await api<ComposeResponse>("/api/outfit/compose", {
         method: "POST",
+        signal,
         json: {
-          items: req, constraints: { budget: b, occasion: o }, num_combos: over.styleQuery ? 4 : 3, seed: seed.current++,
+          items: req, constraints: { budget: b, occasion: o }, num_combos: 5, seed: seed.current++,
           style_query: over.styleQuery, gender: audience, locale: locale === "en" ? "en" : "vi",
           include_flatlay: false, fast_mode: true,
         },
       });
-      const options = studioSuggestions(planned, locked, res.combos, res.unavailable_slot_ids, empty);
+      if (!over.silentPrefetch && reqSeq !== composeSeqRef.current) return;
+
+      const rawOptions = studioSuggestions(planned, locked, res.combos, res.unavailable_slot_ids, empty);
+      // Prefer combos whose items haven't been rejected by v4 cutout quality gate
+      const cleanOptions = rawOptions.filter((opt) =>
+        opt.slots.every((s) => locked.has(s.slotId) || !rejectedProductIdsRef.current.has(s.item.id)),
+      );
+      const options = cleanOptions.length > 0 ? cleanOptions : rawOptions;
+
+      if (over.silentPrefetch) {
+        if (options.length > 0) {
+          const existing = comboDeckRef.current.get(key) ?? [];
+          const existingIds = new Set(existing.map((x) => x.combo.id));
+          const merged = [...existing, ...options.filter((x) => !existingIds.has(x.combo.id))];
+          comboDeckRef.current.set(key, merged.slice(0, 8));
+          prewarmCutouts(options);
+        }
+        return;
+      }
+
       const first = options[0];
       if (!first) {
         if (res.reference_status === "unavailable") {
@@ -365,6 +650,13 @@ function Studio({ params }: { params: UrlParams }) {
         }
         return;
       }
+
+      // Cache remaining combos in deck & prewarm their cutouts so next Shuffle is 0ms instant!
+      if (options.length > 1) {
+        comboDeckRef.current.set(key, options.slice(1));
+        prewarmCutouts(options.slice(1));
+      }
+
       if (over.styleQuery) setSuggestions(options);
       showSuggestion(first);
       if (o && over.fallbackDemoIndex === undefined) pickStyle(OCCASION_STYLE[o]);
@@ -376,6 +668,9 @@ function Studio({ params }: { params: UrlParams }) {
           res.relaxed_constraints?.length ? t(over.styleQuery ? "stylePartial" : "relaxed") : ""].filter(Boolean).join(" · "),
       });
     } catch (e) {
+      if (over.silentPrefetch) return;
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      if (reqSeq !== composeSeqRef.current) return;
       if (over.fallbackDemoIndex !== undefined) {
         setSlots(buildDemoSlots(over.fallbackDemoIndex));
         setTitle(null);
@@ -384,11 +679,13 @@ function Studio({ params }: { params: UrlParams }) {
         fail(e);
       }
     } finally {
-      setBusy(null);
+      if (!over.silentPrefetch && reqSeq === composeSeqRef.current) {
+        setBusy(null);
+      }
     }
   }
 
-  // ---------- Xoay từng món bằng mũi tên ‹ › qua kho sản phẩm thật (POST /api/search, cache theo subkind) ----------
+  // ---------- Xoay từng món bằng mũi tên ‹ › qua kho sản phẩm thật (POST /api/search fast_mode, cache theo subkind) ----------
   const rotateSlotReal = useCallback(async (slotId: string, direction: -1 | 1) => {
     const target = slots.find((s) => s.slotId === slotId);
     if (!target || rotatingRef.current.has(slotId)) return;
@@ -401,11 +698,12 @@ function Studio({ params }: { params: UrlParams }) {
       changed();
     };
 
-    const cached = realPoolRef.current[sub];
-    if (cached && cached.length > 0) {
+    const cached = (realPoolRef.current[sub] ?? []).filter((it) => !rejectedProductIdsRef.current.has(it.id));
+    if (cached.length > 0) {
       const nextItem = rotatePoolItem(cached, target.item.id, direction);
       if (nextItem) {
-        setSlots((prev) => prev.map((s) => (s.slotId === slotId ? toSlot(nextItem, sub) : s)));
+        const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, sub)])[0];
+        setSlots((prev) => prev.map((s) => (s.slotId === slotId ? nextSlot : s)));
         changed();
         return;
       }
@@ -414,6 +712,7 @@ function Studio({ params }: { params: UrlParams }) {
     rotatingRef.current.add(slotId);
     try {
       const activeOcc = occasion ?? STYLE_OCCASION[style.id];
+      const effGender = effectiveAudienceForSlots(slots);
       const contextQuery = [
         SUBKIND_ROTATE_QUERY[sub],
         styleKeyword ?? "",
@@ -424,19 +723,21 @@ function Studio({ params }: { params: UrlParams }) {
         method: "POST",
         json: {
           query: contextQuery,
-          intent: { category: SUBKIND_TO_CATEGORY[sub], gender: audience },
+          intent: { category: SUBKIND_TO_CATEGORY[sub], gender: effGender },
           filters: slotMaxPrice ? { price_max: slotMaxPrice } : {},
           limit: 16,
+          fast_mode: true,
         },
       });
       const realItems = filterUsableProducts(res.items ?? [])
-        .filter((p) => isStudioGarment(p.title, p.category, sub))
+        .filter((p) => isStudioGarment(p.title, p.category, sub) && !rejectedProductIdsRef.current.has(p.id))
         .map((p) => productToUi(p, sub));
       if (realItems.length > 0) {
         realPoolRef.current[sub] = realItems;
         const nextItem = rotatePoolItem(realItems, target.item.id, direction);
         if (nextItem) {
-          setSlots((prev) => prev.map((s) => (s.slotId === slotId ? toSlot(nextItem, sub) : s)));
+          const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, sub)])[0];
+          setSlots((prev) => prev.map((s) => (s.slotId === slotId ? nextSlot : s)));
           changed();
           return;
         }
@@ -447,7 +748,7 @@ function Studio({ params }: { params: UrlParams }) {
     } finally {
       rotatingRef.current.delete(slotId);
     }
-  }, [slots, occasion, style.id, styleKeyword, budget, audience]);
+  }, [slots, occasion, style.id, styleKeyword, budget, effectiveAudienceForSlots, applyCachedCutoutsToSlots]);
 
   function onPrompt(text: string): boolean {
     const p = parseStudioPrompt(text);
@@ -472,9 +773,10 @@ function Studio({ params }: { params: UrlParams }) {
     const q = query.trim();
     const sub = (slotOrZone in SUBKIND_TO_CATEGORY ? (slotOrZone as ItemSubkind) : undefined);
     if (!q && sub && realPoolRef.current[sub]?.length) {
-      return realPoolRef.current[sub]!.slice(0, 6);
+      return realPoolRef.current[sub]!.filter((it) => !rejectedProductIdsRef.current.has(it.id)).slice(0, 6);
     }
     const activeOcc = occasion ?? STYLE_OCCASION[style.id];
+    const effGender = effectiveAudienceForSlots(slots);
     const baseTerm = q || (sub ? SUBKIND_ROTATE_QUERY[sub] : "phụ kiện thời trang");
     const effectiveQuery = q
       ? baseTerm
@@ -486,13 +788,14 @@ function Studio({ params }: { params: UrlParams }) {
         method: "POST",
         json: {
           query: effectiveQuery,
-          intent: category ? { category, gender: audience } : (audience ? { gender: audience } : null),
+          intent: category ? { category, gender: effGender } : (effGender ? { gender: effGender } : null),
           filters: slotMaxPrice ? { price_max: slotMaxPrice } : {},
           limit: 10,
+          fast_mode: true,
         },
       });
       const usable = filterUsableProducts(res.items ?? [])
-        .filter((p) => isStudioGarment(p.title, p.category, slotOrZone))
+        .filter((p) => isStudioGarment(p.title, p.category, slotOrZone) && !rejectedProductIdsRef.current.has(p.id))
         .map((p) => productToUi(p, slotOrZone === "gap-top" ? undefined : slotOrZone));
       if (!q && sub && usable.length > 0) {
         realPoolRef.current[sub] = usable;
@@ -501,7 +804,7 @@ function Studio({ params }: { params: UrlParams }) {
     } catch {
       return []; // SearchLine vẫn hiện gợi ý từ catalog demo
     }
-  }, [occasion, style.id, styleKeyword, budget, audience]);
+  }, [occasion, style.id, styleKeyword, budget, slots, effectiveAudienceForSlots]);
 
   const productInfo = {
     renderHoverBadge: ({ item }: ProductInfoPortContext) => <BuyBadge item={item} />,
@@ -578,6 +881,19 @@ function Studio({ params }: { params: UrlParams }) {
             setTitle(null);
             setPulse(true);
             setTimeout(() => setPulse(false), 280);
+
+            const key = deckKey(nextOccasion, audience, budget, null);
+            const deck = comboDeckRef.current.get(key);
+            if (deck && deck.length > 0) {
+              const [picked, ...rest] = deck;
+              comboDeckRef.current.set(key, rest);
+              showSuggestion(picked);
+              setNote({ kind: "info", text: picked.combo.reason });
+              if (rest.length <= 1) {
+                void compose({ occasion: nextOccasion, silentPrefetch: true });
+              }
+              return;
+            }
             void compose({ occasion: nextOccasion, fallbackDemoIndex: next });
           }}
         />

@@ -9,6 +9,7 @@ from app.connectors.base import BaseConnector
 from app.connectors.catalog import IndexedCatalogConnector
 from app.connectors.gemini_db import GeminiDatabaseConnector, is_unrequested_intimate_or_swim
 from app.connectors.gemini_web_search import GeminiWebSearchConnector
+from app.connectors.marketplace_search import MarketplacePublicSearchConnector
 from app.connectors.serper_shopping import SerperShoppingConnector
 from app.connectors.shopify_haravan import DEFAULT_VN_LOCAL_BRANDS, LocalBrandConfig, ShopifyHaravanConnector
 from app.connectors.tiki import TikiPublicConnector
@@ -31,6 +32,7 @@ __all__ = [
     "IndexedCatalogConnector",
     "LazadaAffiliateConnector",
     "LocalBrandConfig",
+    "MarketplacePublicSearchConnector",
     "SerperShoppingConnector",
     "ShopeeAffiliateConnector",
     "ShopifyHaravanConnector",

@@ -52,12 +52,22 @@ class ProductCutoutRequest(BaseModel):
     slot: str | None = None
     title: str | None = None
     product_id: str | None = None
+    fast_only: bool = False
 
 
 class ProductCutoutResponse(BaseModel):
     image_url: str | None
     render_as_pair: bool | None = None
     quality: str | None = None
+
+
+class ProductCutoutBatchRequest(BaseModel):
+    items: list[ProductCutoutRequest]
+    fast_only: bool = False
+
+
+class ProductCutoutBatchResponse(BaseModel):
+    results: list[ProductCutoutResponse]
 
 
 @router.post("/outfit/product-cutout", response_model=ProductCutoutResponse)
@@ -69,6 +79,7 @@ async def product_cutout(req: ProductCutoutRequest, c: OutfitContainer = Depends
             slot=req.slot,
             title=req.title,
             product_id=req.product_id,
+            fast_only=req.fast_only,
         )
         return ProductCutoutResponse(
             image_url=outcome.image_url,
@@ -77,6 +88,33 @@ async def product_cutout(req: ProductCutoutRequest, c: OutfitContainer = Depends
         )
     except ImageLoadError as e:
         raise HTTPException(422, "Không đọc được ảnh sản phẩm.") from e
+
+
+@router.post("/outfit/product-cutout/batch", response_model=ProductCutoutBatchResponse)
+async def product_cutout_batch(req: ProductCutoutBatchRequest, c: OutfitContainer = Depends(get_container)):
+    outcomes = await c.product_cutout.run_batch(
+        [
+            {
+                "image_url": str(item.image_url),
+                "candidate_urls": [str(u) for u in item.candidate_urls],
+                "slot": item.slot,
+                "title": item.title,
+                "product_id": item.product_id,
+            }
+            for item in req.items[:8]
+        ],
+        fast_only=req.fast_only,
+    )
+    return ProductCutoutBatchResponse(
+        results=[
+            ProductCutoutResponse(
+                image_url=out.image_url,
+                render_as_pair=out.render_as_pair,
+                quality=out.quality,
+            )
+            for out in outcomes
+        ]
+    )
 
 
 @router.post("/outfit/decompose", response_model=DecomposeResponse, response_model_exclude_none=True)

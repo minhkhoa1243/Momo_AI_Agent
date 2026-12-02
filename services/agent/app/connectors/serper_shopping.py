@@ -40,14 +40,20 @@ def _parse_vnd_price(raw: Any) -> int:
 def _infer_source_from_link(link: str) -> ProductSource | None:
     try:
         url = urlsplit(link)
-        host = (url.hostname or "").rstrip(".")
+        host = (url.hostname or "").lower().rstrip(".")
     except ValueError:
         return None
     if url.scheme not in {"https", "http"} or not host or url.username is not None:
         return None
+    if host in {"s.shopee.vn", "shp.ee", "vn.shp.ee"} or host.endswith(".shp.ee"):
+        return ProductSource.SHOPEE
+    if host in {"shop-vn.tiktok.com", "shop.tiktok.com", "vt.tiktok.com"}:
+        return ProductSource.TIKTOK_SHOP
     for source, (domain, _) in _MARKETPLACES.items():
         if host == domain or host.endswith(f".{domain}"):
-            if source == ProductSource.TIKTOK_SHOP and not url.path.startswith(("/shop/pdp/", "/view/product/")):
+            if source == ProductSource.TIKTOK_SHOP and not any(
+                seg in url.path.lower() for seg in ("/shop/", "/view/product/", "/pdp/")
+            ):
                 return None
             return source
     return ProductSource.LOCAL_BRAND

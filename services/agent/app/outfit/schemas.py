@@ -112,7 +112,7 @@ class ComposeRequest(BaseModel):
     items: list[GarmentItem] = Field(min_length=1)
     constraints: ComposeConstraints = Field(default_factory=ComposeConstraints)
     gender: Gender | None = None
-    num_combos: int = Field(default=3, ge=1, le=4)
+    num_combos: int = Field(default=3, ge=1, le=6)
     seed: int | None = Field(default=None, description="Đổi seed = 'Shuffle lại'")
     style_query: str | None = Field(default=None, max_length=200)
     locale: Literal["vi", "en"] = "vi"

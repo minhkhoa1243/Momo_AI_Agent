@@ -22,6 +22,17 @@ async def health(request: Request) -> dict[str, Any]:
         else ("structured_agent" if (agent_rt is not None and agent_rt.is_enabled) else "disabled")
     )
     fallback_connectors = [c.name for c in getattr(container.search_engine, "_fallback_connectors", []) if c.is_enabled]
+    marketplace_conn = next(
+        (
+            c
+            for c in (
+                *container.connectors,
+                *getattr(container.search_engine, "_fallback_connectors", []),
+            )
+            if c.name == "shopee_tiktok_search"
+        ),
+        None,
+    )
     return {
         "status": "ok",
         "mode": container.settings.app_env,
@@ -35,6 +46,8 @@ async def health(request: Request) -> dict[str, Any]:
         "agent_runtime_enabled": bool(agent_rt is not None and agent_rt.is_enabled),
         "agent_runtime_mode": agent_mode,
         "non_affiliate_mode": not container.settings.enable_affiliate_connectors,
+        "shopee_tiktok_search_enabled": bool(marketplace_conn and marketplace_conn.is_enabled),
+        "shopee_tiktok_backends": list(getattr(marketplace_conn, "active_backends", [])),
         "harness2_enabled": container.settings.enable_harness2,
         "visual_browser_enabled": container.settings.enable_visual_browser_agent,
         "auth_enabled": bool(container.settings.agent_api_key),

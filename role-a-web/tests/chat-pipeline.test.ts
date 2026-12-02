@@ -99,4 +99,23 @@ describe("loadContext", () => {
     const denied = await loadContext({ conversationId: other.id, message: "x", chips: [], locale: "vi", history: [] }, ctx);
     expect(denied.notFound).toBe(true);
   });
+
+  it("nạp previousProducts từ tin nhắn trợ lý gần nhất để lượt sau phối đồ quanh món đó", async () => {
+    const store = new MemoryStore();
+    const conv = await store.createConversation("u1", "quần jean đen");
+    await store.appendMessages("u1", conv.id, [
+      { id: "m1", role: "user", content: "quần jean đen", parts: [], createdAt: "2026-12-02T00:00:00Z" },
+      {
+        id: "m2",
+        role: "assistant",
+        content: "Gợi ý quần jean đen",
+        parts: [{ type: "products", items: [product], priceCompare: [], total: 1, relaxed: [], sourcesMissing: [], query: "quần jean đen", intent: null }],
+        createdAt: "2026-12-02T00:00:01Z",
+      },
+    ]);
+    const ctx: ChatContext = { viewer: { kind: "user", id: "u1" }, agentUserId: "u1", store };
+    const loaded = await loadContext({ conversationId: conv.id, message: "phối đồ với món này", chips: [], locale: "vi", history: [] }, ctx);
+    expect(loaded.previousProducts).toHaveLength(1);
+    expect(loaded.previousProducts[0].id).toBe(product.id);
+  });
 });

@@ -7,7 +7,7 @@ import { getAgent } from "@/lib/agent";
 import { clientIp, getViewer } from "@/lib/auth/viewer";
 import { chatStream, loadContext } from "@/lib/chat-pipeline";
 import { CHAT_IMAGE_MAX_LENGTH, CHAT_IMAGE_PREFIX } from "@/lib/contracts/chat-image";
-import { CHIPS, IntentSchema, SOURCES } from "@/lib/contracts/product";
+import { CHIPS, IntentSchema, ProductCardSchema, SOURCES } from "@/lib/contracts/product";
 import { apiError, readBody } from "@/lib/http";
 import { checkQuota } from "@/lib/quota";
 import { Tracer, requestIdFrom } from "@/lib/trace";
@@ -30,8 +30,9 @@ const Body = z.object({
     .partial()
     .optional(),
   locale: z.enum(["vi", "en"]).default("vi"),
-  // 3 field dưới chỉ được dùng cho KHÁCH (lịch sử nằm trên trình duyệt). User: server tự nạp từ DB.
+  // 4 field dưới chỉ được dùng cho KHÁCH (lịch sử nằm trên trình duyệt). User: server tự nạp từ DB.
   previousIntent: IntentSchema.nullish(),
+  previousProducts: z.array(ProductCardSchema).max(12).optional(),
   history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(4000) })).max(20).default([]),
   profile: z
     .object({
@@ -77,6 +78,7 @@ export async function POST(request: Request) {
       messages: [...loaded.history, { role: "user", content: input.message }],
       imageData: input.imageData,
       previousIntent: loaded.previousIntent,
+      previousProducts: loaded.previousProducts,
       chips: input.chips,
       filters: input.filters,
       locale: input.locale,

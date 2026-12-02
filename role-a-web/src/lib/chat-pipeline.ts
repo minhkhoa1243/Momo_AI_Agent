@@ -10,7 +10,7 @@
  *   - Người dùng bấm "Dừng" (đóng kết nối) → hủy request sang agent ngay.
  */
 import type { UiEvent } from "@/lib/contracts/events";
-import type { Intent } from "@/lib/contracts/product";
+import type { Intent, ProductCard } from "@/lib/contracts/product";
 import type { AgentClient, ChatRequest, ChatTurn, ViewerProfile } from "@/lib/agent/types";
 import { deriveTitle } from "@/lib/history";
 import type { MessagePart, Store, StoredMessage } from "@/lib/store/types";
@@ -25,6 +25,7 @@ export interface ChatInput {
   filters?: ChatRequest["filters"];
   locale: "vi" | "en";
   previousIntent?: Intent | null;
+  previousProducts?: ProductCard[];
   history: ChatTurn[];
   profile?: ViewerProfile | null;
 }
@@ -37,26 +38,40 @@ export interface ChatContext {
 
 const HISTORY_TURNS = 10;
 
-/** Nạp ngữ cảnh: user lấy từ DB (lịch sử + ý định trước + hồ sơ); khách lấy từ body do trình duyệt gửi. */
+function extractRecentProducts(messages: StoredMessage[]): ProductCard[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "assistant") continue;
+    const part = m.parts.find(
+      (p): p is Extract<MessagePart, { type: "products" }> => p.type === "products" && p.items.length > 0,
+    );
+    if (part) return part.items.slice(0, 8);
+  }
+  return [];
+}
+
+/** Nạp ngữ cảnh: user lấy từ DB (lịch sử + ý định trước + sản phẩm vừa hiện + hồ sơ); khách lấy từ body do trình duyệt gửi. */
 export async function loadContext(input: ChatInput, ctx: ChatContext) {
   if (ctx.viewer.kind === "guest") {
     return {
       conversationId: null as string | null,
       history: input.history.slice(-HISTORY_TURNS),
       previousIntent: input.previousIntent ?? null,
+      previousProducts: (input.previousProducts ?? []).slice(0, 8),
       profile: input.profile ?? null,
       notFound: false,
     };
   }
   const uid = ctx.viewer.id;
   let conv = input.conversationId ? await ctx.store.getConversation(uid, input.conversationId) : null;
-  if (input.conversationId && !conv) return { conversationId: null, history: [], previousIntent: null, profile: null, notFound: true };
+  if (input.conversationId && !conv) return { conversationId: null, history: [], previousIntent: null, previousProducts: [] as ProductCard[], profile: null, notFound: true };
   conv ??= await ctx.store.createConversation(uid, deriveTitle(input.message));
   const [messages, profile] = await Promise.all([ctx.store.listMessages(uid, conv.id), ctx.store.getProfile(uid)]);
   return {
     conversationId: conv.id,
     history: messages.slice(-HISTORY_TURNS).map((m) => ({ role: m.role, content: m.content })),
     previousIntent: conv.lastIntent,
+    previousProducts: extractRecentProducts(messages),
     profile: { gender: profile.gender, size: profile.size, height_cm: profile.height_cm, weight_kg: profile.weight_kg, styles: profile.styles, default_budget: profile.default_budget, preferred_sources: profile.preferred_sources },
     notFound: false,
   };

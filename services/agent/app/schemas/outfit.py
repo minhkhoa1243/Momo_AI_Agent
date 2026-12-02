@@ -13,6 +13,7 @@ class OutfitItemSpec(BaseModel):
     material: str | None = None
     fit: str | None = None
     style: str | None = None
+    gender: str | None = None
     price: int = 0
     product_id: str | None = None
     wardrobe_id: str | None = None

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 from typing import Any
 from urllib.parse import urlparse
@@ -19,10 +20,14 @@ from app.connectors.normalizers import (
     infer_gender,
     infer_material,
     infer_style,
+    is_suspicious_image_url,
+    normalize_product_images,
 )
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
+
+logger = logging.getLogger(__name__)
 
 
 def _sanitize_public_http_url(url: str) -> str | None:
@@ -46,16 +51,31 @@ def _sanitize_public_http_url(url: str) -> str | None:
     return raw
 
 
-def _infer_source_from_url(url: str) -> ProductSource:
-    host = (urlparse(url).hostname or "").rstrip(".")
+def _infer_source_from_url(url: str, *, grounding_title: str = "", shop_name: str = "") -> ProductSource:
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
     for domain, source in (
         ("shopee.vn", ProductSource.SHOPEE),
+        ("s.shopee.vn", ProductSource.SHOPEE),
+        ("shp.ee", ProductSource.SHOPEE),
         ("lazada.vn", ProductSource.LAZADA),
         ("tiki.vn", ProductSource.TIKI),
+        ("shop-vn.tiktok.com", ProductSource.TIKTOK_SHOP),
+        ("shop.tiktok.com", ProductSource.TIKTOK_SHOP),
+        ("vt.tiktok.com", ProductSource.TIKTOK_SHOP),
         ("tiktok.com", ProductSource.TIKTOK_SHOP),
     ):
         if host == domain or host.endswith(f".{domain}"):
             return source
+    if host == "vertexaisearch.cloud.google.com":
+        hint = normalize_vi(f"{grounding_title} {shop_name}")
+        if "shopee" in hint:
+            return ProductSource.SHOPEE
+        if "tiktok" in hint:
+            return ProductSource.TIKTOK_SHOP
+        if "lazada" in hint:
+            return ProductSource.LAZADA
+        if "tiki" in hint:
+            return ProductSource.TIKI
     return ProductSource.LOCAL_BRAND
 
 
@@ -129,12 +149,13 @@ def _extract_grounding_chunks(response: Any) -> list[tuple[str, str]]:
     return chunks
 
 
-def _match_grounding_url(title: str, shop: str, chunks: list[tuple[str, str]]) -> str | None:
-    """Fallback to a verified grounding URL when an item's URL is missing or invalid."""
+def _match_grounding_chunk(title: str, shop: str, chunks: list[tuple[str, str]]) -> tuple[str | None, str]:
+    """Fallback to a verified grounding (url, title) when an item's URL is missing or invalid."""
     if not chunks:
-        return None
+        return None, ""
     title_tokens = set(re.findall(r"[a-z0-9]{3,}", normalize_vi(f"{title} {shop}")))
     best_url: str | None = None
+    best_title = ""
     best_score = 0
     for uri, chunk_title in chunks:
         safe_uri = _sanitize_public_http_url(uri)
@@ -145,7 +166,12 @@ def _match_grounding_url(title: str, shop: str, chunks: list[tuple[str, str]]) -
         if overlap > best_score:
             best_score = overlap
             best_url = safe_uri
-    return best_url
+            best_title = chunk_title
+    return best_url, best_title
+
+
+def _match_grounding_url(title: str, shop: str, chunks: list[tuple[str, str]]) -> str | None:
+    return _match_grounding_chunk(title, shop, chunks)[0]
 
 
 class _WebSearchItem(BaseModel):
@@ -256,7 +282,7 @@ class GeminiWebSearchConnector(BaseConnector):
             '- "brand": brand name\n'
             '- "shop_name": store/website name\n'
             '- "url": exact real product page URL from your search results\n'
-            '- "image_url": direct HTTPS product image URL if found in search results, else null\n'
+            '- "image_url": null (ONLY set if an exact direct HTTPS product image URL appeared verbatim in search results; NEVER guess or fabricate an image URL)\n'
             '- "category": one of tops, bottoms, outerwear, dresses, shoes, bags, accessories\n'
             '- "color": primary color\n'
             '- "gender": male, female, or unisex\n'
@@ -271,10 +297,10 @@ class GeminiWebSearchConnector(BaseConnector):
         from google.genai import types
 
         client = self._get_client()
+        # Gemini API rejects combining `tools=[GoogleSearch()]` with `response_mime_type="application/json"`
+        # (HTTP 400 INVALID_ARGUMENT). Request grounded JSON in text, then structure via pass-2 only if needed.
         config = types.GenerateContentConfig(
             tools=[types.Tool(google_search=types.GoogleSearch())],
-            response_mime_type="application/json",
-            response_schema=_WebSearchResponse,
             temperature=0.2,
         )
         try:
@@ -294,6 +320,29 @@ class GeminiWebSearchConnector(BaseConnector):
                 self._model = "gemini-3.5-flash-lite"
                 return resp
             raise
+
+    def _structure_grounded_text(self, raw_text: str, grounding_chunks: list[tuple[str, str]]) -> Any:
+        """Pass-2 fallback (no tools): convert markdown/prose search results into strict JSON schema."""
+        from google.genai import types
+
+        client = self._get_client()
+        sources_block = "\n".join(f"- {title}: {uri}" for uri, title in grounding_chunks[:12])
+        prompt = (
+            "Convert the grounded fashion search findings below into the requested JSON schema.\n"
+            "Only include real products mentioned in the findings. Never invent prices or URLs.\n\n"
+            f"FINDINGS:\n{raw_text[:6000]}\n\n"
+            f"VERIFIED GROUNDING SOURCES:\n{sources_block or 'None'}"
+        )
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=_WebSearchResponse,
+            temperature=0.0,
+        )
+        return client.models.generate_content(
+            model=self._model,
+            contents=prompt,
+            config=config,
+        )
 
     def _normalize_response(
         self,
@@ -358,13 +407,14 @@ class GeminiWebSearchConnector(BaseConnector):
 
             raw_url = str(item.get("url") or "").strip()
             safe_url = _sanitize_public_http_url(raw_url)
+            matched_chunk_title = ""
             if not safe_url:
-                safe_url = _match_grounding_url(title, shop_name, grounding_chunks)
+                safe_url, matched_chunk_title = _match_grounding_chunk(title, shop_name, grounding_chunks)
             if not safe_url or safe_url in seen_urls:
                 continue
             seen_urls.add(safe_url)
 
-            source = _infer_source_from_url(safe_url)
+            source = _infer_source_from_url(safe_url, grounding_title=matched_chunk_title, shop_name=shop_name)
             if intent.include_sources and source not in intent.include_sources:
                 continue
             if intent.exclude_sources and source in intent.exclude_sources:
@@ -372,8 +422,8 @@ class GeminiWebSearchConnector(BaseConnector):
 
             images: list[str] = []
             safe_img = _sanitize_public_http_url(str(item.get("image_url") or "").strip())
-            if safe_img:
-                images.append(safe_img)
+            if safe_img and not is_suspicious_image_url(safe_img):
+                images = normalize_product_images([safe_img])
 
             ext_id = "gweb-" + hashlib.sha1(f"{safe_url}:{title}".encode()).hexdigest()[:12]
             color = infer_color(title, fallback=str(item.get("color") or "").strip() or None)
@@ -423,6 +473,8 @@ class GeminiWebSearchConnector(BaseConnector):
         except TimeoutError:
             raise
         except Exception as exc:
+            self.last_error = str(exc)[:240]
+            logger.warning("GeminiWebSearchConnector failed: %s", self.last_error)
             status = getattr(exc, "code", None)
             raise RuntimeError(
                 f"Google Search request failed (HTTP {status})"
@@ -430,4 +482,93 @@ class GeminiWebSearchConnector(BaseConnector):
                 else "Google Search request failed"
             ) from None
 
-        return self._normalize_response(response, intent=intent, limit=limit)
+        products = self._normalize_response(response, intent=intent, limit=limit)
+        if not products:
+            raw_text = str(getattr(response, "text", "") or "").strip()
+            chunks = _extract_grounding_chunks(response)
+            if raw_text and _extract_json_array_or_object(raw_text) is None:
+                try:
+                    structured_resp = await asyncio.wait_for(
+                        asyncio.to_thread(self._structure_grounded_text, raw_text, chunks),
+                        timeout=min(self.timeout_seconds, 5.0),
+                    )
+                    # Reuse original grounding chunks when normalizing pass-2 structured output
+                    if not _extract_grounding_chunks(structured_resp) and chunks:
+                        orig_cands = getattr(response, "candidates", None)
+                        if orig_cands:
+                            structured_resp = type(
+                                "_MergedResp",
+                                (),
+                                {
+                                    "parsed": getattr(structured_resp, "parsed", None),
+                                    "text": getattr(structured_resp, "text", ""),
+                                    "candidates": orig_cands,
+                                },
+                            )()
+                    products = self._normalize_response(structured_resp, intent=intent, limit=limit)
+                except Exception as exc:
+                    logger.debug("GeminiWebSearchConnector pass-2 structuring skipped: %s", exc)
+        if products and self._api_key:
+            hydrated = await asyncio.gather(*(verify_or_hydrate_product_image(p) for p in products[:6]))
+            products = [*hydrated, *products[6:]]
+        return products
+
+
+async def verify_or_hydrate_product_image(product: Product, *, timeout: float = 2.0) -> Product:
+    """
+    Verify LLM-supplied image URLs actually return a real image (preventing hallucinated/404 pictures)
+    and best-effort hydrate public OpenGraph `og:image` from verified product URLs (zero anti-bot bypass).
+    """
+    import httpx
+    from bs4 import BeautifulSoup
+
+    host = (urlparse(product.url).hostname or "").lower().rstrip(".")
+    if host.endswith((".test", ".example", ".invalid")):
+        return product
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; MoMoFashionBot/1.0)",
+        "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
+    }
+    valid_imgs: list[str] = []
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
+        for img in product.images[:2]:
+            if is_suspicious_image_url(img):
+                continue
+            img_host = (urlparse(img).hostname or "").lower().rstrip(".")
+            if img_host.endswith((".test", ".example", ".invalid")):
+                valid_imgs.append(img)
+                continue
+            try:
+                resp = await client.head(img)
+                if resp.status_code == 405:
+                    resp = await client.get(img, headers={**headers, "Range": "bytes=0-1023"})
+                ct = (resp.headers.get("content-type") or "").lower()
+                cl_raw = resp.headers.get("content-length")
+                cl = int(cl_raw) if cl_raw and cl_raw.isdigit() else None
+                if resp.status_code in (200, 206) and ct.startswith("image/") and "svg" not in ct:
+                    if cl is None or cl >= 1500:
+                        valid_imgs.append(img)
+                        break
+            except Exception:
+                continue
+
+        if valid_imgs:
+            return product.model_copy(update={"images": normalize_product_images(valid_imgs)})
+
+        # Strip unverified/broken LLM-guessed image and try public og:image from verified PDP URL
+        parsed = urlparse(product.url)
+        if not host or host == "vertexaisearch.cloud.google.com" or "/search" in parsed.path:
+            return product.model_copy(update={"images": []})
+        try:
+            resp = await client.get(product.url, headers={"User-Agent": headers["User-Agent"], "Accept": "text/html"})
+            if resp.status_code == 200 and len(resp.content) <= 512_000:
+                soup = BeautifulSoup(resp.text[:80_000], "html.parser")
+                for prop in ("og:image", "twitter:image"):
+                    tag = soup.find("meta", attrs={"property": prop}) or soup.find("meta", attrs={"name": prop})
+                    og = _sanitize_public_http_url(str(tag.get("content") or "")) if tag else None
+                    if og and not is_suspicious_image_url(og):
+                        return product.model_copy(update={"images": normalize_product_images([og])})
+        except Exception:
+            pass
+    return product.model_copy(update={"images": []})

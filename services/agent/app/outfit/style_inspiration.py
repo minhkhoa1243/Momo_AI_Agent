@@ -233,6 +233,20 @@ _CURATED_ARCHETYPES: list[tuple[tuple[str, ...], str, str, dict[str, tuple[str, 
         },
     ),
     (
+        ("casual", "weekend", "daily", "di choi", "dao pho", "hang ngay"),
+        "Set đồ đi chơi năng động, thoải mái và dễ phối hàng ngày.",
+        "Relaxed everyday casual look with easy, versatile proportions.",
+        {
+            "tops": ("áo thun", "casual", "white"),
+            "outerwear": ("áo khoác", "casual", "beige"),
+            "bottoms": ("quần jean", "casual", "blue"),
+            "dresses": ("đầm midi", "casual", "beige"),
+            "shoes": ("giày sneaker", "casual", "white"),
+            "bags": ("túi tote", "casual", "black"),
+            "accessories": ("mũ lưỡi trai", "casual", "black"),
+        },
+    ),
+    (
         ("the thao", "di tap", "gym", "chay bo", "sport", "athleisure"),
         "Set đồ thể thao co giãn, thấm hút mồ hôi tốt khi vận động.",
         "Performance athleisure outfit built for movement and comfort.",
@@ -446,7 +460,8 @@ class StyleInspiration:
         if not query or not categories:
             return StyleRecommendation()
 
-        # Fast-lane for interactive Style Studio Shuffle: <1ms curated archetype or single <400ms Gemini Flash plan
+        # Fast-lane for interactive Style Studio Shuffle: check <1ms curated archetype FIRST,
+        # only calling Gemini Flash for novel/custom free-text style prompts!
         if req.fast_mode:
             cache_key = (
                 f"{normalize_vi(req.style_query or '')}|{req.gender}|{req.locale}|{','.join(sorted(categories))}"
@@ -454,7 +469,7 @@ class StyleInspiration:
             if cache_key in self._fast_cache:
                 self._fast_cache.move_to_end(cache_key)
                 return self._fast_cache[cache_key]
-            fast_rec = await self._fast_gemini_plan(req, categories) or self._match_curated_archetype(req, categories)
+            fast_rec = self._match_curated_archetype(req, categories) or await self._fast_gemini_plan(req, categories)
             if fast_rec is not None:
                 self._fast_cache[cache_key] = fast_rec
                 if len(self._fast_cache) > 128:

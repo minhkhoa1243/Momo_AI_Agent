@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import sqlite3
+import time
 import unicodedata
 import uuid
 from abc import ABC, abstractmethod
@@ -730,6 +731,8 @@ class SupabaseCatalogRepo(CatalogRepository):
         from supabase import create_client
 
         self._client = create_client(url, service_role_key)
+        self._category_cache: dict[str, tuple[float, list[Product]]] = {}
+        self._category_cache_ttl_s = 60.0
 
     @staticmethod
     def _parse_vector(raw: Any) -> list[float] | None:
@@ -751,6 +754,8 @@ class SupabaseCatalogRepo(CatalogRepository):
 
     @staticmethod
     def _dict_to_product(row: dict[str, Any]) -> Product:
+        from app.connectors.normalizers import normalize_product_images
+
         fetched_raw = row.get("fetched_at")
         fetched_at = (
             datetime.fromisoformat(fetched_raw.replace("Z", "+00:00"))
@@ -776,7 +781,7 @@ class SupabaseCatalogRepo(CatalogRepository):
             shop_badge=row.get("shop_badge"),
             url=row["url"],
             affiliate_url=row.get("affiliate_url"),
-            images=row.get("images") or [],
+            images=normalize_product_images(row.get("images") or []),
             image_embedding=SupabaseCatalogRepo._parse_vector(row.get("image_embedding")),
             fetched_at=fetched_at,
         )
@@ -813,7 +818,11 @@ class SupabaseCatalogRepo(CatalogRepository):
                     written += len(chunk)
             return written
 
-        return await asyncio.to_thread(_write)
+        result = await asyncio.to_thread(_write)
+        cache = getattr(self, "_category_cache", None)
+        if cache is not None:
+            cache.clear()
+        return result
 
     async def search_products(
         self,
@@ -849,6 +858,10 @@ class SupabaseCatalogRepo(CatalogRepository):
         norm_excl_subcats = [s.strip().lower() for s in (exclude_subcategories or []) if s and s.strip()] or None
 
         def _passes_local_facets(prod: Product) -> bool:
+            if prod.price <= 0 or (prod.currency or "VND").upper() != "VND":
+                return False
+            if not prod.images or all("placehold.co" in str(u).lower() for u in prod.images):
+                return False
             attrs = prod.attributes or {}
             if gender in ("male", "female"):
                 pg = str(attrs.get("gender") or "unisex").lower()
@@ -887,8 +900,72 @@ class SupabaseCatalogRepo(CatalogRepository):
                 q = q.gte("price", price_min)
             if price_max is not None:
                 q = q.lte("price", price_max)
-            fetch_cap = limit if exact_brand or category else max(limit, 250)
+            fetch_cap = max(limit, 250)
             return q.order("sold_count", desc=True).limit(fetch_cap).execute()
+
+        # Fast-path for interactive Style Studio slot browses (generic category + facet filters,
+        # no free-text query or embedding): serve from 60s per-category in-memory snapshot (<2ms warm!)
+        if require_studio_ready and category and not query_text and query_embedding is None and not brand_value:
+            cat_key = category.lower()
+            now_m = time.monotonic()
+            cat_cache = self.__dict__.setdefault("_category_cache", {})
+            cat_ttl = getattr(self, "_category_cache_ttl_s", 60.0)
+            cached_entry = cat_cache.get(cat_key)
+            if cached_entry is not None and (now_m - cached_entry[0]) < cat_ttl:
+                cat_pool = cached_entry[1]
+            else:
+
+                def _fetch_category_pool():
+                    return (
+                        self._client.table("products")
+                        .select(
+                            "id,source,external_id,title,brand,category,attributes,price,original_price,"
+                            "currency,rating,rating_count,sold_count,shop_name,shop_badge,url,affiliate_url,"
+                            "images,fetched_at"
+                        )
+                        .eq("category", cat_key)
+                        .order("sold_count", desc=True)
+                        .limit(250)
+                        .execute()
+                    )
+
+                try:
+                    res = await asyncio.to_thread(_fetch_category_pool)
+                    cat_pool = [self._dict_to_product(row) for row in (res.data or [])]
+                    cat_cache[cat_key] = (now_m, cat_pool)
+                except Exception as exc:
+                    logger.warning("Fast category snapshot failed (%s); falling back to RPC", exc)
+                    cat_pool = []
+
+            if cat_pool:
+                src_allow = set(sources) if sources else None
+                src_block = set(exclude_sources) if exclude_sources else None
+                matched: list[Product] = []
+                for prod in cat_pool:
+                    if src_allow and prod.source not in src_allow:
+                        continue
+                    if src_block and prod.source in src_block:
+                        continue
+                    if price_min is not None and prod.price < price_min:
+                        continue
+                    if price_max is not None and prod.price > price_max:
+                        continue
+                    if not _passes_local_facets(prod):
+                        continue
+                    matched.append(prod)
+                # Prioritize verified v4 cutouts + matching style so Style Studio Shuffle renders cleanly & fast!
+                req_style = style.lower() if style else None
+                matched.sort(
+                    key=lambda p: (
+                        0
+                        if isinstance((p.attributes or {}).get("cutout_url"), str)
+                        and "/product-cutouts/v4-" in str((p.attributes or {}).get("cutout_url"))
+                        else 1,
+                        0 if (req_style and str((p.attributes or {}).get("style") or "").lower() == req_style) else 1,
+                        -(p.sold_count or 0),
+                    )
+                )
+                return matched[:limit]
 
         exact_items = []
         if brand_value:
@@ -898,6 +975,7 @@ class SupabaseCatalogRepo(CatalogRepository):
             except Exception as exc:
                 logger.info("Exact catalog brand lookup unavailable (%s)", type(exc).__name__)
 
+        rpc_match_count = min(200, max(limit * 2, 160)) if category else limit
         base_rpc_params: dict[str, Any] = {
             "query_text": query_text,
             "query_embedding": query_embedding,
@@ -905,7 +983,7 @@ class SupabaseCatalogRepo(CatalogRepository):
             "filter_sources": [s.value for s in sources] if sources else None,
             "price_min": price_min,
             "price_max": price_max,
-            "match_count": limit,
+            "match_count": rpc_match_count,
         }
         has_extended_facets = any((gender, norm_occasions, climate, style, norm_excl_subcats, require_studio_ready))
 
@@ -954,16 +1032,22 @@ class SupabaseCatalogRepo(CatalogRepository):
                 fallback_items = []
 
             if fallback_items:
-                if not category and cleaned_terms:
-                    norm_tokens = [tok for term in cleaned_terms for tok in normalize_vi(term).split() if len(tok) >= 2]
-                    if norm_tokens:
-                        fallback_items = [
-                            p
-                            for p in fallback_items
-                            if any(
-                                tok in normalize_vi(f"{p.title} {p.brand or ''} {p.category}") for tok in norm_tokens
-                            )
-                        ]
+                norm_tokens = [tok for term in cleaned_terms for tok in normalize_vi(term).split() if len(tok) >= 2]
+                if not category and norm_tokens:
+                    fallback_items = [
+                        p
+                        for p in fallback_items
+                        if any(
+                            tok in normalize_vi(f"{p.title} {p.brand or ''} {p.category}") for tok in norm_tokens
+                        )
+                    ]
+                elif category and norm_tokens:
+                    # Rank lexical/token matches ahead of arbitrary sold_count=0 rows so RankingEngine sees all hits!
+                    def _lex_hits(prod: Product) -> int:
+                        blob = normalize_vi(f"{prod.title} {prod.brand or ''} {prod.attributes.get('color') or ''}")
+                        return sum(1 for tok in norm_tokens if tok in blob or (tok.endswith("s") and tok[:-1] in blob))
+
+                    fallback_items.sort(key=lambda p: (-_lex_hits(p), -(p.sold_count or 0)))
                 seen = {p.id for p in items}
                 for p in fallback_items:
                     if p.id not in seen:
@@ -977,7 +1061,7 @@ class SupabaseCatalogRepo(CatalogRepository):
         if exclude_sources:
             excluded = set(exclude_sources)
             items = [p for p in items if p.source not in excluded]
-        return items[:limit]
+        return items[: max(limit, 160) if category and not require_studio_ready else limit]
 
     async def find_brand(self, name: str) -> str | None:
         value = _brand_filter_value(name.strip())
@@ -1216,6 +1300,9 @@ class SupabaseCatalogRepo(CatalogRepository):
             return self._client.table("products").update(patch).eq("id", product_id).execute()
 
         await asyncio.to_thread(_update)
+        cache = getattr(self, "_category_cache", None)
+        if cache is not None:
+            cache.pop((category or existing.category).lower(), None)
         return existing.model_copy(update=patch)
 
 

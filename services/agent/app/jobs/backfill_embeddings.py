@@ -68,10 +68,27 @@ async def backfill_supabase_embeddings(
         batch_ok = 0
         consecutive_failures = 0
 
+        from app.connectors.context_enrichment import build_contextual_embedding_text
+        from app.schemas.product import Product, ProductSource
+
         for row in rows:
             attrs = row.get("attributes") or {}
-            attr_bits = " ".join(str(v) for v in attrs.values() if v and not isinstance(v, (list, dict)))
-            text = f"{row['title']} {row.get('brand') or ''} {row['category']} {attr_bits}".strip()
+            try:
+                prod = Product(
+                    id=row["id"],
+                    source=ProductSource(row.get("source") or "local_brand"),
+                    external_id=str(row.get("external_id") or row["id"]),
+                    title=row["title"],
+                    brand=row.get("brand"),
+                    category=row["category"],
+                    attributes=attrs,
+                    price=int(row.get("price") or 100000),
+                    url=row.get("url") or "https://example.invalid",
+                )
+                text = build_contextual_embedding_text(prod)
+            except Exception:
+                attr_bits = " ".join(str(v) for v in attrs.values() if v and not isinstance(v, (list, dict)))
+                text = f"{row['title']} {row.get('brand') or ''} {row['category']} {attr_bits}".strip()
             vec = await llm.embed_text(text)
             if vec is None:
                 consecutive_failures += 1

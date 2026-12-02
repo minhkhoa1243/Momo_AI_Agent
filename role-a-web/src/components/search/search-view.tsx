@@ -162,6 +162,26 @@ export function SearchView() {
             <div>
               <h1 className="text-2xl font-bold leading-snug">{t("title")}</h1>
               {query && <p className="text-sm text-muted-foreground">{t("results", { total, query })}</p>}
+              {query && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                  <a
+                    href={`https://shopee.vn/search?keyword=${encodeURIComponent(query)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full bg-orange-500/12 px-2.5 py-1 font-medium text-orange-700 transition hover:bg-orange-500/20 dark:text-orange-300"
+                  >
+                    Shopee ↗
+                  </a>
+                  <a
+                    href={`https://www.tiktok.com/search?q=${encodeURIComponent(`${query} tiktok shop`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full bg-neutral-900/10 px-2.5 py-1 font-medium text-neutral-800 transition hover:bg-neutral-900/20 dark:bg-neutral-100/12 dark:text-neutral-200"
+                  >
+                    TikTok Shop ↗
+                  </a>
+                </div>
+              )}
             </div>
             <label className="flex items-center gap-2 text-sm">
               {t("sort")}

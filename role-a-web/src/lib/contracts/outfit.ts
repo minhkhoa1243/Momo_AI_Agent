@@ -50,6 +50,10 @@ export interface ProductCutoutResponse {
   quality?: string | null;
 }
 
+export interface ProductCutoutBatchResponse {
+  results: ProductCutoutResponse[];
+}
+
 export interface ComboItem {
   slot: Category;
   locked: boolean;
@@ -142,6 +146,7 @@ export const STUDIO_JOB_ID = /^[a-f0-9]{32}$/;
 export type OutfitEndpoint =
   | { name: "decompose"; method: "POST"; path: "/v1/outfit/decompose" }
   | { name: "product_cutout"; method: "POST"; path: "/v1/outfit/product-cutout" }
+  | { name: "product_cutout_batch"; method: "POST"; path: "/v1/outfit/product-cutout/batch" }
   | { name: "studio_ai"; method: "POST"; path: "/v1/outfit/studio-ai" }
   | { name: "studio_ai_status"; method: "GET"; path: string }
   | { name: "compose"; method: "POST"; path: "/v1/outfit/compose" }
@@ -156,6 +161,7 @@ export function resolveOutfitEndpoint(slug: string[], method: string): OutfitEnd
   const key = slug.join("/");
   if (method === "POST" && key === "decompose") return { name: "decompose", method, path: "/v1/outfit/decompose" };
   if (method === "POST" && key === "product-cutout") return { name: "product_cutout", method, path: "/v1/outfit/product-cutout" };
+  if (method === "POST" && key === "product-cutout/batch") return { name: "product_cutout_batch", method, path: "/v1/outfit/product-cutout/batch" };
   if (method === "POST" && key === "studio-ai") return { name: "studio_ai", method, path: "/v1/outfit/studio-ai" };
   if (method === "GET" && slug.length === 2 && slug[0] === "studio-ai" && STUDIO_JOB_ID.test(slug[1]))
     return { name: "studio_ai_status", method, path: `/v1/outfit/studio-ai/${slug[1]}` };

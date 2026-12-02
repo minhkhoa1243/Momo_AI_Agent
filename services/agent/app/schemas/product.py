@@ -133,6 +133,10 @@ class SearchRequest(BaseModel):
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=50)
     locale: str = Field(default="vi", pattern="^(vi|en)$")
+    fast_mode: bool = Field(
+        default=False,
+        description="Set True from interactive Style Studio slot rotate/search for fast catalog-only lookup",
+    )
 
 
 class SearchResponse(BaseModel):

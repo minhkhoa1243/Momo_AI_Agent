@@ -5,7 +5,14 @@ import re
 from datetime import UTC, datetime
 
 from app.connectors.context_enrichment import check_context_compatibility, infer_subcategory
-from app.connectors.normalizers import classify_fashion_title, has_shorts_phrase
+from app.connectors.gemini_db import is_unrequested_intimate_or_swim
+from app.connectors.normalizers import (
+    classify_fashion_title,
+    has_shorts_phrase,
+    infer_color,
+    normalize_color,
+    normalize_product_images,
+)
 from app.providers.database import normalize_vi
 from app.schemas.intent import ChipType, ParsedIntent
 from app.schemas.product import Product, ProductCard
@@ -30,25 +37,54 @@ def cover_product_sources(cards: list[ProductCard], limit: int) -> list[ProductC
     return [*first, *remaining][:limit]
 
 
-# Color keyword synonyms so Vietnamese product titles match canonical English colors (B + C)
+# Color keyword synonyms so Vietnamese product titles match canonical English colors (B + C).
+# Never include bare diacritic-colliding ASCII tokens ('do' = đồ/độ, 'den' = đến/đèn, 'be' = bé);
+# diacritic-aware `infer_color()` already extracts đỏ/đen/be accurately from product titles!
 COLOR_SYNONYMS: dict[str, tuple[str, ...]] = {
     "olive": ("reu", "olive", "xanh reu"),
-    "black": ("den", "black"),
+    "black": ("mau den", "black"),
     "white": ("trang", "white"),
-    "beige": ("be", "kem", "beige", "cream"),
+    "beige": ("mau be", "kem", "beige", "cream"),
     "cream": ("kem", "cream", "ivory", "beige"),
     "grey": ("xam", "ghi", "grey", "gray"),
     "gray": ("xam", "ghi", "grey", "gray"),
     "brown": ("nau", "brown"),
     "navy": ("navy", "xanh than"),
     "denim": ("denim", "xanh denim", "jean", "jeans"),
-    "blue": ("xanh", "blue", "denim"),
+    "blue": ("xanh duong", "xanh lam", "blue", "denim"),
     "green": ("xanh la", "green", "mint"),
-    "red": ("do", "red"),
+    "red": ("mau do", "red"),
     "pink": ("hong", "pink"),
     "yellow": ("vang", "yellow"),
     "orange": ("cam", "orange"),
     "purple": ("tim", "purple"),
+}
+
+_CHILDRENSWEAR_RE = re.compile(
+    r"\b(?:tre em|tre nho|be gai|be trai|cho be|quan ao be|so sinh|thieu nhi|hoc sinh tieu hoc|"
+    r"baby|babies|toddler[s]?|kid[s]?|child(?:ren)?|infant[s]?|junior[s]?|youth|grade school|"
+    r"little (?:boys?|girls?)|boys|girls)\b"
+)
+
+
+def is_unrequested_childrenswear(title: str, query: str) -> bool:
+    """Reject kids'/baby apparel & footwear unless the user explicitly asked for children's items."""
+    q_norm = _pad_tokens(query)
+    if _CHILDRENSWEAR_RE.search(q_norm):
+        return False
+    t_norm = _pad_tokens(title)
+    return bool(_CHILDRENSWEAR_RE.search(t_norm))
+
+_COMPATIBLE_COLORS: dict[str, frozenset[str]] = {
+    "blue": frozenset({"blue", "navy", "denim"}),
+    "navy": frozenset({"navy", "blue"}),
+    "denim": frozenset({"denim", "blue", "navy"}),
+    "grey": frozenset({"grey", "gray"}),
+    "gray": frozenset({"grey", "gray"}),
+    "beige": frozenset({"beige", "cream"}),
+    "cream": frozenset({"cream", "beige", "white"}),
+    "olive": frozenset({"olive", "green"}),
+    "green": frozenset({"green", "olive"}),
 }
 
 
@@ -68,6 +104,9 @@ SUBTYPE_TOKENS = {
     "cargo",
     "chan vay",
     "quan tay",
+    "quan au",
+    "trouser",
+    "trousers",
     "midi",
     "sneaker",
     "sneakers",
@@ -85,6 +124,7 @@ SUBTYPE_TOKENS = {
 }
 
 _SNEAKER_TERMS = ("sneaker", "sneakers", "trainer", "trainers", "giay the thao")
+_TROUSER_TERMS = ("quan tay", "quan au", "trouser", "trousers", "kaki", "chino", "quan dai", "quan roi")
 _SUBTYPE_EQUIV: dict[str, tuple[str, ...]] = {
     "jean": ("jean", "jeans", "denim"),
     "jeans": ("jean", "jeans", "denim"),
@@ -97,7 +137,10 @@ _SUBTYPE_EQUIV: dict[str, tuple[str, ...]] = {
     "balo": ("balo", "backpack"),
     "kinh": ("kinh", "sunglass", "sunglasses", "eyewear"),
     "that lung": ("that lung", "day lung", "belt"),
-    "quan tay": ("quan tay", "quan au", "trouser", "trousers"),
+    "quan tay": _TROUSER_TERMS,
+    "quan au": _TROUSER_TERMS,
+    "trouser": _TROUSER_TERMS,
+    "trousers": _TROUSER_TERMS,
     "chan vay": ("chan vay", "skirt"),
 }
 
@@ -128,8 +171,6 @@ _CATEGORY_GENERIC_TOKENS: frozenset[str] = frozenset(
         "top",
         "tops",
         "pants",
-        "trouser",
-        "trousers",
         "shoe",
         "shoes",
         "dress",
@@ -159,6 +200,36 @@ _CATEGORY_GENERIC_TOKENS: frozenset[str] = frozenset(
         "budget",
         "beautiful",
         "pretty",
+        "match",
+        "matching",
+        "your",
+        "saved",
+        "style",
+        "styles",
+        "ngay",
+        "hang",
+        "outfit",
+        "outfits",
+        "make",
+        "create",
+        "build",
+        "phoi",
+        "mix",
+        "mon",
+        "nay",
+        "this",
+        "that",
+        "to",
+        "or",
+        "with",
+        "for",
+        "my",
+        "san",
+        "pham",
+        "cho",
+        "toi",
+        "ban",
+        "giup",
     }
 )
 
@@ -257,11 +328,13 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
 
     # Hard excluded-color gate (e.g. 'không phải màu đen')
     if intent.exclude_colors:
-        prod_color = str(product.attributes.get("color") or "").lower()
+        prod_color = normalize_color(str(product.attributes.get("color") or "")) or infer_color(product.title)
         color_blob = padded_blob.replace(" thoi trang ", " ")
         for ex_col in intent.exclude_colors:
-            ex_syns = COLOR_SYNONYMS.get(ex_col, (ex_col,))
-            if prod_color in ex_syns or any(f" {s} " in color_blob for s in ex_syns):
+            ex_norm = normalize_color(ex_col) or ex_col.lower()
+            ex_syns = COLOR_SYNONYMS.get(ex_norm, (ex_norm,))
+            ex_compat = _COMPATIBLE_COLORS.get(ex_norm, frozenset({ex_norm}))
+            if (prod_color and prod_color in ex_compat) or any(f" {s} " in color_blob for s in ex_syns):
                 return 0.0
 
     # Hard subtype gate (whole-word boundaries so "mu" never matches "muon"/"mua")
@@ -271,6 +344,16 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     if has_shorts_phrase(query) and not has_shorts_phrase(product.title):
         return 0.0
     padded_query = _pad_tokens(query)
+    if (
+        product.category == "bottoms"
+        and not has_shorts_phrase(query)
+        and (has_shorts_phrase(product.title) or bool(re.search(r"\bshort\s+jeans?\b|\bjorts?\b", _pad_tokens(product.title))))
+        and any(
+            k in padded_query
+            for k in (" straight ", " slim ", " wide ", " tailored ", " trouser ", " trousers ", " quan tay ", " quan au ", " quan dai ", " jeans ", " jean ")
+        )
+    ):
+        return 0.0
     if product.category == "shoes" and (intent.category == "shoes" or " samba " in padded_query):
         padded_title = _pad_tokens(product.title)
         if " samba " in padded_query and " samba " not in padded_title:
@@ -324,8 +407,12 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
             )
             ratio = matched / len(specific_tokens)
             score += 0.45 * ratio
-            # Penalize heavily if zero specific item tokens match — UNLESS vector search found a strong semantic match
-            if matched == 0 and not (product.semantic_score is not None and product.semantic_score >= 0.45):
+            # Penalize heavily if zero specific item tokens match — UNLESS a required subtype or strong vector match passed
+            if (
+                matched == 0
+                and not required_subtypes
+                and not (product.semantic_score is not None and product.semantic_score >= 0.45)
+            ):
                 score *= 0.4
         else:
             score += 0.30
@@ -346,13 +433,35 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
             score += 0.04
 
     if intent.color:
-        syns = COLOR_SYNONYMS.get(intent.color, (intent.color,))
-        prod_color = str(product.attributes.get("color") or "").lower()
+        req_color = normalize_color(intent.color) or intent.color.lower()
+        syns = COLOR_SYNONYMS.get(req_color, (req_color,))
+        allowed = _COMPATIBLE_COLORS.get(req_color, frozenset({req_color}))
+        title_color = infer_color(product.title)
+        attr_color = normalize_color(str(product.attributes.get("color") or ""))
         color_blob = padded_blob.replace(" thoi trang ", " ")
-        if prod_color in syns or any(f" {s} " in color_blob for s in syns):
-            score += 0.10
+        is_uncolored_blue_denim = (
+            req_color == "blue"
+            and title_color is None
+            and product.category == "bottoms"
+            and any(tok in _pad_tokens(product.title) for tok in (" jean ", " jeans ", " denim "))
+        )
+        explicit_conflict = title_color is not None and title_color not in allowed
+        color_matches = (
+            not explicit_conflict
+            and (
+                (title_color in allowed if title_color else False)
+                or (attr_color in allowed if attr_color else False)
+                or any(f" {s} " in color_blob for s in syns)
+            )
+        )
+        if color_matches:
+            score += 0.14
+        elif is_uncolored_blue_denim:
+            score += 0.04
         else:
-            score -= 0.08
+            # Strict color match on pass 1 so wrong-colored items never masquerade as exact matches;
+            # if 0 items match that color, orchestrator's Relaxation Step 1 cleanly drops color and notifies the user.
+            return 0.0
 
     if intent.material and normalize_vi(intent.material) in full_blob:
         score += 0.06
@@ -397,6 +506,8 @@ class RankingEngine:
         dropped = {
             "invalid_price": 0,
             "title_category_mismatch": 0,
+            "unrequested_intimate": 0,
+            "unrequested_childrenswear": 0,
             "source_filter": 0,
             "price_out_of_range": 0,
             "below_relevance_threshold": 0,
@@ -405,6 +516,12 @@ class RankingEngine:
             # Recheck old indexed/cached rows as well as new connector results.
             if p.price <= 0 or p.currency.upper() != "VND":
                 dropped["invalid_price"] += 1
+                continue
+            if is_unrequested_intimate_or_swim(p.title, intent.raw_query):
+                dropped["unrequested_intimate"] += 1
+                continue
+            if is_unrequested_childrenswear(p.title, intent.raw_query):
+                dropped["unrequested_childrenswear"] += 1
                 continue
             if classify_fashion_title(p.title) != p.category:
                 dropped["title_category_mismatch"] += 1
@@ -472,8 +589,14 @@ class RankingEngine:
             bayesian_rating = ((BAYESIAN_C * prior_m) + (rating_val * n)) / (BAYESIAN_C + n)
             s_rating = max(0.0, min(1.0, (bayesian_rating - 3.5) / 1.5))
 
-            # Log-scaled sold count in [0, 1]
-            s_sold = math.log1p(max(0, p.sold_count)) / log_max_sold if log_max_sold > 0 else 0.0
+            # Log-scaled sold count in [0, 1]; official local brand storefronts don't publish sold_count via
+            # Shopify/Haravan/WooCommerce JSON APIs, so give them a neutral prior when no chip overrides ranking.
+            if p.sold_count > 0 and log_max_sold > 0:
+                s_sold = math.log1p(p.sold_count) / log_max_sold
+            elif p.is_official_shop and ChipType.BEST_SELLING not in intent.chips:
+                s_sold = 0.45
+            else:
+                s_sold = 0.0
 
             # Overview §3.3 core formula: score = R * (w_p * S_price + w_r * S_rating + w_s * S_sold)
             final_score = round(rel * (wp * s_price + wr * s_rating + ws * s_sold), 4)
@@ -499,7 +622,7 @@ class RankingEngine:
                     shop_badge=p.shop_badge,
                     url=p.url,
                     affiliate_url=p.affiliate_url,
-                    images=p.images,
+                    images=normalize_product_images(p.images),
                     attributes=p.attributes,
                     why_recommended=build_why_recommended(p, intent),
                     relevance_score=rel,

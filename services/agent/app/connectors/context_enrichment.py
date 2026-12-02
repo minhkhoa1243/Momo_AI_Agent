@@ -36,11 +36,13 @@ from app.schemas.product import Product
 
 logger = logging.getLogger(__name__)
 
-# Multi-pack / bundle patterns that produce stacked multiple-garment images (like 4 stacked t-shirts!)
+# Multi-pack / bundle / full 2-piece co-ord set patterns that produce stacked or full-outfit images
 _MULTIPACK_RE = re.compile(
     r"\b(?:"
     r"combo\s*[2-9]\d*|"
     r"set\s*[2-9]\d*\s*(?:ao|quan|vay|doi|chiec|cai|mon)|"
+    r"set\s*(?:bo|do|ao\s+quan|quan\s+ao|2\s*mon)|"
+    r"(?:bo\s+vest|bo\s+do|do\s+bo|bo\s+quan\s+ao|bo\s+mac\s+nha|pijama|pyjama)|"
     r"lo\s*[2-9]\d*|"
     r"hop\s*[2-9]\d*|"
     r"pack\s*(?:of\s*)?[2-9]\d*|"

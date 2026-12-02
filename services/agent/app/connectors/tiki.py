@@ -65,7 +65,15 @@ class TikiPublicConnector(BaseConnector):
         async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=True) as client:
             resp = await client.get(self.API_URL, params=params, headers=headers)
             resp.raise_for_status()
-            data = resp.json()
+            content_type = (resp.headers.get("content-type") or "").lower()
+            if "json" not in content_type and resp.text.lstrip().startswith("<"):
+                logger.info("Tiki live API returned HTML gate (%s); using indexed catalog & web search.", content_type)
+                return []
+            try:
+                data = resp.json()
+            except ValueError:
+                logger.info("Tiki live API returned non-JSON payload; skipping live Tiki lookup.")
+                return []
 
         items = data.get("data") or []
         products: list[Product] = []
@@ -81,6 +89,8 @@ class TikiPublicConnector(BaseConnector):
             url_path = raw.get("url_path") or ""
             product_url = f"https://tiki.vn/{url_path.lstrip('/')}" if url_path else f"https://tiki.vn/p{pid}.html"
             thumb = raw.get("thumbnail_url")
+            if isinstance(thumb, str) and "/cache/280x280/" in thumb:
+                thumb = thumb.replace("/cache/280x280/", "/cache/750x750/")
             qty_sold = raw.get("quantity_sold") or {}
             sold_val = int(qty_sold.get("value") or 0) if isinstance(qty_sold, dict) else 0
             badges = raw.get("badges_new") or []

@@ -29,6 +29,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Antigravity · Sửa tìm kiếm chat, ảnh sản phẩm, phối đồ từ chat & Studio v4
+- **Đã làm:** Thêm tìm kiếm Shopee & TikTok Shop không cần affiliate (`marketplace_search.py`), sửa lỗi HTTP 400 của Gemini Google Search Grounding và Tiki HTML gate, nâng cấp cắt nền v4 + tăng tốc Shuffle Style Studio. Khắc phục chất lượng tìm kiếm chat & ảnh sai (siết khớp màu, bỏ từ nhiễu EN/VI, lọc đồ trẻ em/nội y/placehold.co, nâng ảnh Tiki lên 750x750, xác thực `image_url` web/OG, fallback `onError` trên card). Truyền `previous_products` qua chat để phối outfit quanh món vừa tìm (cả `MomoAgentRuntime` và fallback `AgentOrchestrator`) và tự khóa + phối đồ ngay khi bấm nút Phối đồ sang `/studio?seed=1`.
+- **File:** `services/agent/app/connectors/{marketplace_search,gemini_web_search,normalizers,tiki,gemini_db}.py`, `services/agent/app/pipeline/{intent_parser,ranking,outfit_tools,agent_runtime,orchestrator}.py`, `services/agent/app/outfit/{product_cutout,compose,style_inspiration,router}.py`, `services/agent/app/providers/database.py`, `role-a-web/src/{hooks/use-agent-chat.ts,app/api/chat/route.ts,lib/chat-pipeline.ts,lib/agent/http.ts,components/chat/product-card.tsx,components/style-studio/style-studio-view.tsx}`.
+- **Test:** 190 test backend (`pytest`) và `ruff check` đạt; 94 test web (`vitest`) và `eslint` (0 lỗi) đạt; `tsc --noEmit` sạch mọi file sửa (chỉ còn lỗi thiếu `three` ở `MannequinStage.tsx` đã biết); đã kiểm thử thực tế với kho Supabase.
+- **Còn dở / tiếp theo:** Đã commit & push lên `main`; nên chạy `prebake_cutouts.py` để tạo sẵn ảnh cắt nền v4 trên Supabase và chạy `npm install` trong `role-a-web/` nếu cần build cục bộ.
+
 ### 2026-12-02 · Codex · Hợp nhất các bản sửa tìm kiếm
 - **Đã làm** Đưa bốn commit của `fix/restore-official-brand-search` vào bản hợp nhất. Chuyển phần còn thiếu từ `7ff774a` về thông báo ngân sách, lọc màu và đồng bộ Supabase sang pipeline hiện tại.
 - **Test** 174 kiểm thử backend, 93 kiểm thử web và TypeScript đạt. Test Harness dùng cấu hình Ollama ngoại tuyến. ESLint có 12 cảnh báo hiện có. Workflow đồng bộ qua kiểm tra YAML.

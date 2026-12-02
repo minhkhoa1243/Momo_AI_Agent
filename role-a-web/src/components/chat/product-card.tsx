@@ -8,6 +8,7 @@
 import { Shirt } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { buyUrl, type ProductCard as Card } from "@/lib/contracts/product";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import { cn, formatVnd } from "@/lib/utils";
@@ -22,8 +23,10 @@ export function ProductCard({ p, className }: { p: Card; className?: string }) {
   const t = useTranslations("card");
   const ts = useTranslations("sources");
   const router = useRouter();
+  const [imgIdx, setImgIdx] = useState(0);
   const source = ts.has(p.source) ? ts(p.source) : p.source;
-  const image = p.images[0];
+  const images = (p.images ?? []).filter((u) => Boolean(u && !u.includes("placehold.co")));
+  const image = images[imgIdx];
 
   function styleWith() {
     sessionStorage.setItem(STUDIO_SEED_KEY, JSON.stringify(p));
@@ -35,7 +38,14 @@ export function ProductCard({ p, className }: { p: Card; className?: string }) {
       {image ? (
         // Ảnh từ CDN của nhiều sàn khác nhau (+ data URL ở mock) → dùng <img> thay vì next/image để khỏi khai báo từng domain
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={image} alt="" loading="lazy" className="size-14 shrink-0 rounded-xl bg-white/60 object-cover" />
+        <img
+          src={image}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgIdx((i) => i + 1)}
+          className="size-14 shrink-0 rounded-xl bg-white/60 object-cover object-top"
+        />
       ) : (
         <div className="size-14 shrink-0 rounded-xl bg-muted" aria-hidden />
       )}

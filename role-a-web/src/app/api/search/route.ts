@@ -26,6 +26,7 @@ const Body = z.object({
   sort: z.enum(SORTS).default("relevance"),
   cursor: z.string().max(200).nullish(),
   limit: z.number().int().min(1).max(48).default(24),
+  fast_mode: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {

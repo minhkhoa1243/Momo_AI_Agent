@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     enable_gemini_db_connector: bool = True
     enable_gemini_web_search: bool = True
     gemini_web_search_timeout_seconds: float = 8.0
+    enable_non_affiliate_marketplace_search: bool = True
+    marketplace_search_timeout_seconds: float = 8.0
+    google_cse_api_key: str = ""
+    google_cse_cx: str = ""
     enable_agent_runtime: bool = True
     agent_max_steps: int = 4
     agent_timeout_seconds: float = 22.0

@@ -46,13 +46,20 @@ export function inferSubkind(text: string, category: string | null | undefined, 
   return "top";
 }
 
-const MULTIPACK_GARMENT_RE = /\b(?:combo\s*[2-9]\d*|set\s*[2-9]\d*\s*(?:ao|quan|vay|doi|chiec|cai|mon)|lo\s*[2-9]\d*|hop\s*[2-9]\d*|pack\s*(?:of\s*)?[2-9]\d*|mua\s*\d+\s*tang\s*\d+)\b/;
+const MULTIPACK_GARMENT_RE =
+  /\b(?:combo\s*[2-9]\d*|set\s*[2-9]\d*\s*(?:ao|quan|vay|doi|chiec|cai|mon)|set\s*(?:bo|do|ao\s+quan|quan\s+ao|2\s*mon)|bo\s+vest|bo\s+do|do\s+bo|bo\s+quan\s+ao|pijama|pyjama|lo\s*[2-9]\d*|hop\s*[2-9]\d*|pack\s*(?:of\s*)?[2-9]\d*|mua\s*\d+\s*tang\s*\d+|do\s+choi|mo\s+hinh|mini\s+brands?|zuru)\b/;
+
+export const CURRENT_CUTOUT_MARKER = "/product-cutouts/v4-";
+
+export function isCurrentCutoutUrl(url: string | null | undefined): boolean {
+  return typeof url === "string" && url.includes(CURRENT_CUTOUT_MARKER);
+}
 
 export function isStudioGarment(title: string, category?: string | null, expectedSlot?: string): boolean {
   const name = title.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, " ");
   if (MULTIPACK_GARMENT_RE.test(name)) return false;
   if (expectedSlot !== "shoes" && inferSubkind(title, category) !== "shoes") return true;
-  const cleaning = /\b(?:khan giay|khan uot|giay uot|giay lau|khan lau|ve sinh (?:giay|sneakers?)|tu truyen|hoi ky|tissues?|wet wipes?|shoe cleaner|shoe cleaning|(?:shoe|sneaker) wipes)\b/;
+  const cleaning = /\b(?:khan giay|khan uot|giay uot|giay lau|khan lau|ve sinh (?:giay|sneakers?)|lot giay|day giay|tu truyen|hoi ky|tissues?|wet wipes?|shoe cleaner|shoe cleaning|(?:shoe|sneaker) wipes)\b/;
   return !cleaning.test(name) && /\b(?:giay|dep|sneakers?|trainers?|boots?|loafers?|sandals?|shoes?|heels?|derby|oxford)\b/.test(name);
 }
 
@@ -138,7 +145,8 @@ export function studioSuggestions(
   for (const combo of combos) {
     const queue = new Map<Category, OutfitSlot[]>();
     for (const slot of base) {
-      const category = SUBKIND_TO_CATEGORY[subkindOf(slot.item)];
+      const extraCat = (slot.item.productMeta?.extra as { category?: Category } | undefined)?.category;
+      const category = (locked.has(slot.slotId) && extraCat) ? extraCat : SUBKIND_TO_CATEGORY[subkindOf(slot.item)];
       const group = queue.get(category) ?? [];
       group.push(slot);
       queue.set(category, group);
@@ -176,19 +184,27 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
   const subkind = inferSubkind(p.title, p.category, fallbackSlot);
   const link = buyUrl({ url: p.url ?? "", affiliate_url: p.affiliate_url ?? null });
   const attrs = (p.attributes ?? {}) as Record<string, unknown>;
-  const preCutout = typeof attrs.cutout_url === "string" && isUsableProductImage(attrs.cutout_url) ? attrs.cutout_url : undefined;
+  const preCutout =
+    typeof attrs.cutout_url === "string" &&
+    isUsableProductImage(attrs.cutout_url) &&
+    isCurrentCutoutUrl(attrs.cutout_url)
+      ? attrs.cutout_url
+      : undefined;
   const cleanShot = typeof attrs.studio_clean_image === "string" && isUsableProductImage(attrs.studio_clean_image) ? attrs.studio_clean_image : undefined;
   const gallery = Array.isArray(attrs.gallery_images)
     ? attrs.gallery_images.filter((u): u is string => typeof u === "string" && isUsableProductImage(u))
     : (p.images ?? []).filter((u) => isUsableProductImage(u));
-  const primaryImage = preCutout || cleanShot || p.images?.[0] || "/blender-icons/acc-sunglasses-3d.png";
-  const renderAsPair = typeof attrs.render_as_pair === "boolean" ? attrs.render_as_pair : subkind === "shoes";
+  const rawPrimary = gallery[0] ?? p.images?.[0];
+  const primaryImage = preCutout || cleanShot || rawPrimary || "/blender-icons/acc-sunglasses-3d.png";
+  const renderAsPair =
+    preCutout && typeof attrs.render_as_pair === "boolean" ? attrs.render_as_pair : subkind === "shoes";
+  const itemGender = typeof attrs.gender === "string" ? attrs.gender.toLowerCase() : undefined;
   return {
     id: p.id,
     name: p.title,
     brand: p.brand || p.shop_name || p.source.toUpperCase(),
     image: primaryImage,
-    originalImage: gallery[0] ?? p.images?.[0],
+    originalImage: rawPrimary,
     renderAsPair,
     iconHint: subkind === "hat" || subkind === "eyewear" || subkind === "necklace" || subkind === "bag" ? subkind : "garment",
     productMeta: {
@@ -202,6 +218,7 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
         source: p.source,
         category: p.category ?? SUBKIND_TO_CATEGORY[subkind],
         subkind,
+        gender: itemGender,
         candidateUrls: gallery.slice(0, 5),
       },
     },

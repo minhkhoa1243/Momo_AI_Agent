@@ -75,9 +75,14 @@ async function handle(request: Request, ctx: RouteContext<"/api/outfit/[...slug]
     }
   }
 
-  if (endpoint.name === "render" || endpoint.name === "studio_ai" || endpoint.name === "product_cutout") {
+  if (
+    endpoint.name === "render" ||
+    endpoint.name === "studio_ai" ||
+    endpoint.name === "product_cutout" ||
+    endpoint.name === "product_cutout_batch"
+  ) {
     const v = await tr.step("auth", () => getViewer());
-    const isRender = endpoint.name !== "product_cutout";
+    const isRender = endpoint.name !== "product_cutout" && endpoint.name !== "product_cutout_batch";
     const q = await tr.step("quota", () => checkQuota(v.viewer, clientIp(request.headers), isRender ? "outfit" : "browse"));
     if (!q.ok) {
       return apiError(

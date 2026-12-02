@@ -7,6 +7,7 @@ import re
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -14,15 +15,17 @@ from pydantic import BaseModel, Field
 from app.connectors.agentic_extractor import AgenticWebExtractor
 from app.connectors.gemini_db import GeminiDatabaseConnector, is_placeholder_product, is_unrequested_intimate_or_swim
 from app.connectors.gemini_web_search import GeminiWebSearchConnector
+from app.connectors.marketplace_search import MarketplacePublicSearchConnector
+from app.connectors.normalizers import infer_gender, normalize_product_images
 from app.connectors.shopify_haravan import ShopifyHaravanConnector
 from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.connectors.tiki import TikiPublicConnector
 from app.pipeline.intent_parser import IntentParser
-from app.pipeline.outfit_tools import OutfitToolsService
+from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.pipeline.price_compare import group_and_compare_prices
-from app.pipeline.ranking import RankingEngine, cover_product_sources
-from app.providers.database import CatalogRepository
+from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources
+from app.providers.database import CatalogRepository, normalize_vi
 from app.providers.llm import (
     EmbeddingOverrideProvider,
     FallbackCloudLLMRouter,
@@ -34,7 +37,7 @@ from app.providers.llm import (
 from app.providers.observability import ObservabilityService
 from app.schemas.chat import ChatStreamRequest
 from app.schemas.intent import ClarifyQuestion, ParsedIntent
-from app.schemas.outfit import ComposeOutfitsRequest, FindAlternativesRequest
+from app.schemas.outfit import ComposeOutfitsRequest, FindAlternativesRequest, OutfitItemSpec
 from app.schemas.product import Product, ProductCard
 
 logger = logging.getLogger(__name__)
@@ -52,8 +55,12 @@ CRITICAL RULES:
    - Call `search_catalog_db` to search the catalog, brand stores, and connected marketplaces together. You may call it in parallel for `tops` and `bottoms`, or use `compose_outfit`.
    - Inspect the returned offers. Refine your live search if an item is missing, and include genuinely relevant offers from different sources when available.
    - Before writing your final text answer, call `present_products(product_ids=[...])` with ONLY the verified, genuinely relevant product IDs from your tool results (NEVER include swimwear/bikini/underwear unless explicitly requested, and NEVER invent IDs).
-4. Grounding: NEVER invent prices, ratings, shops, or URLs. Keep your final reply concise, helpful, and strictly grounded in observed tool outputs.
-5. Clarification: Only call `ask_clarification` when the user makes a very broad shopping request (like "đồ đi đám cưới") with no item type, no gender, and no budget.
+4. Styling & Outfit Composition around a Product: When the user asks to style a previously shown item or build/make an outfit (e.g. "style this", "make an outfit", "phối đồ với món này", "làm cho tôi 1 outfit đi"):
+   - Check `[Previously shown products]` in the context header. Pass the referenced item's exact `id` as `anchor_product_id` to `compose_outfit(anchor_product_id=..., occasion=..., gender=..., budget_max=...)`.
+   - If no specific item was shown previously, call `compose_outfit(slots=["tops", "bottoms", "shoes"], occasion=..., gender=..., budget_max=...)`.
+   - ALWAYS call `present_products(product_ids=[...])` with the anchor item + complementary items from the best composed combo, then explain clearly why the pieces work together (colors, proportions, occasion, and exact verified prices).
+5. Grounding: NEVER invent prices, ratings, shops, or URLs. Keep your final reply concise, helpful, and strictly grounded in observed tool outputs.
+6. Clarification: Only call `ask_clarification` when the user makes a very broad shopping request (like "đồ đi đám cưới") with no item type, no gender, and no budget — NEVER ask for clarification when styling a previously shown product or making a general outfit!
 """
 
 AGENT_STRUCTURED_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping & styling agent operating inside a tool environment.
@@ -107,6 +114,7 @@ class ToolCallRequest(BaseModel):
     fit: str | None = None
     limit: int | None = None
     product_id: str | None = None
+    anchor_product_id: str | None = None
     product_ids: list[str] = Field(default_factory=list)
     url: str | None = None
     slots: list[str] = Field(default_factory=list)
@@ -131,6 +139,7 @@ class ToolCallRequest(BaseModel):
             "fit",
             "limit",
             "product_id",
+            "anchor_product_id",
             "url",
             "occasion",
             "budget_max",
@@ -177,6 +186,7 @@ class AgentEnvironment:
     search_intent: ParsedIntent | None = None
     collected_products: dict[str, Product] = field(default_factory=dict)
     selected_product_ids: list[str] = field(default_factory=list)
+    composed_outfit_ids: list[str] = field(default_factory=list)
     discovered_web_products: list[Product] = field(default_factory=list)
     failed_sources: list[str] = field(default_factory=list)
     trace: list[AgentTraceStep] = field(default_factory=list)
@@ -263,8 +273,10 @@ def _build_gemini_tool_declarations() -> Any:
         types.FunctionDeclaration(
             name="search_live_web",
             description=(
-                "Search real Vietnamese & global fashion stores directly on the live web (Google Search grounding + Tiki). "
-                "Call this whenever search_catalog_db returns fewer than 3 relevant matches or misses part of a set."
+                "Search real Vietnamese & global fashion stores directly on the live web, including non-affiliate "
+                "Shopee Vietnam, TikTok Shop Vietnam, Tiki, and Google Search grounding. "
+                "Call this whenever search_catalog_db returns fewer than 3 relevant matches, misses part of a set, "
+                "or the user asks for Shopee / TikTok Shop listings."
             ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
@@ -274,6 +286,7 @@ def _build_gemini_tool_declarations() -> Any:
                     "gender": _s("Optional gender: male, female, unisex"),
                     "color": _s("Optional color"),
                     "brand": _s("Optional exact brand name requested by the user"),
+                    "source": _s("Optional target marketplace: shopee, tiktok_shop, tiki, lazada, local_brand"),
                     "price_max": _i("Optional maximum budget in VND"),
                     "limit": _i("Max items to return (3 to 12)"),
                 },
@@ -300,16 +313,24 @@ def _build_gemini_tool_declarations() -> Any:
         ),
         types.FunctionDeclaration(
             name="compose_outfit",
-            description="Find candidates across multiple garment slots (e.g. ['tops', 'bottoms']) and compose harmonious combos within budget.",
+            description=(
+                "Compose complete, gender-coherent outfits from real catalog items. "
+                "When styling a previously shown product, pass its exact id in `anchor_product_id` and complementary "
+                "slots are chosen automatically (e.g. bottoms -> tops + shoes). Without an anchor, builds a full outfit."
+            ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
                 properties={
-                    "slots": _arr_s("Garment slots from: tops, bottoms, outerwear, dresses, shoes, bags"),
+                    "anchor_product_id": _s(
+                        "Optional exact product ID from previous results to lock and style around"
+                    ),
+                    "slots": _arr_s(
+                        "Optional complementary garment slots from: tops, bottoms, outerwear, dresses, shoes, bags"
+                    ),
                     "occasion": _s("Occasion: casual, work, date, party, sport"),
                     "gender": _s("Optional gender: male, female, unisex"),
-                    "budget_max": _i("Optional total outfit budget in VND"),
+                    "budget_max": _i("Optional total budget in VND for the additional items"),
                 },
-                required=["slots"],
             ),
         ),
         types.FunctionDeclaration(
@@ -449,6 +470,7 @@ class MomoAgentRuntime:
         intent_parser: IntentParser | None = None,
         brand_shops: ShopifyHaravanConnector | None = None,
         shopify_storefront: ShopifyStorefrontSearchConnector | None = None,
+        marketplace_search: MarketplacePublicSearchConnector | None = None,
         search_engine: ParallelSearchEngine | None = None,
     ):
         self._llm = llm
@@ -465,6 +487,7 @@ class MomoAgentRuntime:
         self._intent_parser = intent_parser or IntentParser(llm)
         self._brand_shops = brand_shops
         self._shopify_storefront = shopify_storefront
+        self._marketplace_search = marketplace_search
         self._search_engine = search_engine
         self._enabled = enabled
         self._max_steps = max(1, min(max_steps, 6))
@@ -649,6 +672,17 @@ class MomoAgentRuntime:
                     if category in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"}
                     else search_intent.category
                 )
+                arg_source = str(args.get("source") or "").strip().lower()
+                include_sources = list(search_intent.include_sources)
+                if arg_source:
+                    from app.schemas.product import ProductSource
+
+                    try:
+                        parsed_src = ProductSource(arg_source)
+                        if parsed_src not in include_sources:
+                            include_sources.append(parsed_src)
+                    except ValueError:
+                        pass
                 web_intent = ParsedIntent(
                     raw_query=query,
                     category=resolved_cat,
@@ -658,11 +692,13 @@ class MomoAgentRuntime:
                     brand=tool_brand,
                     price_min=search_intent.price_min,
                     price_max=price_max,
-                    include_sources=search_intent.include_sources,
+                    include_sources=include_sources,
                     exclude_sources=search_intent.exclude_sources,
                 )
 
                 web_tasks: list[tuple[str, Any]] = []
+                if self._marketplace_search is not None and self._marketplace_search.is_enabled:
+                    web_tasks.append(("shopee_tiktok_search", self._marketplace_search.search(web_intent, limit=limit)))
                 if self._gemini_web is not None and self._gemini_web.is_enabled:
                     web_tasks.append(("gemini_web_search", self._gemini_web.search(web_intent, limit=limit)))
                 if self._tiki_live is not None and self._tiki_live.is_enabled:
@@ -742,17 +778,103 @@ class MomoAgentRuntime:
                     obs = "Outfit composer unavailable."
                     count = 0
                 else:
-                    raw_slots = args.get("slots") or ["tops", "bottoms"]
+                    anchor_id = str(args.get("anchor_product_id") or "").strip()
+                    anchor_product: Product | None = env.collected_products.get(anchor_id) if anchor_id else None
+                    if anchor_id and anchor_product is None:
+                        fetched = await self._repo.get_products_by_ids([anchor_id])
+                        if fetched:
+                            anchor_product = fetched[0]
+                            env.register_products([anchor_product])
+                    # Auto-detect anchor from previously shown chat products when user says "style this" / "món này" / "#1"
+                    if anchor_product is None and req.previous_products:
+                        msg_norm = normalize_vi(req.message)
+                        picked_idx: int | None = None
+                        m_num = re.search(r"(?:#|so\s*|thu\s*)(\d+)\b", msg_norm)
+                        if m_num:
+                            idx_val = int(m_num.group(1)) - 1
+                            if 0 <= idx_val < len(req.previous_products):
+                                picked_idx = idx_val
+                        elif any(
+                            cue in msg_norm
+                            for cue in (
+                                "this",
+                                "it",
+                                "that",
+                                "first",
+                                "mon nay",
+                                "cai nay",
+                                "ao nay",
+                                "quan nay",
+                                "doi nay",
+                                "vay nay",
+                                "tui nay",
+                                "dau tien",
+                                "phoi voi",
+                                "style",
+                                "outfit",
+                            )
+                        ):
+                            picked_idx = 0
+                        if picked_idx is not None:
+                            cand_id = req.previous_products[picked_idx].id
+                            anchor_product = env.collected_products.get(cand_id)
+
+                    valid_slots = {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags"}
+                    raw_slots = args.get("slots") or []
                     slots = [
                         str(s).strip().lower()
                         for s in raw_slots
-                        if str(s).strip().lower() in {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags"}
-                    ][:3] or ["tops", "bottoms"]
-                    occasion = str(args.get("occasion") or "casual").strip().lower()
-                    gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
-                    budget_max = int(args["budget_max"]) if args.get("budget_max") is not None else req.price_max
+                        if str(s).strip().lower() in valid_slots
+                    ]
+                    if anchor_product is not None:
+                        slots = [s for s in slots if s != anchor_product.category]
+                        if not slots:
+                            slots = complementary_slots_for(anchor_product.category)
+                    elif not slots:
+                        slots = ["tops", "bottoms", "shoes"]
+                    slots = list(dict.fromkeys(slots))[:3]
 
-                    slot_budget = int(budget_max * 0.75) if budget_max else None
+                    occasion = str(args.get("occasion") or search_intent.occasion or "casual").strip().lower()
+                    gender_arg = str(args.get("gender") or "").strip().lower()
+                    gender: str | None = gender_arg if gender_arg in {"male", "female", "unisex"} else None
+                    if gender is None and anchor_product is not None:
+                        ag = infer_gender(
+                            anchor_product.title,
+                            default=str(anchor_product.attributes.get("gender") or "unisex"),
+                        )
+                        if ag in {"male", "female"}:
+                            gender = ag
+                    if gender is None:
+                        gender = search_intent.gender or (req.profile.gender if req.profile else None)
+
+                    budget_max = (
+                        int(args["budget_max"])
+                        if args.get("budget_max") is not None
+                        else (search_intent.price_max or req.price_max)
+                    )
+                    locked_items: list[OutfitItemSpec] = []
+                    if anchor_product is not None:
+                        anchor_imgs = normalize_product_images(anchor_product.images)
+                        locked_items.append(
+                            OutfitItemSpec(
+                                slot=anchor_product.category,
+                                title=anchor_product.title,
+                                category=anchor_product.category,
+                                color=anchor_product.attributes.get("color"),
+                                style=anchor_product.attributes.get("style"),
+                                gender=infer_gender(
+                                    anchor_product.title,
+                                    default=str(anchor_product.attributes.get("gender") or "unisex"),
+                                ),
+                                price=anchor_product.price,
+                                product_id=anchor_product.id,
+                                image_url=anchor_imgs[0] if anchor_imgs else None,
+                                buy_url=anchor_product.effective_buy_url,
+                                locked=True,
+                            )
+                        )
+
+                    slot_budget = int(budget_max * 0.75) if (budget_max and len(slots) >= 2) else budget_max
                     alt_resps = await asyncio.gather(
                         *(
                             self._outfit_tools.find_alternatives(
@@ -761,7 +883,7 @@ class MomoAgentRuntime:
                                     occasion=occasion,
                                     gender=gender,
                                     budget_max=slot_budget,
-                                    limit=5,
+                                    limit=6,
                                 )
                             )
                             for slot in slots
@@ -795,13 +917,14 @@ class MomoAgentRuntime:
                                             shop_badge=c.shop_badge,
                                             url=c.url,
                                             affiliate_url=c.affiliate_url,
-                                            images=c.images,
+                                            images=normalize_product_images(c.images),
                                         )
                                     ]
                                 )
 
                     composed = self._outfit_tools.compose_outfits(
                         ComposeOutfitsRequest(
+                            locked_items=locked_items,
                             candidate_slots=candidate_slots,
                             occasion=occasion,
                             budget_max=budget_max,
@@ -809,16 +932,23 @@ class MomoAgentRuntime:
                         )
                     )
                     if not composed.combos:
-                        obs = "No complete outfit combos fit within budget from DB alone. Try search_live_web."
+                        obs = "No complete outfit combos found from catalog. Try search_catalog_db or search_live_web."
                         count = 0
                     else:
-                        lines = [f"Composed {len(composed.combos)} outfit combos:"]
+                        best_combo = composed.combos[0]
+                        env.composed_outfit_ids = [
+                            it.product_id
+                            for it in best_combo.items
+                            if it.product_id and it.product_id in env.collected_products
+                        ]
+                        lines = [f"Composed {len(composed.combos)} gender-coherent outfit combos:"]
                         for combo in composed.combos:
                             item_desc = " + ".join(
-                                f"[{it.product_id}] {it.title} ({it.price:,}đ)" for it in combo.items
+                                f"[{it.product_id}] ({it.slot}{', locked' if it.locked else ''}) {it.title} ({it.price:,}đ)"
+                                for it in combo.items
                             )
                             lines.append(
-                                f"- {combo.combo_id}: total={combo.total_new_price:,}đ | score={combo.harmony_score} | {item_desc}"
+                                f"- {combo.combo_id}: extra_cost={combo.total_new_price:,}đ | score={combo.harmony_score} | {combo.reason} | {item_desc}"
                             )
                         obs = "\n".join(lines)
                         count = len(composed.combos)
@@ -958,7 +1088,17 @@ class MomoAgentRuntime:
             ui_filters.append(f"profile={req.profile.model_dump(exclude_none=True)}")
         if req.previous_intent:
             ui_filters.append(f"previous_intent={json.dumps(req.previous_intent, ensure_ascii=False)}")
-        return f"[Context | ui_locale={req.locale} | {'; '.join(ui_filters) if ui_filters else 'no extra filters'}]"
+        header = f"[Context | ui_locale={req.locale} | {'; '.join(ui_filters) if ui_filters else 'no extra filters'}]"
+        if req.previous_products:
+            prev_lines = ["[Previously shown products]"]
+            for idx, pp in enumerate(req.previous_products[:8], start=1):
+                color = pp.attributes.get("color") or "-"
+                gender = pp.attributes.get("gender") or "-"
+                prev_lines.append(
+                    f"#{idx} id={pp.id} | cat={pp.category} | {pp.title} | {pp.price:,}đ | color={color} | gender={gender}"
+                )
+            return header + "\n" + "\n".join(prev_lines)
+        return header
 
     def _build_step_prompt(self, env: AgentEnvironment, step_num: int) -> str:
         req = env.request
@@ -1024,18 +1164,60 @@ class MomoAgentRuntime:
 
         base_intent = env.search_intent or ParsedIntent(raw_query=env.request.message, locale=locale)
         chosen_cats = {p.category for p in chosen}
+        is_outfit_selection = (
+            bool(env.composed_outfit_ids)
+            or len(chosen_cats) > 1
+            or any(t.tool == "compose_outfit" for t in env.trace)
+        )
         rank_intent = base_intent.model_copy(update={"category": None}) if len(chosen_cats) > 1 else base_intent
         real_chosen = [p for p in chosen if not is_placeholder_product(p)]
-        if real_chosen:
+        if real_chosen or self._repo.name == "supabase":
             chosen = real_chosen
         cards: list[ProductCard] = []
+        now = datetime.now(UTC)
         for p in chosen:
-            ranked_one = self._ranking.rank([p], rank_intent, relevance_threshold=0.0001)
-            if ranked_one:
-                cards.extend(ranked_one)
+            if is_outfit_selection:
+                # Never run single-item keyword/brand/subtype gates on multi-slot outfit pieces —
+                # doing so would silently wipe out every complementary item!
+                if p.price <= 0 or (p.currency or "VND").upper() != "VND":
+                    continue
+                if is_unrequested_intimate_or_swim(p.title, env.request.message):
+                    continue
+                fetched = p.fetched_at if p.fetched_at.tzinfo else p.fetched_at.replace(tzinfo=UTC)
+                cards.append(
+                    ProductCard(
+                        id=p.id,
+                        source=p.source,
+                        external_id=p.external_id,
+                        title=p.title,
+                        brand=p.brand,
+                        category=p.category,
+                        price=p.price,
+                        original_price=p.original_price,
+                        currency=p.currency,
+                        rating=p.rating,
+                        rating_count=p.rating_count,
+                        sold_count=p.sold_count,
+                        shop_name=p.shop_name,
+                        shop_badge=p.shop_badge,
+                        url=p.url,
+                        affiliate_url=p.affiliate_url,
+                        images=normalize_product_images(p.images),
+                        attributes=p.attributes,
+                        why_recommended=build_why_recommended(p, rank_intent),
+                        relevance_score=0.9,
+                        final_score=0.9,
+                        fetched_at=fetched,
+                        updated_minutes_ago=max(0, int((now - fetched).total_seconds() // 60)),
+                    )
+                )
+            else:
+                ranked_one = self._ranking.rank([p], rank_intent, relevance_threshold=0.0001)
+                if ranked_one:
+                    cards.extend(ranked_one)
             if len(cards) >= env.request.limit:
                 break
-        if len(cards) >= 2:
+        if len(cards) >= 2 and not is_outfit_selection:
             cards, _ = group_and_compare_prices(cards)
         return cards
 
@@ -1267,6 +1449,8 @@ class MomoAgentRuntime:
             }
         )
         env = AgentEnvironment(request=req, search_intent=intent)
+        if req.previous_products:
+            env.register_products([pp.to_product() for pp in req.previous_products])
 
         yield _format_sse(
             "status",
@@ -1323,7 +1507,9 @@ class MomoAgentRuntime:
             }
             for t in env.trace
         )
-        if not selected_ids and search_tools_used and env.collected_products:
+        if not selected_ids and env.composed_outfit_ids:
+            selected_ids = list(env.composed_outfit_ids)
+        elif not selected_ids and search_tools_used and env.collected_products:
             selected_ids = list(env.collected_products)
 
         cards = self._build_cards_from_selection(env, selected_ids, locale=locale)
