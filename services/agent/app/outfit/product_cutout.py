@@ -23,6 +23,7 @@ import asyncio
 import hashlib
 import io
 import logging
+import math
 import re
 from collections import OrderedDict, deque
 from dataclasses import dataclass
@@ -616,7 +617,7 @@ def _detect_human_model_skin(sample: Image.Image, slot_norm: str, title: str | N
     if slot_norm in {"bottoms", "bottom"}:
         if skin_adj_title:
             return False
-        # Check upper 42% (waist, arms, hands in/by pockets) and lower 18% (bare ankles/legs)
+        # Check upper 42% (waist, arms, hands tucked in/by pockets)
         y_end = max(10, int(h * 0.42))
         opaque = 0
         skin = 0
@@ -627,7 +628,176 @@ def _detect_human_model_skin(sample: Image.Image, slot_norm: str, title: str | N
                     opaque += 1
                     if _is_skin_pixel(r, g, b):
                         skin += 1
-        return opaque >= 40 and (skin / opaque) >= 0.045
+        return opaque >= 40 and skin >= 16 and (skin / opaque) >= 0.022
+
+    return False
+
+
+def _detect_folded_or_packaged_top(bin_bytes: bytearray, w: int, h: int, fill_ratio: float) -> bool:
+    """
+    Detect folded dress-shirt packshots (both upright rectangular folds AND diagonally tilted
+    folded shirts like 20-45° flat-lay shirt packages) without hardcoding any brand/title:
+    - Computes PCA principal axes of opaque pixels and measures oriented bounding-box fill.
+    - Tilted solid rectangles (`tilt >= 13°`, `oriented_fill >= 0.76`) are never hanging tops.
+    - Upright boxy rectangles (`oriented_fill >= 0.81`, `fill_ratio >= 0.75`) with opaque upper
+      collar center and no sleeve-to-torso narrowing are folded packages, not open shirts.
+    """
+    xs: list[int] = []
+    ys: list[int] = []
+    for y in range(h):
+        row_off = y * w
+        for x in range(w):
+            if bin_bytes[row_off + x]:
+                xs.append(x)
+                ys.append(y)
+    n = len(xs)
+    if n < 80:
+        return False
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    cxx = 0.0
+    cyy = 0.0
+    cxy = 0.0
+    for x, y in zip(xs, ys, strict=True):
+        dx = x - mx
+        dy = y - my
+        cxx += dx * dx
+        cyy += dy * dy
+        cxy += dx * dy
+    theta = 0.5 * math.atan2(2.0 * cxy, cxx - cyy)
+    cos_t = math.cos(theta)
+    sin_t = math.sin(theta)
+    u_min = float("inf")
+    u_max = float("-inf")
+    v_min = float("inf")
+    v_max = float("-inf")
+    for x, y in zip(xs, ys, strict=True):
+        dx = x - mx
+        dy = y - my
+        u = dx * cos_t + dy * sin_t
+        v = -dx * sin_t + dy * cos_t
+        if u < u_min:
+            u_min = u
+        if u > u_max:
+            u_max = u
+        if v < v_min:
+            v_min = v
+        if v > v_max:
+            v_max = v
+    u_span = max(1.0, u_max - u_min + 1.0)
+    v_span = max(1.0, v_max - v_min + 1.0)
+    oriented_fill = n / (u_span * v_span)
+    oriented_aspect = min(u_span, v_span) / max(u_span, v_span)
+
+    angle_mod90 = abs(math.degrees(theta)) % 90.0
+    tilt_from_axis = min(angle_mod90, 90.0 - angle_mod90)
+
+    # Case A: Diagonally tilted folded shirt package (e.g. rotated 15-45° flat-lay dress shirt)
+    if tilt_from_axis >= 13.0 and oriented_fill >= 0.76 and oriented_aspect >= 0.48:
+        return True
+
+    # Case B: Upright compact folded rectangle (no outstretched sleeves / no deep tank neckline)
+    if oriented_fill >= 0.81 and fill_ratio >= 0.75 and oriented_aspect >= 0.55:
+        top_y_end = max(4, int(h * 0.16))
+        top_x0, top_x1 = int(w * 0.34), max(int(w * 0.35), int(w * 0.66))
+        top_cells = max(1, top_y_end * (top_x1 - top_x0))
+        top_center_hits = sum(
+            bin_bytes[y * w + x] for y in range(0, top_y_end) for x in range(top_x0, top_x1)
+        )
+        if (top_center_hits / top_cells) >= 0.55:
+            upper_xs = [
+                x
+                for y in range(int(h * 0.22), max(int(h * 0.23), int(h * 0.45)))
+                for x in range(w)
+                if bin_bytes[y * w + x]
+            ]
+            lower_xs = [
+                x
+                for y in range(int(h * 0.70), max(int(h * 0.71), int(h * 0.90)))
+                for x in range(w)
+                if bin_bytes[y * w + x]
+            ]
+            if upper_xs and lower_xs:
+                upper_w = max(upper_xs) - min(upper_xs) + 1
+                lower_w = max(lower_xs) - min(lower_xs) + 1
+                if lower_w >= upper_w * 0.78:
+                    return True
+    return False
+
+
+def _detect_bottoms_model_artifacts(sample: Image.Image) -> bool:
+    """
+    Detect waist-down human model photos on `bottoms` cutouts:
+    1) Tucked-in contrasting shirt / sleeve cuffs protruding at the top 16% above the waistband.
+    2) Contrasting dress shoes / sneakers still attached below the trouser hems at the bottom 10%.
+    Purely color/geometry-based so clean flat-lay trousers/jeans/skirts pass while waist-down
+    model photos (even when hands are hidden in pockets) are reliably rejected.
+    """
+    w, h = sample.size
+    if w < 24 or h < 36:
+        return False
+    px = sample.load()
+    assert px is not None
+
+    def _band_pixels(y0: int, y1: int) -> list[tuple[int, int, int, int]]:
+        out: list[tuple[int, int, int, int]] = []
+        for y in range(max(0, y0), min(h, y1)):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a >= 128:
+                    out.append((x, r, g, b))
+        return out
+
+    def _median_rgb(pts: list[tuple[int, int, int, int]]) -> tuple[int, int, int]:
+        mid = len(pts) // 2
+        return (
+            sorted(p[1] for p in pts)[mid],
+            sorted(p[2] for p in pts)[mid],
+            sorted(p[3] for p in pts)[mid],
+        )
+
+    mid_pts = _band_pixels(int(h * 0.40), int(h * 0.72))
+    if len(mid_pts) < 40:
+        return False
+    mr, mg, mb = _median_rgb(mid_pts)
+    mid_lum = 0.299 * mr + 0.587 * mg + 0.114 * mb
+
+    # 1. Check top 16% for tucked-in shirt / protruding sleeve cuffs above the waistband
+    top_pts = _band_pixels(0, max(6, int(h * 0.16)))
+    waist_pts = _band_pixels(int(h * 0.18), max(int(h * 0.19), int(h * 0.28)))
+    if len(top_pts) >= 20 and len(waist_pts) >= 20:
+        top_span = max(p[0] for p in top_pts) - min(p[0] for p in top_pts) + 1
+        waist_span = max(p[0] for p in waist_pts) - min(p[0] for p in waist_pts) + 1
+        contrast_hits = 0
+        bright_shirt_hits = 0
+        for _, r, g, b in top_pts:
+            dist = abs(r - mr) + abs(g - mg) + abs(b - mb)
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            if dist >= 145 and abs(lum - mid_lum) >= 42:
+                contrast_hits += 1
+                if lum >= mid_lum + 45:
+                    bright_shirt_hits += 1
+        top_contrast_ratio = contrast_hits / len(top_pts)
+        top_bright_ratio = bright_shirt_hits / len(top_pts)
+        if top_contrast_ratio >= 0.30 and top_span >= waist_span * 1.03:
+            return True
+        if top_bright_ratio >= 0.42:
+            return True
+
+    # 2. Check bottom 10% for shoes attached below the trouser hems
+    leg_pts = _band_pixels(int(h * 0.62), int(h * 0.80))
+    bot_pts = _band_pixels(int(h * 0.90), h)
+    if len(leg_pts) >= 30 and len(bot_pts) >= 16:
+        lr, lg, lb = _median_rgb(leg_pts)
+        leg_lum = 0.299 * lr + 0.587 * lg + 0.114 * lb
+        shoe_hits = 0
+        for _, r, g, b in bot_pts:
+            dist = abs(r - lr) + abs(g - lg) + abs(b - lb)
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            if dist >= 115 and abs(lum - leg_lum) >= 38:
+                shoe_hits += 1
+        if (shoe_hits / len(bot_pts)) >= 0.36:
+            return True
 
     return False
 
@@ -764,9 +934,15 @@ def inspect_cutout_quality(
     if slot_norm in _CLOTHING_SYMMETRIC_SLOTS:
         if num_major >= 2:
             return CutoutQuality(False, False, sym_iou, num_major, reason="multiple_garments_detected")
+        if slot_norm in {"tops", "outerwear", "top", "outer"} and _detect_folded_or_packaged_top(
+            bin_bytes, w, h, fill_ratio
+        ):
+            return CutoutQuality(False, False, round(sym_iou, 3), num_major, reason="folded_or_packaged_garment")
         if sym_iou < 0.48:
             return CutoutQuality(False, False, sym_iou, num_major, reason="asymmetric_multipack_or_pose")
         if _detect_human_model_skin(sample, slot_norm, title):
+            return CutoutQuality(False, False, round(sym_iou, 3), num_major, reason="human_model_detected")
+        if slot_norm in {"bottoms", "bottom"} and _detect_bottoms_model_artifacts(sample):
             return CutoutQuality(False, False, round(sym_iou, 3), num_major, reason="human_model_detected")
         conf = min(0.95, 0.45 + 0.5 * sym_iou)
         return CutoutQuality(True, True, round(sym_iou, 3), num_major, confidence=round(conf, 3))

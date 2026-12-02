@@ -35,7 +35,7 @@ import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
   buildDemoSlots, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
-  isStudioGarment, isUsableProductImage, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
+  isStudioGarment, isUsableProductImage, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToCategory, slotToComboItem,
   studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
 } from "@/lib/style-studio/layers";
 import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
@@ -152,23 +152,28 @@ function Studio({ params }: { params: UrlParams }) {
   const [selectedCombo, setSelectedCombo] = useState<string>();
   const [savedId, setSavedId] = useState<string | null>(null);
   const seed = useRef(1);
-  const realPoolRef = useRef<Partial<Record<ItemSubkind, OutfitItemData[]>>>({});
+  const realPoolRef = useRef<Record<string, OutfitItemData[]>>({});
   const rotatingRef = useRef<Set<string>>(new Set());
   const cutoutCacheRef = useRef<Map<string, ProductCutoutResponse>>(new Map());
   const cutoutInFlightRef = useRef<Set<string>>(new Set());
   const rejectedProductIdsRef = useRef<Set<string>>(new Set());
   const comboDeckRef = useRef<Map<string, StudioSuggestion[]>>(new Map());
+  const prefetchingKeysRef = useRef<Set<string>>(new Set());
   const composeSeqRef = useRef(0);
   const composeAbortRef = useRef<AbortController | null>(null);
 
+  const lockedSig = [...locked].sort().join(",");
+  const poolKey = (o: Occasion | null | undefined, sub: ItemSubkind) => `${o ?? "any"}|${sub}`;
   const deckKey = (o: Occasion | null, a: StylingAudience | null, b: number | null, sq?: string | null) =>
     `${o ?? "any"}|${a ?? "any"}|${b ?? "any"}|${sq ?? ""}`;
 
-  // Khi người dùng đổi giới tính, dịp mặc, ngân sách, khóa món hoặc từ khóa style → xóa cache pool & deck cũ
+  // ONLY invalidate cached shuffle decks when audience, budget, styleKeyword, or locked slots change —
+  // NEVER wipe comboDeckRef when Shuffle changes `occasion`, because comboDeckRef is keyed per occasion!
   useEffect(() => {
     realPoolRef.current = {};
     comboDeckRef.current.clear();
-  }, [audience, occasion, budget, styleKeyword, locked]);
+    prefetchingKeysRef.current.clear();
+  }, [audience, budget, styleKeyword, lockedSig]);
 
   useEffect(() => {
     return () => {
@@ -241,15 +246,80 @@ function Studio({ params }: { params: UrlParams }) {
           : cand;
       }
     }
-    // 2. Try cached real pool items for this subkind
-    const pool = realPoolRef.current[sub] ?? [];
-    for (const item of pool) {
-      if (item.id === excludeId || rejectedProductIdsRef.current.has(item.id)) continue;
-      return toSlot(item, sub);
+    // 2. Try cached real pool items for this subkind across cached pools
+    for (const [k, pool] of Object.entries(realPoolRef.current)) {
+      if (!k.endsWith(`|${sub}`)) continue;
+      for (const item of pool) {
+        if (item.id === excludeId || rejectedProductIdsRef.current.has(item.id)) continue;
+        return toSlot(item, sub);
+      }
     }
     // 3. Final safety net: clean transparent catalog cutout (never leave an ugly un-cut lifestyle room photo!)
     const demoPool = getItemsBySubkind(FALLBACK_CATALOG, sub).map(catalogToUi);
     return demoPool[0] ? toSlot(demoPool[0], sub) : null;
+  }, []);
+
+  const prewarmSlotItems = useCallback((items: OutfitItemData[], sub: ItemSubkind) => {
+    const batchEntries: Array<{
+      slot: OutfitSlot;
+      url: string;
+      cat: string;
+      candidateUrls: string[];
+      productId: string | null;
+      cacheKey: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const item of items.slice(0, 6)) {
+      const s = toSlot(item, sub);
+      const url = s.item.image;
+      if (isCurrentCutoutUrl(url) && typeof window !== "undefined") {
+        const img = new window.Image();
+        img.src = url;
+        continue;
+      }
+      if (!isUsableProductImage(url) || !/^https?:\/\//i.test(url) || isCurrentCutoutUrl(url)) continue;
+      const meta = cutoutKeyForSlot(s);
+      if (seen.has(meta.cacheKey) || cutoutCacheRef.current.has(meta.cacheKey) || cutoutInFlightRef.current.has(meta.cacheKey)) {
+        continue;
+      }
+      seen.add(meta.cacheKey);
+      batchEntries.push({ slot: s, ...meta });
+      if (batchEntries.length >= 6) break;
+    }
+    if (!batchEntries.length) return;
+    for (const entry of batchEntries) cutoutInFlightRef.current.add(entry.cacheKey);
+    void api<ProductCutoutBatchResponse>("/api/outfit/product-cutout/batch", {
+      method: "POST",
+      json: {
+        fast_only: true,
+        items: batchEntries.map((e) => ({
+          image_url: e.url,
+          candidate_urls: e.candidateUrls,
+          slot: e.cat,
+          title: e.slot.item.name,
+          product_id: e.productId,
+        })),
+      },
+    })
+      .then((res) => {
+        const results = res.results ?? [];
+        batchEntries.forEach((entry, idx) => {
+          const out = results[idx] ?? { image_url: null };
+          cutoutCacheRef.current.set(entry.cacheKey, out);
+          if (out.image_url && typeof window !== "undefined") {
+            const img = new window.Image();
+            img.src = out.image_url;
+          } else if (!out.image_url) {
+            rejectedProductIdsRef.current.add(entry.slot.item.id);
+          }
+        });
+      })
+      .catch(() => {
+        /* ignore background prewarm errors */
+      })
+      .finally(() => {
+        for (const entry of batchEntries) cutoutInFlightRef.current.delete(entry.cacheKey);
+      });
   }, []);
 
   const prewarmCutouts = useCallback((options: StudioSuggestion[]) => {
@@ -262,7 +332,7 @@ function Studio({ params }: { params: UrlParams }) {
       cacheKey: string;
     }> = [];
     const seen = new Set<string>();
-    for (const opt of options.slice(0, 2)) {
+    for (const opt of options.slice(0, 4)) {
       for (const s of opt.slots) {
         const url = s.item.image;
         if (isCurrentCutoutUrl(url) && typeof window !== "undefined") {
@@ -277,9 +347,9 @@ function Studio({ params }: { params: UrlParams }) {
         }
         seen.add(meta.cacheKey);
         batchEntries.push({ slot: s, ...meta });
-        if (batchEntries.length >= 6) break;
+        if (batchEntries.length >= 8) break;
       }
-      if (batchEntries.length >= 6) break;
+      if (batchEntries.length >= 8) break;
     }
     if (!batchEntries.length) return;
     for (const item of batchEntries) cutoutInFlightRef.current.add(item.cacheKey);
@@ -390,7 +460,8 @@ function Studio({ params }: { params: UrlParams }) {
     void api<ProductCutoutBatchResponse>("/api/outfit/product-cutout/batch", {
       method: "POST",
       json: {
-        fast_only: false,
+        // Interactive Studio stage ALWAYS uses fast_only CV v4 cutout (<300ms) so UI never stalls 10s on Gemini Vision/Image calls!
+        fast_only: true,
         items: toFetch.map((e) => ({
           image_url: e.url,
           candidate_urls: e.candidateUrls,
@@ -533,6 +604,27 @@ function Studio({ params }: { params: UrlParams }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ tự phối 1 lần khi mới mở từ nút "Phối đồ với món này"
   }, [pickedProduct]);
 
+  // ---------- Background pre-warm next 2 Shuffle decks on mount/filter change so first Shuffle click is 0ms instant! ----------
+  useEffect(() => {
+    if (pickedProduct || styleKeyword) return;
+    const timer = setTimeout(() => {
+      const next1 = OUTFIT_STYLES[(styleIndex + 1) % OUTFIT_STYLES.length];
+      const next2 = OUTFIT_STYLES[(styleIndex + 2) % OUTFIT_STYLES.length];
+      const targets = [
+        next1 ? (STYLE_OCCASION[next1.id] ?? "casual") : "work",
+        next2 ? (STYLE_OCCASION[next2.id] ?? "date") : "date",
+      ];
+      for (const occTarget of targets) {
+        const key = deckKey(occTarget, audience, budget, null);
+        if ((comboDeckRef.current.get(key)?.length ?? 0) === 0 && !prefetchingKeysRef.current.has(key)) {
+          void compose({ occasion: occTarget, silentPrefetch: true });
+        }
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- background warm when entering studio or switching audience/budget
+  }, [audience, budget, lockedSig]);
+
   // ---------- Gợi ý cả bộ từ hàng thật (C: /api/outfit/compose, sản phẩm lấy từ kho của B) ----------
   const effectiveAudienceForSlots = useCallback((currentSlots: OutfitSlot[]): StylingAudience | null => {
     if (audience) return audience;
@@ -566,6 +658,11 @@ function Studio({ params }: { params: UrlParams }) {
     const b = over.budget !== undefined ? over.budget : budget;
     const o = over.occasion !== undefined ? over.occasion : occasion;
     const key = deckKey(o, audience, b, over.styleQuery);
+
+    if (over.silentPrefetch) {
+      if (prefetchingKeysRef.current.has(key)) return;
+      prefetchingKeysRef.current.add(key);
+    }
 
     if (!over.silentPrefetch && slots.every((s) => locked.has(s.slotId))) {
       setNote({ kind: "info", text: t("allLocked") });
@@ -679,17 +776,24 @@ function Studio({ params }: { params: UrlParams }) {
         fail(e);
       }
     } finally {
-      if (!over.silentPrefetch && reqSeq === composeSeqRef.current) {
+      if (over.silentPrefetch) {
+        prefetchingKeysRef.current.delete(key);
+      } else if (reqSeq === composeSeqRef.current) {
         setBusy(null);
       }
     }
   }
 
-  // ---------- Xoay từng món bằng mũi tên ‹ › qua kho sản phẩm thật (POST /api/search fast_mode, cache theo subkind) ----------
+  // ---------- Xoay từng món bằng mũi tên ‹ › qua kho sản phẩm thật (POST /api/search fast_mode, xếp hạng hòa hợp theo outfit hiện tại) ----------
   const rotateSlotReal = useCallback(async (slotId: string, direction: -1 | 1) => {
     const target = slots.find((s) => s.slotId === slotId);
     if (!target || rotatingRef.current.has(slotId)) return;
     const sub = subkindOf(target.item);
+    const activeOcc = occasion ?? STYLE_OCCASION[style.id];
+    const pKey = poolKey(activeOcc, sub);
+    const otherSlots = slots.filter((s) => s.slotId !== slotId);
+    const effGender = effectiveAudienceForSlots(slots);
+
     const fallbackRotate = () => {
       const demoPool = getItemsBySubkind(FALLBACK_CATALOG, sub).map(catalogToUi);
       const nextItem = rotatePoolItem(demoPool, target.item.id, direction);
@@ -698,21 +802,20 @@ function Studio({ params }: { params: UrlParams }) {
       changed();
     };
 
-    const cached = (realPoolRef.current[sub] ?? []).filter((it) => !rejectedProductIdsRef.current.has(it.id));
-    if (cached.length > 0) {
-      const nextItem = rotatePoolItem(cached, target.item.id, direction);
+    const cachedRaw = (realPoolRef.current[pKey] ?? []).filter((it) => !rejectedProductIdsRef.current.has(it.id));
+    if (cachedRaw.length > 0) {
+      const nextItem = rotatePoolItem(cachedRaw, target.item.id, direction);
       if (nextItem) {
         const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, sub)])[0];
         setSlots((prev) => prev.map((s) => (s.slotId === slotId ? nextSlot : s)));
         changed();
+        prewarmSlotItems(cachedRaw, sub);
         return;
       }
     }
 
     rotatingRef.current.add(slotId);
     try {
-      const activeOcc = occasion ?? STYLE_OCCASION[style.id];
-      const effGender = effectiveAudienceForSlots(slots);
       const contextQuery = [
         SUBKIND_ROTATE_QUERY[sub],
         styleKeyword ?? "",
@@ -725,16 +828,18 @@ function Studio({ params }: { params: UrlParams }) {
           query: contextQuery,
           intent: { category: SUBKIND_TO_CATEGORY[sub], gender: effGender },
           filters: slotMaxPrice ? { price_max: slotMaxPrice } : {},
-          limit: 16,
+          limit: 20,
           fast_mode: true,
         },
       });
-      const realItems = filterUsableProducts(res.items ?? [])
+      const rawUi = filterUsableProducts(res.items ?? [])
         .filter((p) => isStudioGarment(p.title, p.category, sub) && !rejectedProductIdsRef.current.has(p.id))
         .map((p) => productToUi(p, sub));
-      if (realItems.length > 0) {
-        realPoolRef.current[sub] = realItems;
-        const nextItem = rotatePoolItem(realItems, target.item.id, direction);
+      const rankedItems = rankPoolForOutfit(rawUi, otherSlots, activeOcc, effGender);
+      if (rankedItems.length > 0) {
+        realPoolRef.current[pKey] = rankedItems;
+        prewarmSlotItems(rankedItems, sub);
+        const nextItem = rotatePoolItem(rankedItems, target.item.id, direction);
         if (nextItem) {
           const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, sub)])[0];
           setSlots((prev) => prev.map((s) => (s.slotId === slotId ? nextSlot : s)));
@@ -748,7 +853,7 @@ function Studio({ params }: { params: UrlParams }) {
     } finally {
       rotatingRef.current.delete(slotId);
     }
-  }, [slots, occasion, style.id, styleKeyword, budget, effectiveAudienceForSlots, applyCachedCutoutsToSlots]);
+  }, [slots, occasion, style.id, styleKeyword, budget, effectiveAudienceForSlots, applyCachedCutoutsToSlots, prewarmSlotItems]);
 
   function onPrompt(text: string): boolean {
     const p = parseStudioPrompt(text);
@@ -772,10 +877,11 @@ function Studio({ params }: { params: UrlParams }) {
   const remoteSearch = useCallback(async (query: string, slotOrZone: string): Promise<OutfitItemData[]> => {
     const q = query.trim();
     const sub = (slotOrZone in SUBKIND_TO_CATEGORY ? (slotOrZone as ItemSubkind) : undefined);
-    if (!q && sub && realPoolRef.current[sub]?.length) {
-      return realPoolRef.current[sub]!.filter((it) => !rejectedProductIdsRef.current.has(it.id)).slice(0, 6);
-    }
     const activeOcc = occasion ?? STYLE_OCCASION[style.id];
+    const pKey = sub ? poolKey(activeOcc, sub) : "";
+    if (!q && sub && realPoolRef.current[pKey]?.length) {
+      return realPoolRef.current[pKey]!.filter((it) => !rejectedProductIdsRef.current.has(it.id)).slice(0, 6);
+    }
     const effGender = effectiveAudienceForSlots(slots);
     const baseTerm = q || (sub ? SUBKIND_ROTATE_QUERY[sub] : "phụ kiện thời trang");
     const effectiveQuery = q
@@ -790,15 +896,17 @@ function Studio({ params }: { params: UrlParams }) {
           query: effectiveQuery,
           intent: category ? { category, gender: effGender } : (effGender ? { gender: effGender } : null),
           filters: slotMaxPrice ? { price_max: slotMaxPrice } : {},
-          limit: 10,
+          limit: 12,
           fast_mode: true,
         },
       });
-      const usable = filterUsableProducts(res.items ?? [])
+      const usableRaw = filterUsableProducts(res.items ?? [])
         .filter((p) => isStudioGarment(p.title, p.category, slotOrZone) && !rejectedProductIdsRef.current.has(p.id))
         .map((p) => productToUi(p, slotOrZone === "gap-top" ? undefined : slotOrZone));
+      const otherSlots = slots.filter((s) => s.slotId !== slotOrZone);
+      const usable = rankPoolForOutfit(usableRaw, otherSlots, activeOcc, effGender);
       if (!q && sub && usable.length > 0) {
-        realPoolRef.current[sub] = usable;
+        realPoolRef.current[pKey] = usable;
       }
       return usable.slice(0, 6);
     } catch {
@@ -876,6 +984,8 @@ function Studio({ params }: { params: UrlParams }) {
             const next = (styleIndex + direction + OUTFIT_STYLES.length) % OUTFIT_STYLES.length;
             const nextStyle = OUTFIT_STYLES[next] ?? OUTFIT_STYLES[0];
             const nextOccasion = STYLE_OCCASION[nextStyle.id] ?? "casual";
+            const afterNextStyle = OUTFIT_STYLES[(next + direction + OUTFIT_STYLES.length) % OUTFIT_STYLES.length];
+            const afterNextOcc = afterNextStyle ? (STYLE_OCCASION[afterNextStyle.id] ?? "casual") : null;
             setStyleIndex(next);
             setOccasion(nextOccasion);
             setTitle(null);
@@ -883,8 +993,10 @@ function Studio({ params }: { params: UrlParams }) {
             setTimeout(() => setPulse(false), 280);
 
             const key = deckKey(nextOccasion, audience, budget, null);
-            const deck = comboDeckRef.current.get(key);
-            if (deck && deck.length > 0) {
+            const deck = (comboDeckRef.current.get(key) ?? []).filter((opt) =>
+              opt.slots.every((s) => locked.has(s.slotId) || !rejectedProductIdsRef.current.has(s.item.id)),
+            );
+            if (deck.length > 0) {
               const [picked, ...rest] = deck;
               comboDeckRef.current.set(key, rest);
               showSuggestion(picked);
@@ -892,9 +1004,15 @@ function Studio({ params }: { params: UrlParams }) {
               if (rest.length <= 1) {
                 void compose({ occasion: nextOccasion, silentPrefetch: true });
               }
+              if (afterNextOcc && (comboDeckRef.current.get(deckKey(afterNextOcc, audience, budget, null))?.length ?? 0) === 0) {
+                void compose({ occasion: afterNextOcc, silentPrefetch: true });
+              }
               return;
             }
             void compose({ occasion: nextOccasion, fallbackDemoIndex: next });
+            if (afterNextOcc && afterNextOcc !== nextOccasion && (comboDeckRef.current.get(deckKey(afterNextOcc, audience, budget, null))?.length ?? 0) === 0) {
+              void compose({ occasion: afterNextOcc, silentPrefetch: true });
+            }
           }}
         />
         {cutoutState && slots.some((slot) => slot.item.id === pickedProduct?.id && slot.item.image === pickedImage) && (

@@ -77,7 +77,7 @@ _CUE_PATTERN = {
         ("heels", "giày cao gót"),
     ),
     "bags": (("tote", "túi tote"), ("crossbody", "túi đeo chéo"), ("handbag", "túi xách")),
-    "accessories": (("sunglasses", "kính râm"), ("belt", "thắt lưng"), ("necklace", "dây chuyền")),
+    "accessories": (("sunglasses", "kính râm"), ("cap", "mũ lưỡi trai"), ("necklace", "dây chuyền")),
 }
 _GARMENT_TERMS = {phrase for alternatives in _CUE_PATTERN.values() for phrase, _ in alternatives}
 _STYLE_WORDS = {
@@ -131,7 +131,7 @@ _CURATED_ARCHETYPES: list[tuple[tuple[str, ...], str, str, dict[str, tuple[str, 
             "dresses": ("đầm midi", "smart_casual", "cream"),
             "shoes": ("giày loafer", "smart_casual", "brown"),
             "bags": ("túi xách", "smart_casual", "brown"),
-            "accessories": ("thắt lưng", "smart_casual", "brown"),
+            "accessories": ("kính râm", "smart_casual", "black"),
         },
     ),
     (
@@ -145,7 +145,7 @@ _CURATED_ARCHETYPES: list[tuple[tuple[str, ...], str, str, dict[str, tuple[str, 
             "dresses": ("đầm midi", "smart_casual", "navy"),
             "shoes": ("giày loafer", "smart_casual", "black"),
             "bags": ("túi tote", "smart_casual", "black"),
-            "accessories": ("thắt lưng", "smart_casual", "black"),
+            "accessories": ("kính râm", "smart_casual", "black"),
         },
     ),
     (

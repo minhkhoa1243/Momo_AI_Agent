@@ -132,8 +132,17 @@ class ApiKeyPool:
             soonest = min(until for until, _ in self._cooldowns.values())
             return max(0, int(round(soonest - now)))
 
-    def get_active_key(self, *, allow_fallback_when_all_cooled: bool = False) -> str | None:
-        """Return the current healthy key, rotating past cooled-down keys automatically."""
+    def get_active_key(
+        self,
+        *,
+        allow_fallback_when_all_cooled: bool = False,
+        advance: bool = False,
+    ) -> str | None:
+        """
+        Return the current healthy key, skipping cooled-down keys automatically.
+        When `advance=True`, advances the round-robin cursor so consecutive calls spread
+        evenly across all configured healthy keys before any single key hits quota.
+        """
         now = time.monotonic()
         with self._lock:
             n = len(self._keys)
@@ -143,29 +152,44 @@ class ApiKeyPool:
                 idx = (self._cursor + offset) % n
                 cand = self._keys[idx]
                 if not self._is_cooled_down_locked(cand, now):
-                    self._cursor = idx
+                    self._cursor = ((idx + 1) % n) if (advance and n > 1) else idx
                     return cand
             if allow_fallback_when_all_cooled:
                 # Pick whichever key recovers soonest
                 best_idx = min(range(n), key=lambda i: self._cooldowns.get(self._keys[i], (0.0, ""))[0])
-                self._cursor = best_idx
+                self._cursor = ((best_idx + 1) % n) if (advance and n > 1) else best_idx
                 return self._keys[best_idx]
             return None
 
-    def iter_candidate_keys(self, *, allow_fallback_when_all_cooled: bool = False) -> list[str]:
-        """Return all currently healthy keys ordered starting from the active cursor."""
+    def iter_candidate_keys(
+        self,
+        *,
+        allow_fallback_when_all_cooled: bool = False,
+        advance: bool = True,
+    ) -> list[str]:
+        """
+        Return all currently healthy keys ordered starting from the active cursor.
+        By default (`advance=True`), proactively advances the round-robin cursor by 1
+        so each request automatically rotates across all healthy keys (AI Studio,
+        Vertex Express, Groq, Cerebras, OpenRouter, Serper, etc.) while still failing
+        over within the same request if a key returns 429/timeout/5xx.
+        """
         now = time.monotonic()
         with self._lock:
             n = len(self._keys)
             if n == 0:
                 return []
-            ordered = [self._keys[(self._cursor + offset) % n] for offset in range(n)]
-            healthy = [k for k in ordered if not self._is_cooled_down_locked(k, now)]
-            if healthy:
-                return healthy
+            ordered_indices = [(self._cursor + offset) % n for offset in range(n)]
+            healthy_indices = [i for i in ordered_indices if not self._is_cooled_down_locked(self._keys[i], now)]
+            if healthy_indices:
+                if advance and n > 1:
+                    self._cursor = (healthy_indices[0] + 1) % n
+                return [self._keys[i] for i in healthy_indices]
             if allow_fallback_when_all_cooled:
-                soonest_key = min(self._keys, key=lambda k: self._cooldowns.get(k, (0.0, ""))[0])
-                return [soonest_key]
+                soonest_idx = min(range(n), key=lambda i: self._cooldowns.get(self._keys[i], (0.0, ""))[0])
+                if advance and n > 1:
+                    self._cursor = (soonest_idx + 1) % n
+                return [self._keys[soonest_idx]]
             return []
 
     def classify_error(self, exc: BaseException | str) -> tuple[bool, float, str]:
@@ -226,8 +250,6 @@ class ApiKeyPool:
     def mark_success(self, key: str) -> None:
         with self._lock:
             self._cooldowns.pop(key, None)
-            if key in self._keys:
-                self._cursor = self._keys.index(key)
 
     def snapshot(self) -> dict[str, Any]:
         """Safe telemetry summary (never exposes key strings or prefixes)."""
@@ -250,6 +272,7 @@ class ApiKeyPool:
                 "available_keys": available,
                 "cooled_down_keys": len(cooled),
                 "active_slot": (self._cursor + 1) if n else 0,
+                "rotation_mode": "round_robin_with_cooldown" if n > 1 else "single_with_cooldown",
                 "soonest_recovery_s": soonest,
             }
             if self.provider == "gemini" and n:

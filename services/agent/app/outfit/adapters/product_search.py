@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -59,17 +61,52 @@ class BPipelineProductSearch:
     """Nối trực tiếp vào pipeline tìm kiếm & xếp hạng của B (ParallelSearchEngine + RankingEngine)."""
 
     name = "b_pipeline"
+    _FAST_POOL_TTL_S = 120.0
 
-    def __init__(self, search_engine: Any = None, ranking_engine: Any = None) -> None:
+    def __init__(self, search_engine: Any = None, ranking_engine: Any = None, repo: Any = None) -> None:
         if search_engine is not None and ranking_engine is not None:
             self._search_engine = search_engine
             self._ranking_engine = ranking_engine
+            self._repo = repo
         else:
             from app.container import build_container
 
             b_container = build_container()
             self._search_engine = b_container.search_engine
             self._ranking_engine = b_container.ranking_engine
+            self._repo = repo if repo is not None else b_container.repo
+        # category -> (expires_monotonic, list[Product]) for sub-15ms Style Studio fast_mode shuffles
+        self._fast_pool_cache: dict[str, tuple[float, list[Any]]] = {}
+
+    async def _get_fast_category_pool(self, category: str) -> list[Any]:
+        """
+        Fetch & cache a diverse slice of catalog products for `category` directly from DB
+        (combining top-selling items AND newest local-brand items so modern local brands aren't
+        starved by legacy Tiki items with high sold_count) with zero LLM/embedding latency.
+        """
+        if self._repo is None:
+            return []
+        now = time.monotonic()
+        cached = self._fast_pool_cache.get(category)
+        if cached and now < cached[0]:
+            return cached[1]
+        try:
+            sold_rows, newest_rows = await asyncio.gather(
+                self._repo.query_structured(category=category, sort_by="sold_desc", limit=90),
+                self._repo.query_structured(category=category, sort_by="newest", limit=90),
+                return_exceptions=True,
+            )
+            deduped: dict[str, Any] = {}
+            for batch in (newest_rows, sold_rows):
+                if isinstance(batch, list):
+                    for prod in batch:
+                        deduped.setdefault(prod.id, prod)
+            pool = list(deduped.values())
+            if pool:
+                self._fast_pool_cache[category] = (now + self._FAST_POOL_TTL_S, pool)
+            return pool
+        except Exception:
+            return []
 
     def _to_b_request(self, q: CandidateQuery) -> Any:
         from app.schemas.intent import ParsedIntent
@@ -139,22 +176,43 @@ class BPipelineProductSearch:
         )
 
     async def search(self, q: CandidateQuery) -> list[CandidateProduct]:
+        from app.connectors.gemini_db import is_placeholder_product, is_unrequested_intimate_or_swim
+
         from ..product_cutout import is_current_cutout_url
 
         intent = self._to_b_request(q)
-        threshold = 0.35 if q.keyword else 0.20
-        # In interactive fast_mode Shuffle, NEVER trigger slow 5-8s live-web fallback crawls!
-        should_sup = (
-            None
-            if q.fast_mode
-            else (lambda products: len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3)
-        )
-        search_res = await self._search_engine.search(
-            intent,
-            limit_per_source=max(48 if q.fast_mode else 40, q.limit * 3),
-            should_supplement=should_sup,
-        )
-        ranked_cards = self._ranking_engine.rank(search_res.products, intent, relevance_threshold=threshold)
+        threshold = 0.25 if (q.keyword and q.fast_mode) else (0.35 if q.keyword else 0.20)
+
+        raw_products: list[Any] = []
+        if q.fast_mode and self._repo is not None:
+            fast_pool = await self._get_fast_category_pool(q.category)
+            if fast_pool:
+                raw_products = [
+                    p
+                    for p in fast_pool
+                    if not (getattr(self._repo, "name", "") == "supabase" and is_placeholder_product(p))
+                    and not is_unrequested_intimate_or_swim(p.title, intent.raw_query)
+                ]
+
+        if not raw_products:
+            # In interactive fast_mode Shuffle, NEVER trigger slow 5-8s live-web fallback crawls!
+            should_sup = (
+                None
+                if q.fast_mode
+                else (lambda products: len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3)
+            )
+            search_res = await self._search_engine.search(
+                intent,
+                limit_per_source=max(48 if q.fast_mode else 40, q.limit * 3),
+                should_supplement=should_sup,
+            )
+            raw_products = search_res.products
+
+        ranked_cards = self._ranking_engine.rank(raw_products, intent, relevance_threshold=threshold)
+        if not ranked_cards and q.fast_mode and q.keyword:
+            # If the specific archetype keyword had no exact match in cache, fall back to general category pool
+            relaxed_intent = intent.model_copy(update={"keywords_vi": [], "raw_query": _CATEGORY_KEYWORDS_VI.get(q.category, q.category)})
+            ranked_cards = self._ranking_engine.rank(raw_products, relaxed_intent, relevance_threshold=0.15)
 
         excluded = set(q.exclude_ids)
         candidates: list[CandidateProduct] = []

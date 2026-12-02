@@ -269,6 +269,138 @@ def test_cutout_v4_rejects_rectangles_and_human_models_and_strips_promo_badges()
     assert q_loafer.is_valid is True
     assert q_loafer.render_as_pair is True
 
+    # 4. Folded tilted dress shirt packshot (Screenshot 1 Anton reproduction) -> MUST reject!
+    folded_shirt = Image.new("RGBA", (240, 240), (0, 0, 0, 0))
+    df = ImageDraw.Draw(folded_shirt)
+    # Tilted solid rectangular folded shirt at ~28 degrees
+    df.polygon([(40, 85), (145, 30), (210, 155), (105, 210)], fill=(150, 175, 220, 255))
+    q_folded = inspect_cutout_quality(folded_shirt, "tops", title="Áo Sơ Mi Nam Anton")
+    assert q_folded.is_valid is False
+    assert q_folded.reason == "folded_or_packaged_garment"
+
+    # 5. Waist-down model olive trousers with light-blue tucked-in shirt cuffs at top & black shoes at bottom -> MUST reject!
+    model_pants = Image.new("RGBA", (180, 320), (0, 0, 0, 0))
+    dp = ImageDraw.Draw(model_pants)
+    # Protruding light-blue shirt sleeves/cuffs above waistband (y=0..46)
+    dp.rectangle((22, 0, 158, 46), fill=(215, 224, 238, 255))
+    # Olive trouser waist + legs (y=46..288)
+    dp.rectangle((40, 46, 140, 130), fill=(95, 92, 62, 255))
+    dp.rectangle((42, 130, 84, 288), fill=(95, 92, 62, 255))
+    dp.rectangle((96, 130, 138, 288), fill=(95, 92, 62, 255))
+    # Black dress shoes attached at bottom (y=288..320)
+    dp.ellipse((36, 288, 86, 319), fill=(20, 20, 24, 255))
+    dp.ellipse((94, 288, 144, 319), fill=(20, 20, 24, 255))
+    q_model_pants = inspect_cutout_quality(model_pants, "bottoms", title="Quần Âu Nam Ống Suông Xanh Rêu")
+    assert q_model_pants.is_valid is False
+    assert q_model_pants.reason == "human_model_detected"
+
+    # 6. Clean flat-lay olive trousers (no shirt cuffs, no shoes) -> MUST pass!
+    clean_pants = Image.new("RGBA", (180, 300), (0, 0, 0, 0))
+    dc = ImageDraw.Draw(clean_pants)
+    dc.rectangle((42, 10, 138, 115), fill=(95, 92, 62, 255))
+    dc.rectangle((44, 115, 84, 290), fill=(95, 92, 62, 255))
+    dc.rectangle((96, 115, 136, 290), fill=(95, 92, 62, 255))
+    q_clean_pants = inspect_cutout_quality(clean_pants, "bottoms", title="Quần Kaki Nam Ống Suông")
+    assert q_clean_pants.is_valid is True
+
+
+@pytest.mark.asyncio
+async def test_compose_blocks_belts_from_accessories_slot_and_deprioritizes_stiff_office_on_dates():
+    class _DateSearch:
+        name = "b_pipeline"
+
+        async def search(self, q: CandidateQuery):
+            data = {
+                "tops": [
+                    CandidateProduct(
+                        id="stiff-anton",
+                        title="Áo Sơ Mi Nam Công Sở Trung Niên Anton",
+                        category="tops",
+                        gender="male",
+                        source="tiki",
+                        price=390_000,
+                        attributes={"color": "blue", "style": "smart_casual"},
+                    ),
+                    CandidateProduct(
+                        id="linen-clean",
+                        title="Áo Sơ Mi Linen Nam Trắng Kem",
+                        category="tops",
+                        gender="male",
+                        source="local_brand",
+                        price=450_000,
+                        rating=4.9,
+                        sold_count=85,
+                        attributes={
+                            "color": "white",
+                            "style": "smart_casual",
+                            "cutout_url": "https://cdn.example/product-cutouts/v4-none-linen.png",
+                        },
+                    ),
+                ],
+                "bottoms": [
+                    CandidateProduct(
+                        id="chino-clean",
+                        title="Quần Kaki Nam Ống Suông Màu Be",
+                        category="bottoms",
+                        gender="male",
+                        source="local_brand",
+                        price=490_000,
+                        attributes={
+                            "color": "beige",
+                            "style": "smart_casual",
+                            "cutout_url": "https://cdn.example/product-cutouts/v4-none-chino.png",
+                        },
+                    ),
+                ],
+                "accessories": [
+                    CandidateProduct(
+                        id="belt-bad",
+                        title="Thắt Lưng Da Bò Nam Cao Cấp",
+                        category="accessories",
+                        gender="male",
+                        source="tiki",
+                        price=290_000,
+                        attributes={"color": "black", "style": "smart_casual"},
+                    ),
+                    CandidateProduct(
+                        id="shades-good",
+                        title="Kính Râm Gọng Đen Cổ Điển",
+                        category="accessories",
+                        gender="unisex",
+                        source="local_brand",
+                        price=320_000,
+                        attributes={"color": "black", "style": "smart_casual"},
+                    ),
+                ],
+            }
+            return data.get(q.category, [])
+
+    svc = ComposeService(
+        _DateSearch(),
+        None,
+        MemoryJobStore(),
+        SimpleNamespace(debug_trace=False),
+        StyleInspiration(None),
+    )
+    req = ComposeRequest(
+        gender="male",
+        locale="en",
+        constraints=ComposeConstraints(occasion="date"),
+        items=[GarmentItem(id=c, category=c) for c in ("tops", "bottoms", "accessories")],
+        num_combos=3,
+        include_flatlay=False,
+        fast_mode=True,
+    )
+    res = await svc.run(req)
+    assert res.combos
+    top_combo = res.combos[0]
+    ids = {it.product.id for it in top_combo.items if it.product}
+    assert "belt-bad" not in ids
+    assert "shades-good" in ids
+    assert "linen-clean" in ids
+    # English locale emits natural English reason, not Vietnamese boilerplate
+    assert "trung tính" not in top_combo.reason.lower()
+
 
 @pytest.mark.asyncio
 async def test_compose_enforces_gender_coherence_and_fast_archetype_skips_llm():

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot } from "@/lib/style-studio/layers";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot } from "@/lib/style-studio/layers";
 import { resolveOutfitEndpoint, type Combo } from "@/lib/contracts/outfit";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
@@ -64,10 +64,50 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     expect(isStudioGarment("Bộ Vest Be Sáng Kẻ Sọc", "tops", "top")).toBe(false);
     expect(isStudioGarment("Set bộ pijama kẻ sọc hồng", "bottoms", "bottom")).toBe(false);
     expect(isStudioGarment("Áo Thun Cotton Compact Trắng", "tops", "top")).toBe(true);
+    // Belts, wallets, socks, and gift-boxed items must NEVER enter head/hat slots!
+    expect(isStudioGarment("Thắt lưng da bò nam mặt khóa tự động", "accessories", "hat")).toBe(false);
+    expect(isStudioGarment("Classic Black Leather Belt", "accessories", "accessories")).toBe(false);
+    expect(isStudioGarment("Ví da nam cầm tay cao cấp", "accessories", "gap-top")).toBe(false);
+    expect(isStudioGarment("Mũ lưỡi trai đen tối giản", "accessories", "hat")).toBe(true);
+    expect(isStudioGarment("Kính râm gọng tròn cổ điển", "accessories", "eyewear")).toBe(true);
+    expect(isStudioGarment("Áo Sơ Mi Nam Hộp Quà Tặng Cao Cấp", "tops", "top")).toBe(false);
     expect(comboItemToSlot({
       slot: "shoes", locked: false,
       product: { id: "wipes", source: "tiki", title: "Khăn giấy lau sneaker", category: "shoes", price: 20_000, images: [] },
     })).toBeNull();
+  });
+  it("rankPoolForOutfit ưu tiên cutout v4 sạch, cùng giới tính và hợp dịp mặc khi bấm mũi tên < >", () => {
+    const stageOthers = [
+      toSlot(productToUi({
+        id: "b1", source: "local_brand", title: "Quần kaki nam ống suông màu be", category: "bottoms",
+        price: 490_000, url: "https://shop.vn/b1", images: ["https://cdn/product-cutouts/v4-none-b1.png"],
+        attributes: { gender: "male", color: "beige", style: "casual" },
+      }), "bottom"),
+    ];
+    const stiffOldOffice = productToUi({
+      id: "top-stiff", source: "tiki", title: "Áo Sơ Mi Nam Công Sở Trung Niên", category: "tops",
+      price: 350_000, url: "https://tiki.vn/t1", images: ["https://cdn/raw-stiff.jpg"],
+      attributes: { gender: "male", color: "blue", style: "formal" },
+    }, "top");
+    const wrongGender = productToUi({
+      id: "top-female", source: "local_brand", title: "Áo Blouse Nữ Trắng", category: "tops",
+      price: 380_000, url: "https://shop.vn/f1", images: ["https://cdn/product-cutouts/v4-none-f1.png"],
+      attributes: { gender: "female", color: "white", style: "casual" },
+    }, "top");
+    const cleanDateShirt = productToUi({
+      id: "top-clean", source: "local_brand", title: "Áo Sơ Mi Linen Nam Trắng Kem", category: "tops",
+      price: 450_000, url: "https://shop.vn/m1",
+      images: ["https://cdn/raw-m1.jpg"],
+      attributes: {
+        cutout_url: "https://cdn/product-cutouts/v4-none-m1.png",
+        gender: "male", color: "white", style: "smart_casual",
+      },
+      rating: 4.9, sold_count: 120,
+    }, "top");
+
+    const ranked = rankPoolForOutfit([stiffOldOffice, wrongGender, cleanDateShirt], stageOthers, "date", "male");
+    expect(ranked[0].id).toBe("top-clean");
+    expect(ranked[ranked.length - 1].id).toBe("top-female");
   });
   it("chỉ ưu tiên cutout_url v4 đã xác thực, bỏ qua cutout v3 cũ và hỗ trợ endpoint batch", () => {
     expect(isCurrentCutoutUrl("https://cdn/product-cutouts/v4-none-shoe.png")).toBe(true);

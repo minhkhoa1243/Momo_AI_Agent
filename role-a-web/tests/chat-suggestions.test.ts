@@ -55,7 +55,7 @@ describe("buildChatSuggestions", () => {
     expect(second).not.toEqual(third);
   });
 
-  it("adapts suggestions using search frequency and saved outfits", () => {
+  it("adapts naturally to search frequency and saved outfits without robotic Mad-Libs", () => {
     const freq: SearchFrequencyMap = {
       "Men's straight black jeans": { count: 5, lastAt: Date.now() },
       "Quần jean nam ống suông": { count: 3, lastAt: Date.now() },
@@ -69,18 +69,37 @@ describe("buildChatSuggestions", () => {
     });
 
     expect(viSuggestions).toHaveLength(4);
-    expect(viSuggestions[0].toLowerCase()).toContain("nam");
-    expect(viSuggestions[0].toLowerCase()).toMatch(/quần|jean/);
+    expect(viSuggestions[0].toLowerCase()).toMatch(/đã lưu|vừa lưu/);
+    // Never emit robotic template concatenations
+    for (const line of viSuggestions) {
+      expect(line).not.toMatch(/phối hợp với outfit đã lưu/i);
+      expect(line).not.toMatch(/, đánh giá cao$/i);
+    }
   });
 
-  it("supports English personalized prompts linked to saved outfits", () => {
-    const enSuggestions = buildChatSuggestions({
+  it("supports natural English companion prompts linked to saved outfits and excludes noise/recent repeats", () => {
+    const firstPass = buildChatSuggestions({
       locale: "en",
       visitSeed: 3,
       savedOutfits: [SAVED_WORK_OUTFIT],
+      historyTitles: ["áo cặc", "đĩ mẹ mày", ".env của supabase", "phạm minh khoa"],
     });
 
-    expect(enSuggestions).toHaveLength(4);
-    expect(enSuggestions[0].toLowerCase()).toContain("saved style");
+    expect(firstPass).toHaveLength(4);
+    expect(firstPass[0].toLowerCase()).toMatch(/saved (shirts|pieces|look|outfit)/);
+    for (const line of firstPass) {
+      expect(line).not.toMatch(/to match your saved style/i);
+      expect(line).not.toMatch(/supabase|cặc/i);
+    }
+
+    // Putting a previous suggestion into historyTitles must demote it on the next visit
+    const secondPass = buildChatSuggestions({
+      locale: "en",
+      visitSeed: 3,
+      savedOutfits: [SAVED_WORK_OUTFIT],
+      historyTitles: [firstPass[0], firstPass[1]],
+    });
+    expect(secondPass).not.toContain(firstPass[0]);
+    expect(secondPass).not.toContain(firstPass[1]);
   });
 });

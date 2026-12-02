@@ -614,25 +614,48 @@ class GeminiProvider(LLMProvider):
             temperature=temperature,
             thinking_config=self._minimal_thinking_cfg(types),
         )
-        try:
-            stream = await self._client.aio.models.generate_content_stream(
-                model=self._model,
-                contents=prompt,
-                config=config,
-            )
-            async for chunk in stream:
-                piece = getattr(chunk, "text", None)
-                if piece:
-                    yield piece
-            return
-        except Exception as exc:
-            active = self._key_pool.get_active_key()
-            if active:
-                self._key_pool.mark_failed(active, exc)
-            logger.debug("Gemini async stream fell back to generate_text: %s", exc)
-            text, _ = await self.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
-            if text:
-                yield text
+        override = getattr(self, "_override_client", None)
+        if override is not None:
+            try:
+                stream = await override.aio.models.generate_content_stream(
+                    model=self._model,
+                    contents=prompt,
+                    config=config,
+                )
+                async for chunk in stream:
+                    piece = getattr(chunk, "text", None)
+                    if piece:
+                        yield piece
+                return
+            except Exception as exc:
+                logger.debug("Gemini override async stream fell back to generate_text: %s", exc)
+        else:
+            candidates = self._key_pool.iter_candidate_keys()
+            for key in candidates:
+                try:
+                    client = self._client_for_key(key)
+                    stream = await client.aio.models.generate_content_stream(
+                        model=self._model,
+                        contents=prompt,
+                        config=config,
+                    )
+                    emitted = False
+                    async for chunk in stream:
+                        piece = getattr(chunk, "text", None)
+                        if piece:
+                            emitted = True
+                            yield piece
+                    if emitted:
+                        self._key_pool.mark_success(key)
+                        return
+                except Exception as exc:
+                    rotated, _ = self._key_pool.mark_failed(key, exc)
+                    logger.debug("Gemini async stream rotated/fell back (%s)", exc)
+                    if not rotated:
+                        break
+        text, _ = await self.generate_text(prompt, system_instruction=system_instruction, temperature=temperature)
+        if text:
+            yield text
 
     async def embed_text(self, text: str) -> list[float] | None:
         norm_key = " ".join((text or "").lower().split())[:400]
@@ -1301,6 +1324,7 @@ class MultiProviderLLMRouter(LLMProvider):
         providers: list[LLMProvider],
         *,
         cooldown_seconds: float = 90.0,
+        auto_rotate: bool = False,
     ):
         if not providers:
             raise ValueError("MultiProviderLLMRouter requires at least 1 provider.")
@@ -1309,6 +1333,7 @@ class MultiProviderLLMRouter(LLMProvider):
         self.fallback: LLMProvider = self.providers[1] if len(self.providers) > 1 else self.providers[0]
         self.name = "+".join(p.name for p in self.providers)
         self._cooldown = max(10.0, float(cooldown_seconds))
+        self._auto_rotate = bool(auto_rotate)
         self._down_until: dict[str, float] = {}
         self._cursor = 0
         self.last_error: str | None = None
@@ -1335,10 +1360,12 @@ class MultiProviderLLMRouter(LLMProvider):
 
     def _ordered_candidates(self) -> list[LLMProvider]:
         n = len(self.providers)
-        rotated = [self.providers[(self._cursor + i) % n] for i in range(n)]
-        healthy = [p for p in rotated if self._is_healthy(p)]
-        if healthy:
-            return healthy
+        rotated_indices = [(self._cursor + i) % n for i in range(n)]
+        healthy_indices = [i for i in rotated_indices if self._is_healthy(self.providers[i])]
+        if healthy_indices:
+            if self._auto_rotate and n > 1:
+                self._cursor = (healthy_indices[0] + 1) % n
+            return [self.providers[i] for i in healthy_indices]
         # If every provider is in cooldown, try the one recovering soonest as last resort
         return [min(self.providers, key=lambda p: self._down_until.get(p.name, 0.0))]
 
@@ -1455,8 +1482,10 @@ class FallbackCloudLLMRouter(MultiProviderLLMRouter):
         primary: LLMProvider,
         fallback: LLMProvider,
         cooldown_seconds: float = 300.0,
+        *,
+        auto_rotate: bool = False,
     ):
-        super().__init__([primary, fallback], cooldown_seconds=cooldown_seconds)
+        super().__init__([primary, fallback], cooldown_seconds=cooldown_seconds, auto_rotate=auto_rotate)
         self.primary = primary
         self.fallback = fallback
 
@@ -1482,10 +1511,12 @@ def _try_build_cloud_llm(
             primary=openai,
             fallback=gemini,
             cooldown_seconds=settings.api_budget_429_cooldown_seconds,
+            auto_rotate=settings.llm_auto_rotate_providers,
         )
     return MultiProviderLLMRouter(
         providers,
         cooldown_seconds=settings.api_budget_429_cooldown_seconds,
+        auto_rotate=settings.llm_auto_rotate_providers,
     )
 
 

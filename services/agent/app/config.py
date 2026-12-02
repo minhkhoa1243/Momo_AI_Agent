@@ -111,6 +111,8 @@ class Settings(BaseSettings):
 
     api_key_timeout_cooldown_seconds: int = 35
     api_key_auth_cooldown_seconds: int = 600
+    # Proactively round-robin across all healthy configured cloud AI providers (Google + free AI APIs)
+    llm_auto_rotate_providers: bool = True
 
     # Text-embedding backend, independent of the chat/vision provider:
     # auto (same provider as chat) | gemini | openai | ollama | none.

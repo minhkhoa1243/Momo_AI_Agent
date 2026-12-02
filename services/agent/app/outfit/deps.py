@@ -98,6 +98,7 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
             search: Any = BPipelineProductSearch(
                 search_engine=b_container.search_engine,
                 ranking_engine=b_container.ranking_engine,
+                repo=b_container.repo,
             )
         else:
             search = BPipelineProductSearch()

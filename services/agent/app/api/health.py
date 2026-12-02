@@ -52,6 +52,7 @@ async def health(request: Request) -> dict[str, Any]:
         "visual_browser_enabled": container.settings.enable_visual_browser_agent,
         "auth_enabled": bool(container.settings.agent_api_key),
         "llm_provider": container.llm.name,
+        "llm_auto_rotate_providers": container.settings.llm_auto_rotate_providers,
         "db_backend": container.repo.name,
         "cache_backend": container.cache.name,
         "enabled_connectors": [c.name for c in container.connectors if c.is_enabled],

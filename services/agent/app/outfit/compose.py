@@ -71,6 +71,24 @@ _CHILDRENSWEAR = re.compile(
     r"baby|babies|toddler[s]?|kid[s]?|child(?:ren)?|infant[s]?|junior[s]?|youth|grade school|"
     r"little (?:boys?|girls?)|boys|girls)\b"
 )
+# Accessories that must NEVER be placed into upper head/neck anatomical slots on the Studio stage
+_NON_HEAD_ACCESSORY_RE = re.compile(
+    r"\b(?:that lung|day nit|belts?|vi da|vi nam|vi nu|vi cam tay|wallets?|card\s*holders?|"
+    r"tat chan|vo chan|tat co|socks?|ca vat|necktie|bow\s*tie|do lot|quan lot|boxer|briefs?|"
+    r"dong ho|watches?|nuoc hoa|perfume|moc khoa|keychain|khan tay|handkerchief|găng tay|gang tay|gloves?)\b"
+)
+_HEAD_ACCESSORY_RE = re.compile(
+    r"\b(?:mu|non|caps?|beanies?|bucket|hats?|berets?|visors?|kinh|sunglass\w*|eyewear|gong kinh|"
+    r"day chuyen|vong co|necklaces?|pendants?|chokers?)\b"
+)
+_PACKAGED_OR_FOLDED_RE = re.compile(
+    r"\b(?:hop qua|qua tang|tang kem hop|gap san|dong hop|gift\s*box|gift\s*set)\b"
+)
+_STIFF_OFFICE_RE = re.compile(r"\b(?:trung nien|cong so|van phong|doanh nhan)\b")
+_ATHLETIC_SHOE_RE = re.compile(r"\b(?:chay bo|running|tap gym|training|bong ro|da bong|football|soccer)\b")
+_FORMAL_SHOE_RE = re.compile(r"\b(?:giay tay|oxford|derby|loafer|giay luoi|giay da nam)\b")
+_FORMAL_BOTTOM_RE = re.compile(r"\b(?:quan tay|quan au|tailored|trousers?)\b")
+_ATHLETIC_BOTTOM_RE = re.compile(r"\b(?:quan dui|the thao|jogger|gym|running|short the thao)\b")
 _GARMENT_TYPES = {
     "shoes": (
         ("giay chay bo", "running", "giay tap gym", "training"),
@@ -135,6 +153,11 @@ def _matches_style(product: CandidateProduct, gender: Gender | None, guidance: S
     age = _padded_title(str(product.attributes.get("age_group") or ""))
     if _CHILDRENSWEAR.search(title + age) or (product.category == "shoes" and " gs " in title):
         return False
+    if _PACKAGED_OR_FOLDED_RE.search(title):
+        return False
+    if product.category == "accessories":
+        if _NON_HEAD_ACCESSORY_RE.search(title) or not _HEAD_ACCESSORY_RE.search(title):
+            return False
     if gender in {"male", "female"}:
         title_gender = infer_gender(product.title)
         if title_gender not in {gender, "unisex"} or product.gender not in {None, gender, "unisex"}:
@@ -147,6 +170,45 @@ def _matches_style(product: CandidateProduct, gender: Gender | None, guidance: S
             actual = next((terms for terms in types if any(f" {term} " in title for term in terms)), ())
             return target == actual
     return True
+
+
+def _combo_quality_adjustment(items: list[ComboItem], occasion: str | None) -> float:
+    """
+    General data-driven quality & style-coherence adjustment:
+    - Rewards verified v4 studio cutouts and proven rating/sales signals.
+    - Penalizes stiff formal/middle-aged office garments on relaxed/date/street/sport occasions.
+    - Penalizes clear footwear-vs-bottoms formality clashes (e.g. running shoes + dress trousers).
+    """
+    from .product_cutout import is_current_cutout_url
+
+    adj = 0.0
+    bottom_titles: list[str] = []
+    shoe_titles: list[str] = []
+    relaxed_occ = occasion in {"casual", "date", "sport"}
+
+    for item in items:
+        p = item.product
+        if p is None:
+            continue
+        t = _padded_title(p.title)
+        if item.slot == "bottoms":
+            bottom_titles.append(t)
+        elif item.slot == "shoes":
+            shoe_titles.append(t)
+        if is_current_cutout_url(p.attributes.get("cutout_url")):
+            adj += 0.10
+        if (p.rating or 0.0) >= 4.5 or (p.sold_count or 0) >= 10:
+            adj += 0.03
+        if relaxed_occ and _STIFF_OFFICE_RE.search(t):
+            adj -= 0.24
+
+    for bt in bottom_titles:
+        for st in shoe_titles:
+            if _FORMAL_BOTTOM_RE.search(bt) and _ATHLETIC_SHOE_RE.search(st):
+                adj -= 0.18
+            elif _ATHLETIC_BOTTOM_RE.search(bt) and _FORMAL_SHOE_RE.search(st):
+                adj -= 0.18
+    return adj
 
 
 def _sleeve_length(value: str) -> str | None:
@@ -413,10 +475,16 @@ class ComposeService:
             locked_items.append(ComboItem(slot=item.category, locked=True, source_item=item, product=item.product))
 
         with tr.sync_step("enumerate") as s:
-            sampled = [pools[i.id][:SAMPLE_PER_SLOT] if plan else sample_candidates(pools[i.id], rng) for i in unlocked]
+            sampled = [
+                pools[i.id][:SAMPLE_PER_SLOT]
+                if (plan and recommendation.photo)
+                else sample_candidates(pools[i.id], rng)
+                for i in unlocked
+            ]
             space = list(islice(product(*sampled), MAX_ENUM)) if unlocked else [()]
             s["n"] = len(space)
 
+        eff_occ_score, _ = self._infer_context_from_request(req)
         with tr.sync_step("score") as s:
             scored: list[tuple[float, Combo]] = []
             for choice in space:
@@ -426,7 +494,13 @@ class ComposeService:
                 items = locked_items + new_items
                 if not _combo_gender_coherent(items, gender):
                     continue
-                br, reason = score_combo([i.color for i in items], [i.style for i in items], req.constraints.occasion)
+                br, reason = score_combo(
+                    [i.color for i in items],
+                    [i.style for i in items],
+                    req.constraints.occasion,
+                    locale=req.locale,
+                )
+                quality_adj = _combo_quality_adjustment(items, eff_occ_score)
                 budget = req.constraints.budget  # ngân sách chỉ áp cho phần CÒN LẠI (Overview §4.1)
                 combo = Combo(
                     id=combo_id(items),
@@ -446,9 +520,10 @@ class ComposeService:
                         for item in new_items
                         if (slot := guidance.get(item.slot))
                     )
-                    scored.append((br.total + (0.17 if recommendation.photo else 0.07) * match, combo))
+                    shuffle_noise = 0.0 if recommendation.photo else rng.uniform(0, JITTER)
+                    scored.append((br.total + quality_adj + (0.17 if recommendation.photo else 0.07) * match + shuffle_noise, combo))
                 else:
-                    scored.append((br.total + rng.uniform(0, JITTER), combo))
+                    scored.append((br.total + quality_adj + rng.uniform(0, JITTER), combo))
             s["n"] = len(scored)
 
         with tr.sync_step("budget_filter") as s:

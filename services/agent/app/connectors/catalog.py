@@ -44,7 +44,8 @@ class IndexedCatalogConnector(BaseConnector):
         embed_input = " ".join(embed_parts).strip()
 
         query_embedding: list[float] | None = None
-        if embed_input:
+        skip_remote_embed = bool(intent.require_studio_ready and intent.category)
+        if embed_input and not skip_remote_embed:
             try:
                 query_embedding = await asyncio.wait_for(self._llm.embed_text(embed_input), timeout=2.5)
             except Exception as exc:

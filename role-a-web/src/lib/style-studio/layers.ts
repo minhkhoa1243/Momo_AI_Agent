@@ -48,6 +48,13 @@ export function inferSubkind(text: string, category: string | null | undefined, 
 
 const MULTIPACK_GARMENT_RE =
   /\b(?:combo\s*[2-9]\d*|set\s*[2-9]\d*\s*(?:ao|quan|vay|doi|chiec|cai|mon)|set\s*(?:bo|do|ao\s+quan|quan\s+ao|2\s*mon)|bo\s+vest|bo\s+do|do\s+bo|bo\s+quan\s+ao|pijama|pyjama|lo\s*[2-9]\d*|hop\s*[2-9]\d*|pack\s*(?:of\s*)?[2-9]\d*|mua\s*\d+\s*tang\s*\d+|do\s+choi|mo\s+hinh|mini\s+brands?|zuru)\b/;
+const PACKAGED_GARMENT_RE =
+  /\b(?:hop\s+qua|qua\s+tang|tang\s+kem\s+hop|gap\s+san|dong\s+hop|gift\s*box|gift\s*set)\b/;
+const NON_STAGE_ACCESSORY_RE =
+  /\b(?:that\s+lung|day\s+nit|belts?|vi\s+da|vi\s+nam|vi\s+nu|vi\s+cam\s+tay|wallets?|card\s*holders?|tat\s+chan|vo\s+chan|tat\s+co|socks?|ca\s+vat|necktie|bow\s*tie|do\s+lot|quan\s+lot|boxer|briefs?|dong\s+ho|watches?|nuoc\s+hoa|perfume|moc\s+khoa|keychain|gang\s+tay|gloves?)\b/;
+const HEADWEAR_RE = /\b(?:mu|non|caps?|beanies?|bucket|hats?|berets?|visors?)\b/;
+const EYEWEAR_RE = /\b(?:kinh|sunglass\w*|eyewear|gong\s+kinh)\b/;
+const NECKLACE_RE = /\b(?:day\s+chuyen|vong\s+co|necklaces?|pendants?|chokers?)\b/;
 
 export const CURRENT_CUTOUT_MARKER = "/product-cutouts/v4-";
 
@@ -55,10 +62,34 @@ export function isCurrentCutoutUrl(url: string | null | undefined): boolean {
   return typeof url === "string" && url.includes(CURRENT_CUTOUT_MARKER);
 }
 
+function foldStudioText(text: string): string {
+  return text.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
 export function isStudioGarment(title: string, category?: string | null, expectedSlot?: string): boolean {
-  const name = title.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, " ");
-  if (MULTIPACK_GARMENT_RE.test(name)) return false;
-  if (expectedSlot !== "shoes" && inferSubkind(title, category) !== "shoes") return true;
+  const name = foldStudioText(title);
+  if (MULTIPACK_GARMENT_RE.test(name) || PACKAGED_GARMENT_RE.test(name)) return false;
+
+  const slotNorm = (expectedSlot ?? "").toLowerCase();
+  const catNorm = (category ?? "").toLowerCase();
+
+  // Strictly block belts, wallets, socks, ties, watches, etc. from ever landing in upper head/neck slots!
+  if (
+    slotNorm === "hat" ||
+    slotNorm === "eyewear" ||
+    slotNorm === "necklace" ||
+    slotNorm === "accessories" ||
+    slotNorm === "gap-top" ||
+    catNorm === "accessories"
+  ) {
+    if (NON_STAGE_ACCESSORY_RE.test(name)) return false;
+    if (slotNorm === "hat") return HEADWEAR_RE.test(name);
+    if (slotNorm === "eyewear") return EYEWEAR_RE.test(name);
+    if (slotNorm === "necklace") return NECKLACE_RE.test(name);
+    return HEADWEAR_RE.test(name) || EYEWEAR_RE.test(name) || NECKLACE_RE.test(name);
+  }
+
+  if (slotNorm !== "shoes" && inferSubkind(title, category) !== "shoes") return true;
   const cleaning = /\b(?:khan giay|khan uot|giay uot|giay lau|khan lau|ve sinh (?:giay|sneakers?)|lot giay|day giay|tu truyen|hoi ky|tissues?|wet wipes?|shoe cleaner|shoe cleaning|(?:shoe|sneaker) wipes)\b/;
   return !cleaning.test(name) && /\b(?:giay|dep|sneakers?|trainers?|boots?|loafers?|sandals?|shoes?|heels?|derby|oxford)\b/.test(name);
 }
@@ -178,7 +209,7 @@ export function studioSuggestions(
 }
 
 type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"> &
-  Partial<Pick<ProductCard, "brand" | "category" | "images" | "affiliate_url" | "currency" | "shop_name" | "why_recommended" | "attributes">>;
+  Partial<Pick<ProductCard, "brand" | "category" | "images" | "affiliate_url" | "currency" | "shop_name" | "why_recommended" | "attributes" | "rating" | "sold_count">>;
 
 export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemData {
   const subkind = inferSubkind(p.title, p.category, fallbackSlot);
@@ -199,6 +230,8 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
   const renderAsPair =
     preCutout && typeof attrs.render_as_pair === "boolean" ? attrs.render_as_pair : subkind === "shoes";
   const itemGender = typeof attrs.gender === "string" ? attrs.gender.toLowerCase() : undefined;
+  const itemColor = typeof attrs.color === "string" ? attrs.color.toLowerCase() : undefined;
+  const itemStyle = typeof attrs.style === "string" ? attrs.style.toLowerCase() : undefined;
   return {
     id: p.id,
     name: p.title,
@@ -219,6 +252,10 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
         category: p.category ?? SUBKIND_TO_CATEGORY[subkind],
         subkind,
         gender: itemGender,
+        color: itemColor,
+        style: itemStyle,
+        rating: typeof p.rating === "number" ? p.rating : undefined,
+        soldCount: typeof p.sold_count === "number" ? p.sold_count : undefined,
         candidateUrls: gallery.slice(0, 5),
       },
     },
@@ -317,5 +354,101 @@ export function rotatePoolItem<T extends { id: string }>(pool: T[], currentId: s
   if (idx < 0) return direction === 1 ? pool[0] : pool[pool.length - 1];
   const nextIdx = (idx + direction + pool.length) % pool.length;
   return pool[nextIdx];
+}
+
+const NEUTRAL_COLORS = new Set(["black", "white", "gray", "grey", "beige", "cream", "navy", "brown", "khaki", "charcoal"]);
+const STIFF_OFFICE_TITLE_RE = /\b(?:trung\s+nien|cong\s+so|van\s+phong|doanh\s+nhan)\b/;
+const FORMALITY_RANK: Record<string, number> = { sporty: 0, street: 1, casual: 1.5, smart_casual: 2.5, formal: 4 };
+const OCCASION_FORMALITY: Record<string, number> = { sport: 0, casual: 1.5, date: 2.3, work: 2.8, party: 3.2 };
+
+function inferBasicColor(text: string): string | undefined {
+  const f = foldStudioText(text);
+  if (/\b(?:den|black)\b/.test(f)) return "black";
+  if (/\b(?:trang|white)\b/.test(f)) return "white";
+  if (/\b(?:be|beige|kem|cream)\b/.test(f)) return "beige";
+  if (/\b(?:xam|ghi|grey|gray)\b/.test(f)) return "grey";
+  if (/\b(?:navy|xanh than|xanh den)\b/.test(f)) return "navy";
+  if (/\b(?:nau|brown|camel|bo)\b/.test(f)) return "brown";
+  if (/\b(?:reu|olive|xanh la|green)\b/.test(f)) return "olive";
+  if (/\b(?:xanh|blue|denim)\b/.test(f)) return "blue";
+  if (/\b(?:do|red|burgundy)\b/.test(f)) return "red";
+  if (/\b(?:hong|pink)\b/.test(f)) return "pink";
+  return undefined;
+}
+
+/**
+ * Ranks `< >` rotation candidates against the OTHER items currently on stage so clicking `<` or `>`
+ * moves cleanly between well-cut, gender-consistent, color- & formality-coherent pieces.
+ */
+export function rankPoolForOutfit(
+  candidates: OutfitItemData[],
+  otherSlots: OutfitSlot[],
+  occasion?: string | null,
+  preferredGender?: string | null,
+): OutfitItemData[] {
+  const otherColors = otherSlots
+    .map((s) => {
+      const ex = s.item.productMeta?.extra as { color?: string } | undefined;
+      return ex?.color || inferBasicColor(s.item.name);
+    })
+    .filter((c): c is string => Boolean(c));
+  const otherAccents = new Set(otherColors.filter((c) => !NEUTRAL_COLORS.has(c)));
+  const otherFormalities = otherSlots
+    .map((s) => {
+      const ex = s.item.productMeta?.extra as { style?: string } | undefined;
+      return ex?.style ? FORMALITY_RANK[ex.style] : undefined;
+    })
+    .filter((n): n is number => typeof n === "number");
+  const targetFormality = occasion && occasion in OCCASION_FORMALITY
+    ? OCCASION_FORMALITY[occasion]
+    : otherFormalities.length
+      ? otherFormalities.reduce((a, b) => a + b, 0) / otherFormalities.length
+      : 1.8;
+  const relaxedOcc = occasion === "casual" || occasion === "date" || occasion === "sport";
+
+  return [...candidates]
+    .map((item, idx) => {
+      const extra = (item.productMeta?.extra ?? {}) as {
+        gender?: string;
+        color?: string;
+        style?: string;
+        rating?: number;
+        soldCount?: number;
+      };
+      let score = 0;
+      // 1. Strongly prioritize verified v4 cutouts (instant crisp visual quality)
+      if (isCurrentCutoutUrl(item.image)) score += 3.0;
+      // 2. Strict gender coherence (a wrong-gender garment must NEVER outrank a same-gender piece)
+      if (preferredGender && extra.gender && extra.gender !== "unisex") {
+        score += extra.gender === preferredGender ? 1.5 : -12.0;
+      }
+      // 3. Color harmony with active outfit on stage
+      const col = extra.color || inferBasicColor(item.name);
+      if (col) {
+        if (NEUTRAL_COLORS.has(col)) {
+          score += 1.1;
+        } else if (otherAccents.size === 0 || otherAccents.has(col)) {
+          score += 1.25;
+        } else {
+          score -= 0.7;
+        }
+      }
+      // 4. Formality / occasion vibe coherence
+      if (extra.style && extra.style in FORMALITY_RANK) {
+        const diff = Math.abs(FORMALITY_RANK[extra.style] - targetFormality);
+        score += Math.max(-1.0, 1.2 - diff * 0.55);
+      }
+      if (relaxedOcc && STIFF_OFFICE_TITLE_RE.test(foldStudioText(item.name))) {
+        score -= 2.4;
+      }
+      // 5. Proven rating & social proof
+      if (typeof extra.rating === "number" && extra.rating >= 4.5) score += 0.45;
+      if (typeof extra.soldCount === "number" && extra.soldCount >= 10) score += 0.35;
+      // Slight tie-breaker preserving search relevance
+      score -= idx * 0.02;
+      return { item, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.item);
 }
 

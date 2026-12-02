@@ -783,6 +783,7 @@ class MomoAgentRuntime:
         self._max_steps = max(1, min(max_steps, 6))
         self._total_timeout = total_timeout_seconds
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._failover_cursor: int = 0
 
     @property
     def is_enabled(self) -> bool:
@@ -2210,8 +2211,15 @@ class MomoAgentRuntime:
 
             async def _run_failover_rotation(reason_prefix: str) -> AsyncGenerator[str, None]:
                 nonlocal active_pipeline_mode, active_llm_provider, local_fallback_reason
+                if not fallback_clouds:
+                    raise RuntimeError("No healthy failover LLM provider available.")
+                n_fb = len(fallback_clouds)
+                start_idx = self._failover_cursor % n_fb
+                ordered_fb = [fallback_clouds[(start_idx + i) % n_fb] for i in range(n_fb)]
+                # Proactively advance cursor so consecutive failover requests rotate across all backup free AI APIs
+                self._failover_cursor = (start_idx + 1) % n_fb
                 last_fail_exc: Exception | None = None
-                for cand_llm in fallback_clouds:
+                for cand_llm in ordered_fb:
                     try:
                         active_pipeline_mode = "structured_agent_failover"
                         active_llm_provider = cand_llm.name

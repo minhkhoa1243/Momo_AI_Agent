@@ -400,3 +400,42 @@ async def test_previous_products_reviews_followup_never_asks_who_are_you_shoppin
     intent_ev = next(d for ev, d in events if ev == "intent")
     assert intent_ev["category"] == "bottoms"
     assert intent_ev["gender"] == "male"
+
+
+@pytest.mark.asyncio
+async def test_proactive_round_robin_rotates_healthy_keys_and_providers_automatically():
+    # 1. ApiKeyPool proactively rotates across healthy Google AI Studio + Vertex Express keys on every call
+    pool = ApiKeyPool("gemini", ["AIzaOne", "AIzaTwo", "AQ.VertexThree"])
+    c1 = pool.iter_candidate_keys()
+    c2 = pool.iter_candidate_keys()
+    c3 = pool.iter_candidate_keys()
+    c4 = pool.iter_candidate_keys()
+    assert [c1[0], c2[0], c3[0], c4[0]] == ["AIzaOne", "AIzaTwo", "AQ.VertexThree", "AIzaOne"]
+    assert pool.snapshot()["rotation_mode"] == "round_robin_with_cooldown"
+
+    # 2. MultiProviderLLMRouter with auto_rotate=True spreads consecutive requests across healthy providers
+    hits: list[str] = []
+
+    class _NamedProvider(LLMProvider):
+        def __init__(self, prov_name: str):
+            self.name = prov_name
+
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            return None, TokenUsage(model=self.name)
+
+        async def generate_text(self, prompt, system_instruction="", temperature=0.3):
+            hits.append(self.name)
+            return f"ok:{self.name}", TokenUsage(model=self.name)
+
+        async def embed_text(self, text: str) -> list[float] | None:
+            return None
+
+    router = MultiProviderLLMRouter(
+        [_NamedProvider("gemini"), _NamedProvider("groq"), _NamedProvider("cerebras")],
+        auto_rotate=True,
+    )
+    for _ in range(4):
+        txt, _ = await router.generate_text("hello")
+        assert txt and txt.startswith("ok:")
+    assert hits == ["gemini", "groq", "cerebras", "gemini"]
+
