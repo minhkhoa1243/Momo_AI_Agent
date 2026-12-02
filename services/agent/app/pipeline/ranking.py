@@ -390,27 +390,48 @@ class RankingEngine:
         intent: ParsedIntent,
         relevance_threshold: float = RELEVANCE_THRESHOLD,
         sort_by: str = "relevance",
+        diagnostics: dict[str, object] | None = None,
     ) -> list[ProductCard]:
         # Step 1: Hard price & source filter + Mandatory Relevance Gate
         relevant: list[tuple[Product, float]] = []
+        dropped = {
+            "invalid_price": 0,
+            "title_category_mismatch": 0,
+            "source_filter": 0,
+            "price_out_of_range": 0,
+            "below_relevance_threshold": 0,
+        }
         for p in products:
             # Recheck old indexed/cached rows as well as new connector results.
             if p.price <= 0 or p.currency.upper() != "VND":
+                dropped["invalid_price"] += 1
                 continue
             if classify_fashion_title(p.title) != p.category:
+                dropped["title_category_mismatch"] += 1
                 continue
             if intent.include_sources and p.source not in intent.include_sources:
+                dropped["source_filter"] += 1
                 continue
             if intent.exclude_sources and p.source in intent.exclude_sources:
+                dropped["source_filter"] += 1
                 continue
             if intent.price_min is not None and p.price < intent.price_min:
+                dropped["price_out_of_range"] += 1
                 continue
             if intent.price_max is not None and p.price > intent.price_max:
+                dropped["price_out_of_range"] += 1
                 continue
 
             rel = compute_relevance(p, intent)
             if rel >= relevance_threshold:
                 relevant.append((p, rel))
+            else:
+                dropped["below_relevance_threshold"] += 1
+
+        if diagnostics is not None:
+            diagnostics["input_count"] = len(products)
+            diagnostics["kept_after_gate"] = len(relevant)
+            diagnostics["dropped"] = {k: v for k, v in dropped.items() if v > 0}
 
         if not relevant:
             return []

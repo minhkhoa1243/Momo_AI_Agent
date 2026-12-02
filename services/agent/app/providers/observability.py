@@ -68,11 +68,16 @@ class ObservabilityService:
             "trace_id": last.get("trace_id"),
             "timestamp": last.get("timestamp"),
             "pipeline_mode": last.get("pipeline_mode"),
+            "routing_decision": last.get("routing_decision"),
             "llm_provider": last.get("llm_provider"),
             "gemini_model": last.get("gemini_model"),
             "fallback_reason": last.get("fallback_reason"),
             "latency_ms": last.get("latency_ms"),
             "result_count": last.get("result_count"),
+            "cache_hit": last.get("cache_hit"),
+            "intent_snapshot": last.get("intent_snapshot"),
+            "connector_stats": last.get("connector_stats", []),
+            "ranking_diagnostics": last.get("ranking_diagnostics"),
             "failed_sources": last.get("failed_sources", []),
             "steps": [
                 {

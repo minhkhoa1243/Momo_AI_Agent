@@ -429,10 +429,19 @@ async def test_telemetry_captures_exact_gemini_fallback_reason(tmp_path):
 
     telemetry_ev = next(data for name, data in events if name == "telemetry")
     assert telemetry_ev["pipeline_mode"] == "deterministic_fallback"
+    assert telemetry_ev["routing_decision"] == "agent_runtime_fallback"
     assert telemetry_ev["gemini_model"] == "gemini-3.5-flash-lite"
     assert "404 NOT_FOUND" in (telemetry_ev["fallback_reason"] or "")
+    assert telemetry_ev["intent_snapshot"]["category"] == "tops"
+    assert telemetry_ev["connector_stats"] and telemetry_ev["connector_stats"][0]["raw_count"] >= 1
+    assert telemetry_ev["ranking_diagnostics"]["input_count"] >= 1
+    assert "dropped" in telemetry_ev["ranking_diagnostics"]
     assert len(telemetry_ev["steps"]) >= 2
 
     last = obs.get_last_trace_summary()
     assert last is not None
     assert "404 NOT_FOUND" in (last["fallback_reason"] or "")
+    assert last["routing_decision"] == "agent_runtime_fallback"
+    assert last["intent_snapshot"]["category"] == "tops"
+    assert last["connector_stats"]
+    assert "dropped" in last["ranking_diagnostics"]

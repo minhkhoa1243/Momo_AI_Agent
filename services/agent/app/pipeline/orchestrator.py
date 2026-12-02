@@ -30,6 +30,22 @@ def format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
+def _intent_snapshot(intent: ParsedIntent) -> dict[str, Any]:
+    return {
+        "category": intent.category,
+        "brand": intent.brand,
+        "color": intent.color,
+        "gender": intent.gender,
+        "price_min": intent.price_min,
+        "price_max": intent.price_max,
+        "keywords_vi": list(intent.keywords_vi[:8]),
+        "chips": [c.value if hasattr(c, "value") else str(c) for c in intent.chips],
+        "include_sources": list(intent.include_sources),
+        "is_conversational": intent.is_conversational,
+        "needs_clarification": intent.needs_clarification,
+    }
+
+
 class AgentOrchestrator:
     """
     B9: End-to-end 8-step shopping agent pipeline (Overview §9):
@@ -68,24 +84,32 @@ class AgentOrchestrator:
         intent: ParsedIntent,
         sort_by: str = "relevance",
         group_by_product: bool = True,
+        *,
+        all_sources: bool = True,
+        search_meta: dict[str, Any] | None = None,
     ) -> tuple[list[ProductCard], list[str], list[str]]:
         """Search and rank valid offers, keeping price bounds fixed on every pass."""
 
-        async def find(search_intent: ParsedIntent) -> tuple[ParallelSearchResult, list[ProductCard]]:
+        async def find(
+            search_intent: ParsedIntent,
+        ) -> tuple[ParallelSearchResult, list[ProductCard], dict[str, Any]]:
             result = await self._search.search(
                 search_intent,
-                all_sources=True,
+                all_sources=all_sources,
             )
-            return result, self._ranking.rank(result.products, search_intent, sort_by=sort_by)
+            rank_diag: dict[str, Any] = {}
+            ranked = self._ranking.rank(result.products, search_intent, sort_by=sort_by, diagnostics=rank_diag)
+            return result, ranked, rank_diag
 
         relaxed: list[str] = []
-        res, cards = await find(intent)
+        res, cards, rank_diag = await find(intent)
         failed_sources = res.failed_sources
+        connector_stats = list(res.connector_stats)
 
         # Relaxation Step 1: Drop color filter if 0 results
         if not cards and intent.color:
             relaxed_intent = intent.model_copy(update={"color": None})
-            res, cards = await find(relaxed_intent)
+            res, cards, rank_diag = await find(relaxed_intent)
             failed_sources = list(dict.fromkeys([*failed_sources, *res.failed_sources]))
             if cards:
                 relaxed.append(
@@ -93,6 +117,7 @@ class AgentOrchestrator:
                     if intent.locale == "en"
                     else f"Bỏ lọc màu '{intent.color}'"
                 )
+            connector_stats = list(res.connector_stats)
 
         # When real live products (non-placeholder images) are available alongside SQLite demo cards,
         # prefer real products so placeholder demo cards don't crowd out real photos/links.
@@ -118,6 +143,23 @@ class AgentOrchestrator:
             cards, groups = group_and_compare_prices(cards, image_embeddings=img_embeddings or None)
             for grp in groups:
                 await self._repo.upsert_product_group(grp)
+
+        if search_meta is not None:
+            rank_diag["final_count"] = len(cards)
+            rank_diag["top_candidates"] = [
+                {
+                    "id": c.id,
+                    "source": c.source.value if hasattr(c.source, "value") else str(c.source),
+                    "price": c.price,
+                    "rating": c.rating,
+                    "sold_count": c.sold_count,
+                    "score": round(float(getattr(c, "score", 0.0) or 0.0), 3),
+                }
+                for c in cards[:5]
+            ]
+            search_meta["cache_hit"] = res.cache_hit
+            search_meta["connector_stats"] = connector_stats
+            search_meta["ranking_diagnostics"] = rank_diag
 
         return cards, relaxed, failed_sources
 
@@ -280,15 +322,46 @@ class AgentOrchestrator:
                 if en
                 else "Mình chưa nhận ra món thời trang nào. Bạn thử ảnh rõ hơn nhé."
             )
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        photo_failed_sources = (
+            list(dict.fromkeys(entry for _, (_, _, failed), _ in found for entry in failed)) if photo.items else []
+        )
+        photo_telemetry = {
+            "trace_id": trace_id,
+            "query": req.message or "[photo_search]",
+            "locale": req.locale,
+            "pipeline_mode": "photo_search",
+            "routing_decision": "photo_search",
+            "llm_provider": self._llm.name,
+            "gemini_model": None,
+            "fallback_reason": None,
+            "latency_ms": latency_ms,
+            "result_count": len(cards),
+            "failed_sources": photo_failed_sources,
+            "estimated_cost_vnd": usage.estimated_cost_vnd(),
+            "steps": [
+                {
+                    "step": 1,
+                    "stage": "photo_identify_and_search",
+                    "result_count": len(cards),
+                    "latency_ms": latency_ms,
+                    "error": f"failed_sources={photo_failed_sources}" if photo_failed_sources else None,
+                }
+            ],
+        }
+        if hasattr(self._obs, "record_trace"):
+            self._obs.record_trace(photo_telemetry)
         yield format_sse("token", {"text": summary})
+        yield format_sse("telemetry", photo_telemetry)
         yield format_sse(
             "done",
             {
                 "trace_id": trace_id,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "latency_ms": latency_ms,
                 "estimated_cost_vnd": usage.estimated_cost_vnd(),
                 "total_found": len(cards),
                 "needs_clarification": False,
+                "telemetry": photo_telemetry,
             },
         )
 
@@ -296,6 +369,7 @@ class AgentOrchestrator:
         t0 = time.perf_counter()
         trace_id = self._obs.new_trace_id()
         fallback_reason: str | None = None
+        routing_decision = "deterministic_only"
         gemini_model: str | None = None
         if self._agent_runtime is not None:
             gemini_model = getattr(getattr(self._agent_runtime, "_gemini_provider", None), "_model", None)
@@ -327,6 +401,7 @@ class AgentOrchestrator:
                     )
                 )
                 if direct_search:
+                    routing_decision = "direct_search"
                     fallback_reason = "shopping_search_all_sources"
                 else:
                     emitted_content = False
@@ -339,9 +414,11 @@ class AgentOrchestrator:
                     except Exception as exc:
                         if emitted_content:
                             raise
+                        routing_decision = "agent_runtime_fallback"
                         fallback_reason = f"{type(exc).__name__}: {exc}"
                         logger.warning("AgentRuntime fell back to deterministic pipeline: %s", fallback_reason)
             else:
+                routing_decision = "agent_runtime_disabled"
                 fallback_reason = (
                     "agent_runtime_not_wired"
                     if self._agent_runtime is None
@@ -403,9 +480,11 @@ class AgentOrchestrator:
                     "query": req.message,
                     "locale": intent.locale,
                     "pipeline_mode": "deterministic_fallback",
+                    "routing_decision": routing_decision,
                     "llm_provider": self._llm.name,
                     "gemini_model": gemini_model,
                     "fallback_reason": fallback_reason,
+                    "intent_snapshot": _intent_snapshot(intent),
                     "latency_ms": latency_ms,
                     "result_count": 0,
                     "failed_sources": [],
@@ -435,9 +514,11 @@ class AgentOrchestrator:
                     "query": req.message,
                     "locale": intent.locale,
                     "pipeline_mode": "deterministic_fallback",
+                    "routing_decision": routing_decision,
                     "llm_provider": self._llm.name,
                     "gemini_model": gemini_model,
                     "fallback_reason": fallback_reason,
+                    "intent_snapshot": _intent_snapshot(intent),
                     "latency_ms": latency_ms,
                     "result_count": 0,
                     "failed_sources": [],
@@ -469,7 +550,11 @@ class AgentOrchestrator:
             )
 
             t_search = time.perf_counter()
-            cards, relaxed, failed_sources = await self._execute_search_with_relaxation(intent)
+            search_meta: dict[str, Any] = {}
+            cards, relaxed, failed_sources = await self._execute_search_with_relaxation(
+                intent,
+                search_meta=search_meta,
+            )
             steps_telemetry.append(
                 {
                     "step": 2,
@@ -518,9 +603,14 @@ class AgentOrchestrator:
                 "query": req.message,
                 "locale": intent.locale,
                 "pipeline_mode": "deterministic_fallback",
+                "routing_decision": routing_decision,
+                "cache_hit": search_meta.get("cache_hit", False),
                 "llm_provider": self._llm.name,
                 "gemini_model": gemini_model,
                 "fallback_reason": fallback_reason,
+                "intent_snapshot": _intent_snapshot(intent),
+                "connector_stats": search_meta.get("connector_stats", []),
+                "ranking_diagnostics": search_meta.get("ranking_diagnostics", {}),
                 "latency_ms": latency_ms,
                 "result_count": len(cards),
                 "failed_sources": failed_sources,
@@ -568,14 +658,31 @@ class AgentOrchestrator:
         t0 = time.perf_counter()
         trace_id = self._obs.new_trace_id()
         ui_chips = [ChipType(c) for c in req.chips]
-        intent, usage = await self._intent_parser.parse(
-            message=req.query,
-            locale=req.locale,
-            ui_chips=ui_chips,
-            ui_price_min=req.price_min,
-            ui_price_max=req.price_max,
-            ui_sources=req.sources,
-        )
+        if req.fast_mode:
+            intent = self._intent_parser.parse_deterministic(
+                message=req.query,
+                locale=req.locale,
+            )
+            if ui_chips:
+                intent.chips = list(dict.fromkeys([*intent.chips, *ui_chips]))
+            if req.price_min is not None:
+                intent.price_min = req.price_min
+            if req.price_max is not None:
+                intent.price_max = req.price_max
+            if req.sources:
+                intent.include_sources = list(req.sources)
+            intent.forbid_multipack = True
+            intent.require_studio_ready = True
+            usage = TokenUsage(model="deterministic")
+        else:
+            intent, usage = await self._intent_parser.parse(
+                message=req.query,
+                locale=req.locale,
+                ui_chips=ui_chips,
+                ui_price_min=req.price_min,
+                ui_price_max=req.price_max,
+                ui_sources=req.sources,
+            )
         if req.category:
             intent.category = req.category
         if req.gender:
@@ -584,7 +691,8 @@ class AgentOrchestrator:
         cards, relaxed, failed_sources = await self._execute_search_with_relaxation(
             intent,
             sort_by=req.sort_by,
-            group_by_product=req.group_by_product,
+            group_by_product=False if req.fast_mode else req.group_by_product,
+            all_sources=not req.fast_mode,
         )
 
         if req.sort_by == "relevance" and not intent.chips:

@@ -4,8 +4,10 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from app.connectors.base import BaseConnector
 from app.providers.cache import CacheProvider
@@ -20,6 +22,7 @@ class ParallelSearchResult:
     products: list[Product] = field(default_factory=list)
     failed_sources: list[str] = field(default_factory=list)
     cache_hit: bool = False
+    connector_stats: list[dict[str, Any]] = field(default_factory=list)
 
 
 class ParallelSearchEngine:
@@ -75,17 +78,35 @@ class ParallelSearchEngine:
 
     async def _run_connector(
         self, connector: BaseConnector, intent: ParsedIntent, limit: int
-    ) -> tuple[str, list[Product] | None]:
+    ) -> tuple[str, list[Product] | None, dict[str, Any]]:
         timeout = max(self._timeout, float(getattr(connector, "timeout_seconds", self._timeout)))
+        t0 = time.perf_counter()
         try:
             items = await asyncio.wait_for(connector.search(intent, limit=limit), timeout=timeout)
-            return connector.name, items
+            ms = int((time.perf_counter() - t0) * 1000)
+            return (
+                connector.name,
+                items,
+                {"connector": connector.name, "status": "ok", "raw_count": len(items), "latency_ms": ms, "error": None},
+            )
         except TimeoutError:
+            ms = int((time.perf_counter() - t0) * 1000)
+            err = f"TimeoutError after {timeout:.1f}s"
             logger.warning("Connector '%s' timed out after %.1fs", connector.name, timeout)
-            return connector.name, None
+            return (
+                connector.name,
+                None,
+                {"connector": connector.name, "status": "timeout", "raw_count": 0, "latency_ms": ms, "error": err},
+            )
         except Exception as exc:
-            logger.warning("Connector '%s' failed: %s", connector.name, exc)
-            return connector.name, None
+            ms = int((time.perf_counter() - t0) * 1000)
+            err = f"{type(exc).__name__}: {str(exc)[:220]}"
+            logger.warning("Connector '%s' failed: %s", connector.name, err)
+            return (
+                connector.name,
+                None,
+                {"connector": connector.name, "status": "error", "raw_count": 0, "latency_ms": ms, "error": err},
+            )
 
     @staticmethod
     def _is_placeholder_only(products: list[Product]) -> bool:
@@ -110,6 +131,7 @@ class ParallelSearchEngine:
                     products=[Product.model_validate(p) for p in cached.get("products", [])],
                     failed_sources=cached.get("failed_sources", []),
                     cache_hit=True,
+                    connector_stats=cached.get("connector_stats", []),
                 )
 
         def applicable(connector: BaseConnector) -> bool:
@@ -122,8 +144,21 @@ class ParallelSearchEngine:
             )
 
         active = [c for c in self._connectors if applicable(c)]
+        if intent.require_studio_ready and not all_sources:
+            catalog_only = [c for c in active if c.name in {"gemini_db", "indexed_catalog"}]
+            if catalog_only:
+                active = catalog_only
         active_names = {c.name for c in active}
         extra = [c for c in self._fallback_connectors if applicable(c) and c.name not in active_names]
+        wants_non_affiliate_marketplace = (
+            any(s.value in {"shopee", "tiktok_shop"} for s in intent.include_sources)
+            and not intent.require_studio_ready
+        )
+        if wants_non_affiliate_marketplace:
+            promoted = [c for c in extra if c.name == "shopee_tiktok_search"]
+            if promoted:
+                active.extend(promoted)
+                extra = [c for c in extra if c.name != "shopee_tiktok_search"]
         if all_sources:
             active.extend(extra)
             extra = []
@@ -132,12 +167,19 @@ class ParallelSearchEngine:
 
         deduped: dict[str, Product] = {}
         failed_sources: list[str] = []
-        for name, items in outcomes:
+        connector_stats: list[dict[str, Any]] = []
+        for name, items, stat in outcomes:
+            connector_stats.append(stat)
             if items is None:
                 failed_sources.append(name)
                 continue
             for p in items:
-                if p.id not in deduped or name in {"tiki_live", "gemini_web_search", "local_brand_json"}:
+                if p.id not in deduped or name in {
+                    "tiki_live",
+                    "shopee_tiktok_search",
+                    "gemini_web_search",
+                    "local_brand_json",
+                }:
                     deduped[p.id] = p
 
         if extra:
@@ -153,7 +195,8 @@ class ParallelSearchEngine:
                     [c.name for c in extra],
                 )
                 fb_outcomes = await asyncio.gather(*(self._run_connector(c, intent, limit_per_source) for c in extra))
-                for name, items in fb_outcomes:
+                for name, items, stat in fb_outcomes:
+                    connector_stats.append(stat)
                     if items is None:
                         failed_sources.append(name)
                         continue
@@ -168,8 +211,14 @@ class ParallelSearchEngine:
                 {
                     "products": [p.model_dump(mode="json") for p in products],
                     "failed_sources": failed_sources,
+                    "connector_stats": connector_stats,
                 },
                 ttl_seconds=self._cache_ttl,
             )
 
-        return ParallelSearchResult(products=products, failed_sources=failed_sources, cache_hit=False)
+        return ParallelSearchResult(
+            products=products,
+            failed_sources=failed_sources,
+            cache_hit=False,
+            connector_stats=connector_stats,
+        )
