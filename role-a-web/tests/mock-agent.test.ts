@@ -88,7 +88,7 @@ describe("xếp hạng (mock, theo Overview §3.3)", () => {
   });
 
   it("giữ nguyên trần giá khi không có món phù hợp", () => {
-    const { ranked, relaxed, intentUsed } = rank({ category: "outerwear", price_max: 1_000 }, []);
+    const { ranked, relaxed, intentUsed } = rank({ category: "outerwear", color: "pink", price_max: 1_000 }, []);
     expect(ranked).toEqual([]);
     expect(relaxed).toEqual([]);
     expect(intentUsed.price_max).toBe(1_000);

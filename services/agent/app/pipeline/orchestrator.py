@@ -84,10 +84,15 @@ class AgentOrchestrator:
 
         # Relaxation Step 1: Drop color filter if 0 results
         if not cards and intent.color:
-            relaxed.append(f"Bỏ lọc màu '{intent.color}'")
             relaxed_intent = intent.model_copy(update={"color": None})
             res, cards = await find(relaxed_intent)
             failed_sources = list(dict.fromkeys([*failed_sources, *res.failed_sources]))
+            if cards:
+                relaxed.append(
+                    f"Dropped the '{intent.color}' color filter"
+                    if intent.locale == "en"
+                    else f"Bỏ lọc màu '{intent.color}'"
+                )
 
         # When real live products (non-placeholder images) are available alongside SQLite demo cards,
         # prefer real products so placeholder demo cards don't crowd out real photos/links.

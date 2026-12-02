@@ -51,11 +51,19 @@ class ProductRAG:
     ) -> tuple[str, TokenUsage]:
         if not cards:
             if intent.locale == "en":
-                text = "No matching products were found within your filters."
+                text = (
+                    "I couldn't find a match within your budget. Would you like to change the price limit?"
+                    if intent.price_max is not None
+                    else "No matching products were found within your filters."
+                )
                 if failed_sources:
                     text += f" Some sources were unavailable: {', '.join(failed_sources)}."
             else:
-                text = "Chưa tìm thấy sản phẩm phù hợp trong các tiêu chí bạn chọn."
+                text = (
+                    "Mình chưa tìm thấy món phù hợp trong ngân sách. Bạn có muốn đổi mức giá tối đa không?"
+                    if intent.price_max is not None
+                    else "Chưa tìm thấy sản phẩm phù hợp trong các tiêu chí bạn chọn."
+                )
                 if failed_sources:
                     text += f" Một số nguồn chưa phản hồi: {', '.join(failed_sources)}."
             return text, TokenUsage()

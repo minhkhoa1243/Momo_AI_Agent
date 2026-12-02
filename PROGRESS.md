@@ -29,6 +29,11 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Codex · Hợp nhất các bản sửa tìm kiếm
+- **Đã làm** Đưa bốn commit của `fix/restore-official-brand-search` vào bản hợp nhất. Chuyển phần còn thiếu từ `7ff774a` về thông báo ngân sách, lọc màu và đồng bộ Supabase sang pipeline hiện tại.
+- **Test** 174 kiểm thử backend, 93 kiểm thử web và TypeScript đạt. Test Harness dùng cấu hình Ollama ngoại tuyến. ESLint có 12 cảnh báo hiện có. Workflow đồng bộ qua kiểm tra YAML.
+- **Còn dở / tiếp theo** Thẻ Shopee cần nguồn dữ liệu được cấu hình trên môi trường chạy. Cloud Catalog Sync cần thông tin kết nối Supabase trong GitHub Actions.
+
 ### 2026-12-02 · Codex · FNOS trên Shopee
 - **Đã làm** Thêm nút đi thẳng tới gian hàng FNOS trên Shopee khi chat thiếu thẻ Shopee. Connector Affiliate đối chiếu mã gian hàng và mã sản phẩm trước khi gắn thương hiệu FNOS.
 - **File** `role-a-web/src/components/chat/message-list.tsx`, `services/agent/app/connectors/affiliate.py`, `services/agent/tests/test_brand_search.py`.

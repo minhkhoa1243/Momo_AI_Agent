@@ -171,6 +171,8 @@ def test_harness2_evolve_endpoint_when_opted_in(tmp_path):
         disable_gemini_api=True,
         enable_harness2=True,
         enable_visual_browser_agent=True,
+        ollama_base_url="http://127.0.0.1:1",
+        ollama_timeout_seconds=0.25,
     ) as client:
         st = client.get("/v1/local-agent/status").json()
         assert st["llm_mode"] == "full_local"
