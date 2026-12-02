@@ -28,6 +28,8 @@ const officialStores = new Map([
   ["rvb", "https://rvb.vn/vi/shop"],
 ]);
 
+const shopeeStores = new Map([["fnos", "https://shopee.vn/fnos.vn"]]);
+
 function StoreSearchLinks({ part }: { part: Extract<MessagePart, { type: "products" }> }) {
   const t = useTranslations("chat");
   const ts = useTranslations("sources");
@@ -42,14 +44,19 @@ function StoreSearchLinks({ part }: { part: Extract<MessagePart, { type: "produc
     return !excluded?.includes(source) && (!included?.length || included.includes(source));
   };
   const offers = part.items.flatMap((card) => [card, ...(card.other_offers ?? [])]);
-  const shown = new Set(offers.map((offer) => offer.source));
+  const shown = new Set(part.items.map((card) => card.source));
+  const brand = part.intent?.brand;
+  const shopeeStore = brand && shopeeStores.get(brand.trim().toLowerCase());
   const links = (Object.keys(marketplaceSearch) as (keyof typeof marketplaceSearch)[])
     .filter((source) => permitted(source) && !shown.has(source))
-    .map((source) => ({
-      label: source === "tiktok_shop" ? "TikTok" : ts(source),
-      url: marketplaceSearch[source] + encodeURIComponent(query),
-    }));
-  const brand = part.intent?.brand;
+    .map((source) => {
+      const storefront = source === "shopee" && shopeeStore ? shopeeStore : undefined;
+      const sourceLabel = source === "tiktok_shop" ? "TikTok" : ts(source);
+      return {
+        label: storefront ? `${brand} · ${sourceLabel}` : sourceLabel,
+        url: storefront ?? marketplaceSearch[source] + encodeURIComponent(query),
+      };
+    });
   const official = brand && officialStores.get(brand.toLowerCase());
   if (brand && official && permitted("local_brand")) {
     const officialHost = new URL(official).hostname.replace(/^www\./, "");

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -7,6 +8,7 @@ import pytest
 
 from app import container as container_module
 from app.config import Settings
+from app.connectors.affiliate import ShopeeAffiliateConnector
 from app.connectors.hi_store import HiStoreConnector
 from app.connectors.normalizers import classify_fashion_title
 from app.connectors.rvb_store import RVBStoreConnector
@@ -267,6 +269,39 @@ async def test_fnos_falls_back_to_public_storefront_when_api_is_unavailable(monk
         450_000,
         ["https://fnos.vn/wp-content/uploads/hoodie.jpg"],
     )
+
+
+@pytest.mark.asyncio
+async def test_fnos_shopee_search_checks_seller_and_preserves_brand_without_title_prefix(monkeypatch):
+    item = {
+        "itemId": 123,
+        "productName": "Áo thun WASHED BASIC",
+        "priceMin": "490000",
+        "shopName": "FNOS",
+        "productLink": "https://shopee.vn/ao-thun-washed-basic-i.416042653.123",
+        "imageUrl": "https://down-vn.img.susercontent.com/file/fixture",
+    }
+
+    def respond(request):
+        assert request.url.host == "open-api.affiliate.shopee.vn"
+        assert "FNOS" in json.loads(request.content)["variables"]["keyword"]
+        unrelated = [
+            {**item, "itemId": 456, "productLink": "https://shopee.vn/product/111/456"},
+            {**item, "itemId": 789, "productLink": "https://shopee.vn.example.test/product/416042653/789"},
+            {**item, "itemId": 101, "productLink": "https://shopee.vn/product/416042653/13"},
+        ]
+        return httpx.Response(200, json={"data": {"productOfferV2": {"nodes": [item, *unrelated]}}})
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs)
+    )
+    connector = ShopeeAffiliateConnector(app_id="fixture-app", secret="fixture-secret")
+    intent = ParsedIntent(raw_query="FNOS", brand="FNOS", include_sources=[ProductSource.SHOPEE])
+    cards = RankingEngine().rank(await connector.search(intent), intent)
+    assert [(p.brand, p.source, p.price, p.url) for p in cards] == [
+        ("FNOS", ProductSource.SHOPEE, 490_000, item["productLink"])
+    ]
 
 
 @pytest.mark.asyncio

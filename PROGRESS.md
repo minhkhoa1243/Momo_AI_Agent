@@ -29,6 +29,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Codex · FNOS trên Shopee
+- **Đã làm** Thêm nút đi thẳng tới gian hàng FNOS trên Shopee khi chat thiếu thẻ Shopee. Connector Affiliate đối chiếu mã gian hàng và mã sản phẩm trước khi gắn thương hiệu FNOS.
+- **File** `role-a-web/src/components/chat/message-list.tsx`, `services/agent/app/connectors/affiliate.py`, `services/agent/tests/test_brand_search.py`.
+- **Test** 40 kiểm thử backend liên quan và 93 kiểm thử web đạt. Build web thành công. Đã thử chat local và xác minh nút mở `https://shopee.vn/fnos.vn`.
+- **Còn dở / tiếp theo** Bản local chưa có thông tin truy cập Shopee Affiliate hoặc Serper. Google Search qua Gemini trả HTTP 429. Thẻ Shopee hiện được kiểm tra bằng dữ liệu giả lập.
+
 ### 2026-12-02 · Codex · Phân loại váy và đầm
 - **Đã làm** Phân biệt “đầm” với “đậm” và “đám” trước khi bỏ dấu, giữ “váy” trong từ khóa và loại giày đã gắn nhãn sai khi xếp hạng.
 - **File** `services/agent/app/connectors/normalizers.py`, `services/agent/app/pipeline/{intent_parser,ranking}.py`, `services/agent/tests/test_ranking_and_compare.py`.
