@@ -7,6 +7,7 @@ import time
 from collections.abc import AsyncGenerator
 from typing import Any
 
+from app.pipeline.agent_runtime import MomoAgentRuntime
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.parallel_search import ParallelSearchEngine, ParallelSearchResult
 from app.pipeline.price_compare import group_and_compare_prices
@@ -47,6 +48,7 @@ class AgentOrchestrator:
         repo: CatalogRepository,
         llm: LLMProvider,
         observability: ObservabilityService,
+        agent_runtime: MomoAgentRuntime | None = None,
     ):
         self._intent_parser = intent_parser
         self._search = search_engine
@@ -55,6 +57,7 @@ class AgentOrchestrator:
         self._llm = llm
         self._rag = ProductRAG(llm)
         self._obs = observability
+        self._agent_runtime = agent_runtime
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     async def _execute_search_with_relaxation(
@@ -145,6 +148,20 @@ class AgentOrchestrator:
         t0 = time.perf_counter()
         trace_id = self._obs.new_trace_id()
         try:
+            # Primary path when a live LLM is configured: run the true tool-calling agent environment.
+            if self._agent_runtime is not None and self._agent_runtime.is_enabled:
+                emitted_content = False
+                try:
+                    async for event in self._agent_runtime.run_stream(req, trace_id=trace_id):
+                        if not event.startswith("event: status"):
+                            emitted_content = True
+                        yield event
+                    return
+                except Exception as exc:
+                    if emitted_content:
+                        raise
+                    logger.warning("AgentRuntime fell back to deterministic pipeline: %s", exc)
+
             yield format_sse(
                 "status",
                 {

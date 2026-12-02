@@ -22,6 +22,7 @@ from app.harness import HarnessStore, MomoHarness2Engine
 from app.pipeline import (
     AgentOrchestrator,
     IntentParser,
+    MomoAgentRuntime,
     OutfitToolsService,
     ParallelSearchEngine,
     RankingEngine,
@@ -143,6 +144,25 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         fallback_connectors=fallback_connectors,
     )
     ranking_engine = RankingEngine()
+    outfit_tools = OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
+    tiki_live_tool = TikiPublicConnector(
+        enabled=auto_live_tiki or is_cloud_runtime,
+        timeout_seconds=cfg.source_timeout_seconds,
+    )
+    agent_runtime = MomoAgentRuntime(
+        llm=llm,
+        repo=repo,
+        ranking_engine=ranking_engine,
+        observability=obs,
+        gemini_db=gemini_db,
+        gemini_web=gemini_web,
+        tiki_live=tiki_live_tool,
+        extractor=extractor,
+        outfit_tools=outfit_tools,
+        enabled=cfg.enable_agent_runtime,
+        max_steps=cfg.agent_max_steps,
+        total_timeout_seconds=cfg.agent_timeout_seconds,
+    )
     orchestrator = AgentOrchestrator(
         intent_parser=intent_parser,
         search_engine=search_engine,
@@ -150,8 +170,8 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         repo=repo,
         llm=llm,
         observability=obs,
+        agent_runtime=agent_runtime,
     )
-    outfit_tools = OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)
     harness_store = HarnessStore(cfg.resolved_harness2_store_dir)
     harness_engine = MomoHarness2Engine(
         store=harness_store,
