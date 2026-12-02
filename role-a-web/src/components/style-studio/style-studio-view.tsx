@@ -44,7 +44,13 @@ const OUTFIT_REFERENCE_QUERY: Record<Occasion, string> = {
 };
 const STYLING_AUDIENCES = ["male", "female"] as const;
 type StylingAudience = (typeof STYLING_AUDIENCES)[number];
-/** Style rìa ngoài → dịp mặc gửi cho /api/outfit/compose khi bấm Shuffle rìa. */
+const OCCASION_SEARCH_HINT: Record<Occasion, string> = {
+  casual: "đi chơi hàng ngày",
+  work: "đi làm công sở lịch sự",
+  date: "hẹn hò",
+  party: "dự tiệc sang trọng",
+  sport: "thể thao vận động",
+};
 const STYLE_OCCASION: Record<string, Occasion> = { weekend: "casual", "minimal-office": "work", "smart-casual": "date", monochrome: "party", "street-denim": "sport" };
 
 const noop = () => () => {};
@@ -127,8 +133,13 @@ function Studio({ params }: { params: UrlParams }) {
   const seed = useRef(1);
   const realPoolRef = useRef<Partial<Record<ItemSubkind, OutfitItemData[]>>>({});
   const rotatingRef = useRef<Set<string>>(new Set());
-  const cutoutCacheRef = useRef<Map<string, string | null>>(new Map());
+  const cutoutCacheRef = useRef<Map<string, ProductCutoutResponse>>(new Map());
   const cutoutInFlightRef = useRef<Set<string>>(new Set());
+
+  // Khi người dùng đổi giới tính, dịp mặc, ngân sách hoặc từ khóa style → xóa pool xoay cũ để ‹ › luôn đúng ngữ cảnh
+  useEffect(() => {
+    realPoolRef.current = {};
+  }, [audience, occasion, budget, styleKeyword]);
 
   const style = OUTFIT_STYLES[styleIndex] ?? OUTFIT_STYLES[0];
   const pickStyle = (id: string) => setStyleIndex(Math.max(0, OUTFIT_STYLES.findIndex((s) => s.id === id)));
@@ -139,46 +150,86 @@ function Studio({ params }: { params: UrlParams }) {
 
   // Tự động cắt nền (/api/outfit/product-cutout) cho MỌI ảnh sản phẩm thật đang lên sân khấu (từ chat, tìm kiếm, xoay hoặc compose).
   useEffect(() => {
-    const targets = slots
-      .map((s) => s.item.image)
-      .filter((url): url is string =>
+    const slotEntries = slots.filter((s) => {
+      const url = s.item.image;
+      return (
         isUsableProductImage(url) &&
         /^https?:\/\//i.test(url) &&
-        !url.includes("/product-cutouts/"),
+        !url.includes("/product-cutouts/")
       );
-    if (!targets.length) return;
+    });
+    if (!slotEntries.length) return;
     let alive = true;
-    for (const url of new Set(targets)) {
-      if (cutoutCacheRef.current.has(url)) {
-        const cached = cutoutCacheRef.current.get(url);
-        if (cached) {
+    for (const entry of slotEntries) {
+      const url = entry.item.image;
+      const sub = subkindOf(entry.item);
+      const cat = SUBKIND_TO_CATEGORY[sub];
+      const extra = entry.item.productMeta?.extra as { source?: string; candidateUrls?: string[] } | undefined;
+      const candidateUrls = Array.isArray(extra?.candidateUrls) ? extra.candidateUrls : [];
+      const cacheKey = `${cat}|${url}|${candidateUrls.slice(0, 3).join(",")}`;
+
+      if (cutoutCacheRef.current.has(cacheKey)) {
+        const cached = cutoutCacheRef.current.get(cacheKey);
+        if (cached?.image_url) {
           Promise.resolve().then(() => {
             if (!alive) return;
-            setSlots((cur) => cur.map((s) => (s.item.image === url ? { ...s, item: { ...s.item, image: cached } } : s)));
+            setSlots((cur) =>
+              cur.map((s) =>
+                s.item.image === url
+                  ? {
+                      ...s,
+                      item: {
+                        ...s.item,
+                        image: cached.image_url!,
+                        renderAsPair: typeof cached.render_as_pair === "boolean" ? cached.render_as_pair : s.item.renderAsPair,
+                      },
+                    }
+                  : s,
+              ),
+            );
           });
         }
         continue;
       }
-      if (cutoutInFlightRef.current.has(url)) continue;
-      cutoutInFlightRef.current.add(url);
+      if (cutoutInFlightRef.current.has(cacheKey)) continue;
+      cutoutInFlightRef.current.add(cacheKey);
       void api<ProductCutoutResponse>("/api/outfit/product-cutout", {
         method: "POST",
-        json: { image_url: url },
+        json: {
+          image_url: url,
+          candidate_urls: candidateUrls,
+          slot: cat,
+          title: entry.item.name,
+          product_id: extra?.source && extra.source !== "demo" ? entry.item.id : null,
+        },
       })
-        .then(({ image_url: cutout }) => {
-          cutoutCacheRef.current.set(url, cutout ?? null);
+        .then((res) => {
+          cutoutCacheRef.current.set(cacheKey, res);
           if (!alive) return;
-          if (cutout) {
-            setSlots((cur) => cur.map((s) => (s.item.image === url ? { ...s, item: { ...s.item, image: cutout } } : s)));
+          if (res.image_url) {
+            setSlots((cur) =>
+              cur.map((s) =>
+                s.item.image === url
+                  ? {
+                      ...s,
+                      item: {
+                        ...s.item,
+                        image: res.image_url!,
+                        renderAsPair: typeof res.render_as_pair === "boolean" ? res.render_as_pair : s.item.renderAsPair,
+                      },
+                    }
+                  : s,
+              ),
+            );
           }
-          if (url === pickedImage) setCutoutState(cutout ? null : "unavailable");
+          if (url === pickedImage) setCutoutState(res.image_url ? null : "unavailable");
         })
         .catch(() => {
-          cutoutCacheRef.current.set(url, null);
+          cutoutCacheRef.current.set(cacheKey, { image_url: null });
           if (alive && url === pickedImage) setCutoutState("unavailable");
         })
         .finally(() => {
-          cutoutInFlightRef.current.delete(url);
+          cutoutInFlightRef.current.delete(cacheKey);
         });
     }
     return () => {
@@ -297,6 +348,7 @@ function Studio({ params }: { params: UrlParams }) {
         json: {
           items: req, constraints: { budget: b, occasion: o }, num_combos: over.styleQuery ? 4 : 3, seed: seed.current++,
           style_query: over.styleQuery, gender: audience, locale: locale === "en" ? "en" : "vi",
+          include_flatlay: false, fast_mode: true,
         },
       });
       const options = studioSuggestions(planned, locked, res.combos, res.unavailable_slot_ids, empty);
@@ -363,9 +415,21 @@ function Studio({ params }: { params: UrlParams }) {
 
     rotatingRef.current.add(slotId);
     try {
+      const activeOcc = occasion ?? STYLE_OCCASION[style.id];
+      const contextQuery = [
+        SUBKIND_ROTATE_QUERY[sub],
+        styleKeyword ?? "",
+        activeOcc ? OCCASION_SEARCH_HINT[activeOcc] : "",
+      ].filter(Boolean).join(" ");
+      const slotMaxPrice = budget ? Math.max(50_000, Math.round(budget * 0.78)) : undefined;
       const res = await api<SearchResponse>("/api/search", {
         method: "POST",
-        json: { query: SUBKIND_ROTATE_QUERY[sub], intent: { category: SUBKIND_TO_CATEGORY[sub] }, limit: 16 },
+        json: {
+          query: contextQuery,
+          intent: { category: SUBKIND_TO_CATEGORY[sub], gender: audience },
+          filters: slotMaxPrice ? { price_max: slotMaxPrice } : {},
+          limit: 16,
+        },
       });
       const realItems = filterUsableProducts(res.items ?? [])
         .filter((p) => isStudioGarment(p.title, p.category, sub))
@@ -385,7 +449,7 @@ function Studio({ params }: { params: UrlParams }) {
     } finally {
       rotatingRef.current.delete(slotId);
     }
-  }, [slots]);
+  }, [slots, occasion, style.id, styleKeyword, budget, audience]);
 
   function onPrompt(text: string): boolean {
     const p = parseStudioPrompt(text);
@@ -412,12 +476,22 @@ function Studio({ params }: { params: UrlParams }) {
     if (!q && sub && realPoolRef.current[sub]?.length) {
       return realPoolRef.current[sub]!.slice(0, 6);
     }
-    const effectiveQuery = q || (sub ? SUBKIND_ROTATE_QUERY[sub] : "phụ kiện thời trang");
+    const activeOcc = occasion ?? STYLE_OCCASION[style.id];
+    const baseTerm = q || (sub ? SUBKIND_ROTATE_QUERY[sub] : "phụ kiện thời trang");
+    const effectiveQuery = q
+      ? baseTerm
+      : [baseTerm, styleKeyword ?? "", activeOcc ? OCCASION_SEARCH_HINT[activeOcc] : ""].filter(Boolean).join(" ");
+    const slotMaxPrice = budget ? Math.max(50_000, Math.round(budget * 0.78)) : undefined;
     try {
       const category = slotToCategory(slotOrZone);
       const res = await api<SearchResponse>("/api/search", {
         method: "POST",
-        json: { query: effectiveQuery, intent: category ? { category } : null, limit: 10 },
+        json: {
+          query: effectiveQuery,
+          intent: category ? { category, gender: audience } : (audience ? { gender: audience } : null),
+          filters: slotMaxPrice ? { price_max: slotMaxPrice } : {},
+          limit: 10,
+        },
       });
       const usable = filterUsableProducts(res.items ?? [])
         .filter((p) => isStudioGarment(p.title, p.category, slotOrZone))
@@ -429,7 +503,7 @@ function Studio({ params }: { params: UrlParams }) {
     } catch {
       return []; // SearchLine vẫn hiện gợi ý từ catalog demo
     }
-  }, []);
+  }, [occasion, style.id, styleKeyword, budget, audience]);
 
   const productInfo = {
     renderHoverBadge: ({ item }: ProductInfoPortContext) => <BuyBadge item={item} />,

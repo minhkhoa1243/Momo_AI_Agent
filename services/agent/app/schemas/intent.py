@@ -40,6 +40,10 @@ class ParsedIntent(BaseModel):
     fit: str | None = None
     size: str | None = None
     occasion: str | None = None
+    climate: str | None = Field(default=None, description="hot, mild, cold, or all_season")
+    exclude_subcategories: list[str] = Field(default_factory=list)
+    forbid_multipack: bool = False
+    require_studio_ready: bool = False
     price_min: int | None = Field(default=None, ge=0)
     price_max: int | None = Field(default=None, ge=0)
     chips: list[ChipType] = Field(default_factory=list)

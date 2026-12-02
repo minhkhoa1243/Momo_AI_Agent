@@ -115,7 +115,14 @@ def build_container(s: OutfitSettings | None = None, b_container: Any = None) ->
         search=search,
         catalog=catalog,
         decompose=DecomposeService(build_vision(s), loader, storage, bg, s),
-        product_cutout=ProductCutoutService(loader, storage, bg),
+        product_cutout=ProductCutoutService(
+            loader,
+            storage,
+            bg,
+            llm=b_container.llm if b_container is not None else None,
+            settings=s,
+            repo=b_container.repo if b_container is not None else None,
+        ),
         compose=ComposeService(
             search,
             flatlay,

@@ -83,6 +83,10 @@ class BPipelineProductSearch:
             gender=q.gender,
             color=q.color,
             style=q.style,
+            occasion=q.occasion,
+            climate=q.climate,
+            forbid_multipack=q.forbid_multipack,
+            require_studio_ready=q.require_studio_ready,
             price_max=q.price_max,
         )
 
@@ -102,6 +106,13 @@ class BPipelineProductSearch:
         raw_gender = str(attrs.get("gender") or "").lower()
         gender: Gender | None = raw_gender if raw_gender in _VALID_GENDERS else None  # type: ignore[assignment]
 
+        images = list(card.images or [])
+        attrs["gallery_images"] = list(images)
+        # Surface pre-verified solo cutout or clean packshot first for Style Studio Shuffle
+        preferred_img = attrs.get("cutout_url") or attrs.get("studio_clean_image")
+        if isinstance(preferred_img, str) and preferred_img.startswith(("http://", "https://")):
+            images = [preferred_img, *(u for u in images if u != preferred_img)]
+
         return CandidateProduct(
             id=card.id,
             source=card.source.value if hasattr(card.source, "value") else str(card.source),
@@ -113,7 +124,7 @@ class BPipelineProductSearch:
             original_price=card.original_price,
             url=card.url,
             affiliate_url=card.affiliate_url,
-            images=list(card.images or []),
+            images=images,
             rating=card.rating,
             rating_count=card.rating_count,
             sold_count=card.sold_count,
@@ -123,11 +134,13 @@ class BPipelineProductSearch:
     async def search(self, q: CandidateQuery) -> list[CandidateProduct]:
         intent = self._to_b_request(q)
         threshold = 0.35 if q.keyword else 0.20
+        # In interactive fast_mode Shuffle, only trigger slow live-web fallback when catalog has 0 valid items!
+        min_before_web = 1 if q.fast_mode else 3
         search_res = await self._search_engine.search(
             intent,
-            limit_per_source=max(40, q.limit * 3),
+            limit_per_source=max(36 if q.fast_mode else 40, q.limit * 3),
             should_supplement=lambda products: (
-                len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3
+                len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < min_before_web
             ),
         )
         ranked_cards = self._ranking_engine.rank(search_res.products, intent, relevance_threshold=threshold)
@@ -146,10 +159,11 @@ class BPipelineProductSearch:
                 continue
             candidates.append(cand)
 
-        if q.style:
+        if q.style or q.require_studio_ready:
             candidates.sort(
                 key=lambda p: (
-                    p.attributes.get("style") != q.style,
+                    0 if (q.require_studio_ready and p.attributes.get("cutout_url")) else 1,
+                    (p.attributes.get("style") != q.style) if q.style else False,
                     -(p.rating or 0.0),
                     -(p.sold_count or 0),
                 )

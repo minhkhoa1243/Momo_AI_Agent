@@ -46,9 +46,12 @@ export function inferSubkind(text: string, category: string | null | undefined, 
   return "top";
 }
 
+const MULTIPACK_GARMENT_RE = /\b(?:combo\s*[2-9]\d*|set\s*[2-9]\d*\s*(?:ao|quan|vay|doi|chiec|cai|mon)|lo\s*[2-9]\d*|hop\s*[2-9]\d*|pack\s*(?:of\s*)?[2-9]\d*|mua\s*\d+\s*tang\s*\d+)\b/;
+
 export function isStudioGarment(title: string, category?: string | null, expectedSlot?: string): boolean {
-  if (expectedSlot !== "shoes" && inferSubkind(title, category) !== "shoes") return true;
   const name = title.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, " ");
+  if (MULTIPACK_GARMENT_RE.test(name)) return false;
+  if (expectedSlot !== "shoes" && inferSubkind(title, category) !== "shoes") return true;
   const cleaning = /\b(?:khan giay|khan uot|giay uot|giay lau|khan lau|ve sinh (?:giay|sneakers?)|tu truyen|hoi ky|tissues?|wet wipes?|shoe cleaner|shoe cleaning|(?:shoe|sneaker) wipes)\b/;
   return !cleaning.test(name) && /\b(?:giay|dep|sneakers?|trainers?|boots?|loafers?|sandals?|shoes?|heels?|derby|oxford)\b/.test(name);
 }
@@ -172,13 +175,21 @@ type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"
 export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemData {
   const subkind = inferSubkind(p.title, p.category, fallbackSlot);
   const link = buyUrl({ url: p.url ?? "", affiliate_url: p.affiliate_url ?? null });
+  const attrs = (p.attributes ?? {}) as Record<string, unknown>;
+  const preCutout = typeof attrs.cutout_url === "string" && isUsableProductImage(attrs.cutout_url) ? attrs.cutout_url : undefined;
+  const cleanShot = typeof attrs.studio_clean_image === "string" && isUsableProductImage(attrs.studio_clean_image) ? attrs.studio_clean_image : undefined;
+  const gallery = Array.isArray(attrs.gallery_images)
+    ? attrs.gallery_images.filter((u): u is string => typeof u === "string" && isUsableProductImage(u))
+    : (p.images ?? []).filter((u) => isUsableProductImage(u));
+  const primaryImage = preCutout || cleanShot || p.images?.[0] || "/blender-icons/acc-sunglasses-3d.png";
+  const renderAsPair = typeof attrs.render_as_pair === "boolean" ? attrs.render_as_pair : subkind === "shoes";
   return {
     id: p.id,
     name: p.title,
     brand: p.brand || p.shop_name || p.source.toUpperCase(),
-    image: p.images?.[0] || "/blender-icons/acc-sunglasses-3d.png",
-    originalImage: p.images?.[0],
-    renderAsPair: subkind === "shoes",
+    image: primaryImage,
+    originalImage: gallery[0] ?? p.images?.[0],
+    renderAsPair,
     iconHint: subkind === "hat" || subkind === "eyewear" || subkind === "necklace" || subkind === "bag" ? subkind : "garment",
     productMeta: {
       price: formatVnd(p.price),
@@ -187,7 +198,12 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
       sku: p.id,
       buyUrl: link || undefined,
       description: p.why_recommended ?? undefined,
-      extra: { source: p.source, category: p.category ?? SUBKIND_TO_CATEGORY[subkind], subkind },
+      extra: {
+        source: p.source,
+        category: p.category ?? SUBKIND_TO_CATEGORY[subkind],
+        subkind,
+        candidateUrls: gallery.slice(0, 5),
+      },
     },
   };
 }

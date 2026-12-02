@@ -50,7 +50,13 @@ class IndexedCatalogConnector(BaseConnector):
             except Exception as exc:
                 logger.debug("Catalog query embedding skipped (%s); using lexical search.", exc)
 
+        from app.connectors.context_enrichment import OCCASION_FORBIDDEN_SUBCATEGORIES, canonical_occasion
         from app.connectors.gemini_db import is_placeholder_product, is_unrequested_intimate_or_swim
+
+        occ = canonical_occasion(intent.occasion)
+        excl_subcats = list(intent.exclude_subcategories)
+        if occ and not terms:
+            excl_subcats.extend(OCCASION_FORBIDDEN_SUBCATEGORIES.get(occ, ()))
 
         products = await self._repo.search_products(
             query_terms=terms,
@@ -62,6 +68,12 @@ class IndexedCatalogConnector(BaseConnector):
             query_embedding=query_embedding,
             limit=limit,
             brand=intent.brand,
+            gender=intent.gender,
+            occasions=[occ] if occ else None,
+            climate=intent.climate,
+            style=intent.style,
+            exclude_subcategories=excl_subcats or None,
+            require_studio_ready=intent.require_studio_ready or intent.forbid_multipack,
         )
         return [
             p

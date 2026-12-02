@@ -57,7 +57,7 @@ async def resolve_scenarios(c, names: list[str] | None = None) -> list[tuple[str
                     prod = fixture_map[pid]
                     path = f"products/{prod.id}.png"
                     if not await c.storage.exists(path):
-                        img = draw_product(prod.category, prod.attributes.get("color") or "black", prod.title)
+                        img = draw_product(prod.category, prod.attributes.get("color") or "black")
                         await c.storage.put(path, to_png_bytes(img), "image/png")
                 if prod is None:
                     raise SystemExit(f"{sc['name']}: product_id {pid} không có trong nguồn sản phẩm hiện tại")

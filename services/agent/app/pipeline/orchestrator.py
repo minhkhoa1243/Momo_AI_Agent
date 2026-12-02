@@ -117,18 +117,24 @@ class AgentOrchestrator:
         return cards, relaxed, failed_sources
 
     def _schedule_background_upsert(self, products: list[Product]) -> None:
-        """Fire-and-forget background task that embeds & upserts live-discovered products into Supabase."""
+        """Fire-and-forget background task that enriches, embeds & upserts live-discovered products into Supabase."""
 
         async def _persist() -> None:
             try:
+                from app.connectors.context_enrichment import (
+                    build_contextual_embedding_text,
+                    enrich_products_with_gemini_batch,
+                )
+
+                enriched = await enrich_products_with_gemini_batch(products, self._llm)
                 if self._llm.embedding_backend is not None:
-                    for p in products:
+                    for idx, p in enumerate(enriched):
                         if p.text_embedding is None:
-                            vec = await self._llm.embed_text(f"{p.title} {p.brand or ''} {p.category}")
+                            vec = await self._llm.embed_text(build_contextual_embedding_text(p))
                             if vec is None:
                                 break
-                            p.text_embedding = vec
-                await self._repo.upsert_products(products)
+                            enriched[idx] = p.model_copy(update={"text_embedding": vec})
+                await self._repo.upsert_products(enriched)
             except Exception as exc:
                 logger.debug("Background live-product upsert skipped: %s", exc)
 

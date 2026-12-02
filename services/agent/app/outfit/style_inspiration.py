@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from html import unescape
 from urllib.parse import urlsplit
@@ -112,6 +113,142 @@ class VisualStylePlan(BaseModel):
     slots: list[StyleSlot] = Field(max_length=7)
 
 
+class DirectGeminiStylePlan(BaseModel):
+    summary: str = Field(min_length=1, max_length=280)
+    slots: list[StyleSlot] = Field(min_length=1, max_length=7)
+
+
+# Instant (<1ms) curated style archetypes so Vietnamese & English Studio shuffles never stall on 4-12s blog scrapes
+_CURATED_ARCHETYPES: list[tuple[tuple[str, ...], str, str, dict[str, tuple[str, Style, str | None]]]] = [
+    (
+        ("old money", "quiet luxury", "classic", "co dien", "thanh lich"),
+        "Phong cách Old Money thanh lịch với gam trung tính tinh tế.",
+        "Timeless Old Money palette with tailored, refined silhouettes.",
+        {
+            "tops": ("áo polo dệt kim", "smart_casual", "cream"),
+            "outerwear": ("áo blazer", "smart_casual", "navy"),
+            "bottoms": ("quần tây", "smart_casual", "beige"),
+            "dresses": ("đầm midi", "smart_casual", "cream"),
+            "shoes": ("giày loafer", "smart_casual", "brown"),
+            "bags": ("túi xách", "smart_casual", "brown"),
+            "accessories": ("thắt lưng", "smart_casual", "brown"),
+        },
+    ),
+    (
+        ("cong so", "di lam", "business", "office", "work", "phong van"),
+        "Set đồ công sở chỉn chu, thoáng mát và lịch sự.",
+        "Polished office smart-casual look suitable for workdays.",
+        {
+            "tops": ("áo sơ mi", "smart_casual", "white"),
+            "outerwear": ("áo blazer", "formal", "black"),
+            "bottoms": ("quần tây", "smart_casual", "black"),
+            "dresses": ("đầm midi", "smart_casual", "navy"),
+            "shoes": ("giày loafer", "smart_casual", "black"),
+            "bags": ("túi tote", "smart_casual", "black"),
+            "accessories": ("thắt lưng", "smart_casual", "black"),
+        },
+    ),
+    (
+        ("toi gian", "minimal", "minimalist", "basic", "clean"),
+        "Phong cách tối giản hiện đại, phom gọn dễ mặc hàng ngày.",
+        "Clean minimalist silhouettes in versatile monochrome tones.",
+        {
+            "tops": ("áo thun", "casual", "white"),
+            "outerwear": ("áo cardigan", "casual", "grey"),
+            "bottoms": ("quần ống suông", "casual", "black"),
+            "dresses": ("đầm midi", "casual", "black"),
+            "shoes": ("giày sneaker", "casual", "white"),
+            "bags": ("túi tote", "casual", "black"),
+            "accessories": ("kính râm", "casual", "black"),
+        },
+    ),
+    (
+        ("han quoc", "korean", "k style", "ulzzang", "di cafe", "hen ho", "date"),
+        "Phong cách Hàn Quốc trẻ trung, tôn dáng cho buổi hẹn hò hoặc dạo phố.",
+        "Soft Korean smart-casual layers ideal for cafes and dates.",
+        {
+            "tops": ("áo sơ mi", "smart_casual", "blue"),
+            "outerwear": ("áo cardigan", "smart_casual", "beige"),
+            "bottoms": ("quần ống rộng", "smart_casual", "cream"),
+            "dresses": ("đầm midi", "smart_casual", "beige"),
+            "shoes": ("giày sneaker", "casual", "white"),
+            "bags": ("túi đeo chéo", "smart_casual", "black"),
+            "accessories": ("kính râm", "casual", "black"),
+        },
+    ),
+    (
+        ("streetwear", "street", "duong pho", "hiphop", "ca tinh", "boxy", "oversize"),
+        "Phong cách Streetwear năng động với phom rộng cá tính.",
+        "Relaxed streetwear proportions with graphic/boxy layers and sneakers.",
+        {
+            "tops": ("áo thun", "street", "black"),
+            "outerwear": ("áo hoodie", "street", "grey"),
+            "bottoms": ("quần cargo", "street", "olive"),
+            "dresses": ("đầm", "street", "black"),
+            "shoes": ("giày sneaker", "street", "white"),
+            "bags": ("túi đeo chéo", "street", "black"),
+            "accessories": ("mũ lưỡi trai", "street", "black"),
+        },
+    ),
+    (
+        ("du tiec", "di tiec", "dam cuoi", "party", "wedding", "formal", "sang trong"),
+        "Trang phục dự tiệc sang trọng, tôn dáng và nổi bật.",
+        "Elevated formal/party attire with sharp tailoring.",
+        {
+            "tops": ("áo sơ mi", "formal", "white"),
+            "outerwear": ("áo blazer", "formal", "black"),
+            "bottoms": ("quần tây", "formal", "black"),
+            "dresses": ("đầm dự tiệc", "formal", "black"),
+            "shoes": ("giày loafer", "formal", "black"),
+            "bags": ("túi xách", "formal", "black"),
+            "accessories": ("dây chuyền", "formal", None),
+        },
+    ),
+    (
+        ("di bien", "beach", "mua he", "summer", "resort", "troi nong"),
+        "Set đồ đi biển / mùa hè thoáng mát với chất liệu nhẹ.",
+        "Breezy warm-weather resort outfit in breathable linen and cotton.",
+        {
+            "tops": ("áo sơ mi linen", "casual", "white"),
+            "outerwear": ("áo sơ mi", "casual", "beige"),
+            "bottoms": ("quần short", "casual", "beige"),
+            "dresses": ("đầm", "casual", "white"),
+            "shoes": ("giày sandal", "casual", "brown"),
+            "bags": ("túi tote", "casual", "beige"),
+            "accessories": ("kính râm", "casual", "black"),
+        },
+    ),
+    (
+        ("da lat", "mua dong", "thu dong", "troi lanh", "winter", "cold", "autumn"),
+        "Set đồ thu đông giữ ấm tốt với layer hài hòa.",
+        "Layered cool-weather outfit with warm knitwear and structured outerwear.",
+        {
+            "tops": ("áo len", "smart_casual", "cream"),
+            "outerwear": ("áo khoác", "smart_casual", "brown"),
+            "bottoms": ("quần jean", "casual", "blue"),
+            "dresses": ("đầm midi", "smart_casual", "brown"),
+            "shoes": ("giày boot", "smart_casual", "black"),
+            "bags": ("túi đeo chéo", "casual", "brown"),
+            "accessories": ("mũ", "casual", "beige"),
+        },
+    ),
+    (
+        ("the thao", "di tap", "gym", "chay bo", "sport", "athleisure"),
+        "Set đồ thể thao co giãn, thấm hút mồ hôi tốt khi vận động.",
+        "Performance athleisure outfit built for movement and comfort.",
+        {
+            "tops": ("áo thun", "sporty", "black"),
+            "outerwear": ("áo khoác gió", "sporty", "black"),
+            "bottoms": ("quần short", "sporty", "black"),
+            "dresses": ("đầm", "sporty", "black"),
+            "shoes": ("giày sneaker", "sporty", "white"),
+            "bags": ("túi đeo chéo", "sporty", "black"),
+            "accessories": ("mũ lưỡi trai", "sporty", "black"),
+        },
+    ),
+]
+
+
 @dataclass
 class StyleRecommendation:
     plan: StylePlan | None = None
@@ -200,6 +337,69 @@ class StyleInspiration:
         self.llm = llm
         self.serper_key = serper_key
         self.image_loader = image_loader
+        self._fast_cache: OrderedDict[str, StyleRecommendation] = OrderedDict()
+
+    def _match_curated_archetype(self, req: ComposeRequest, categories: set[Category]) -> StyleRecommendation | None:
+        norm = f" {re.sub(r'[^a-z0-9]+', ' ', normalize_vi(req.style_query or '')).strip()} "
+        for triggers, sum_vi, sum_en, slot_map in _CURATED_ARCHETYPES:
+            if any(f" {t} " in norm for t in triggers):
+                slots: list[StyleSlot] = []
+                for cat in sorted(categories):
+                    spec = slot_map.get(cat)
+                    if spec:
+                        kw, st, col = spec
+                        if cat == "shoes" and req.gender == "female" and kw == "giày loafer" and "tiec" in norm:
+                            kw = "giày cao gót"
+                        slots.append(StyleSlot(category=cat, keyword=kw, style=st, color=col))
+                if slots:
+                    summary = sum_en if req.locale == "en" else sum_vi
+                    return StyleRecommendation(
+                        plan=StylePlan(summary=summary, slots=slots, source_indexes=[1]),
+                        references=[],
+                    )
+        return None
+
+    async def _fast_gemini_plan(self, req: ComposeRequest, categories: set[Category]) -> StyleRecommendation | None:
+        if not self.llm or getattr(self.llm, "name", "local-heuristic") == "local-heuristic":
+            return None
+        context = {
+            "style_query": req.style_query,
+            "gender": req.gender,
+            "occasion": req.constraints.occasion,
+            "climate": req.constraints.climate,
+            "budget_vnd": req.constraints.budget,
+            "locale": req.locale,
+            "slots": sorted(categories),
+            "locked_items": [item.product.title for item in req.items if item.locked and item.product],
+        }
+        try:
+            direct, _ = await asyncio.wait_for(
+                self.llm.generate_structured(
+                    prompt=json.dumps(context, ensure_ascii=False),
+                    response_model=DirectGeminiStylePlan,
+                    system_instruction=(
+                        "You are a fast Vietnamese/English fashion stylist powered by Google AI Studio Gemini. "
+                        "Design one cohesive, context-appropriate outfit for the user's style_query, occasion, and weather. "
+                        "Respect locked_items. Output ONLY the requested slots. "
+                        "For each slot, write a concise Vietnamese garment search keyword (e.g. 'áo sơ mi linen', "
+                        "'quần tây ống suông', 'giày sneaker', 'áo len cổ lọ') WITHOUT brand names, colors, or prices. "
+                        "Set `color` to a canonical English color (white, black, beige, cream, navy, olive, brown, grey, blue) "
+                        "and `style` to one of sporty, street, casual, smart_casual, formal."
+                    ),
+                    temperature=0.15,
+                ),
+                timeout=3.5,
+            )
+            if direct and direct.slots:
+                valid_slots = list({s.category: s for s in direct.slots if s.category in categories}.values())
+                if valid_slots:
+                    return StyleRecommendation(
+                        plan=StylePlan(summary=direct.summary, slots=valid_slots, source_indexes=[1]),
+                        references=[],
+                    )
+        except Exception as exc:
+            log.debug("Fast Gemini style plan skipped: %s", exc)
+        return None
 
     async def _editorials(self, client: httpx.AsyncClient, host: str, query: str, image_query: str) -> list[Article]:
         response = await client.get(
@@ -245,6 +445,21 @@ class StyleInspiration:
         categories = {item.category for item in req.items if not item.locked}
         if not query or not categories:
             return StyleRecommendation()
+
+        # Fast-lane for interactive Style Studio Shuffle: <1ms curated archetype or single <400ms Gemini Flash plan
+        if req.fast_mode:
+            cache_key = (
+                f"{normalize_vi(req.style_query or '')}|{req.gender}|{req.locale}|{','.join(sorted(categories))}"
+            )
+            if cache_key in self._fast_cache:
+                self._fast_cache.move_to_end(cache_key)
+                return self._fast_cache[cache_key]
+            fast_rec = await self._fast_gemini_plan(req, categories) or self._match_curated_archetype(req, categories)
+            if fast_rec is not None:
+                self._fast_cache[cache_key] = fast_rec
+                if len(self._fast_cache) > 128:
+                    self._fast_cache.popitem(last=False)
+                return fast_rec
         image_query = photo_query(query, req.gender)
         keywords = " ".join(word for word in query.split() if word not in {"men", "women"})
         editorial_query = "business casual" if keywords in {"work", "work outfit", "office"} else keywords or query
@@ -287,7 +502,11 @@ class StyleInspiration:
             except (httpx.HTTPError, ValueError) as exc:
                 log.info("Outfit Google article lookup unavailable (%s)", type(exc).__name__)
         if not articles:
-            return StyleRecommendation()
+            return (
+                await self._fast_gemini_plan(req, categories)
+                or self._match_curated_archetype(req, categories)
+                or StyleRecommendation()
+            )
 
         plan = await self._plan(req, articles, categories)
         if plan:

@@ -4,6 +4,7 @@ import math
 import re
 from datetime import UTC, datetime
 
+from app.connectors.context_enrichment import check_context_compatibility, infer_subcategory
 from app.connectors.normalizers import classify_fashion_title, has_shorts_phrase
 from app.providers.database import normalize_vi
 from app.schemas.intent import ChipType, ParsedIntent
@@ -275,7 +276,25 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         if not matches_any:
             return 0.0
 
+    # Explicit subcategory exclusion & wearing context gate (occasion, climate, multipack)
+    if intent.exclude_subcategories:
+        prod_subcat = str(
+            product.attributes.get("subcategory") or infer_subcategory(product.title, product.category)
+        ).lower()
+        if prod_subcat in {s.lower() for s in intent.exclude_subcategories}:
+            return 0.0
+
+    ctx_ok, ctx_bonus = check_context_compatibility(
+        product,
+        occasion=None if required_subtypes else intent.occasion,
+        climate=None if required_subtypes else intent.climate,
+        forbid_multipack=intent.forbid_multipack or intent.require_studio_ready,
+    )
+    if not ctx_ok:
+        return 0.0
+
     score = 0.35 if (intent.category and product.category.lower() == intent.category.lower()) else 0.15
+    score += ctx_bonus
 
     # Keyword matching on title + attributes
     keywords = [normalize_vi(k) for k in [*intent.keywords_vi, *intent.keywords_en] if k and len(k.strip()) >= 2]

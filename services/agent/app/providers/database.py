@@ -49,6 +49,13 @@ class CatalogRepository(ABC):
         query_embedding: list[float] | None = None,
         limit: int = 80,
         brand: str | None = None,
+        *,
+        gender: str | None = None,
+        occasions: list[str] | None = None,
+        climate: str | None = None,
+        style: str | None = None,
+        exclude_subcategories: list[str] | None = None,
+        require_studio_ready: bool = False,
     ) -> list[Product]:
         """Retrieve candidate products from the indexed catalog."""
 
@@ -233,11 +240,40 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
     async def upsert_products(self, products: list[Product]) -> int:
         if not products:
             return 0
+        from app.connectors.context_enrichment import enrich_product_deterministic
+
+        enriched_list = [enrich_product_deterministic(p) for p in products]
 
         def _write() -> int:
             with self._connect() as conn:
-                for p in products:
-                    attr_text = " ".join(str(v) for v in p.attributes.values() if v is not None)
+                for p in enriched_list:
+                    existing_row = conn.execute(
+                        "SELECT attributes, text_embedding FROM products WHERE source = ? AND external_id = ?",
+                        (p.source.value, p.external_id),
+                    ).fetchone()
+                    merged_attrs = dict(p.attributes)
+                    if existing_row:
+                        old_attrs = json.loads(existing_row["attributes"] or "{}")
+                        # Preserve expensive pre-computed Gemini tags & Studio cutouts across incremental price syncs
+                        for keep_key in (
+                            "cutout_url",
+                            "render_as_pair",
+                            "studio_ready",
+                            "gemini_context_tagged",
+                            "occasions",
+                            "climate",
+                            "formality_level",
+                        ):
+                            if keep_key in old_attrs and keep_key not in p.attributes:
+                                merged_attrs[keep_key] = old_attrs[keep_key]
+                        if "cutout_url" in old_attrs and not merged_attrs.get("cutout_url"):
+                            merged_attrs["cutout_url"] = old_attrs["cutout_url"]
+                            if "render_as_pair" in old_attrs:
+                                merged_attrs["render_as_pair"] = old_attrs["render_as_pair"]
+                            if "studio_ready" in old_attrs:
+                                merged_attrs["studio_ready"] = old_attrs["studio_ready"]
+
+                    attr_text = " ".join(str(v) for v in merged_attrs.values() if v is not None)
                     search_blob = normalize_vi(f"{p.title} {p.brand or ''} {p.category} {p.shop_name} {attr_text}")
                     conn.execute(
                         """
@@ -273,7 +309,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                             search_blob,
                             p.brand,
                             p.category,
-                            json.dumps(p.attributes, ensure_ascii=False),
+                            json.dumps(merged_attrs, ensure_ascii=False),
                             json.dumps(p.text_embedding) if p.text_embedding is not None else None,
                             p.price,
                             p.original_price,
@@ -289,7 +325,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                             p.fetched_at.isoformat(),
                         ),
                     )
-            return len(products)
+            return len(enriched_list)
 
         return await asyncio.to_thread(_write)
 
@@ -304,6 +340,13 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
         query_embedding: list[float] | None = None,
         limit: int = 80,
         brand: str | None = None,
+        *,
+        gender: str | None = None,
+        occasions: list[str] | None = None,
+        climate: str | None = None,
+        style: str | None = None,
+        exclude_subcategories: list[str] | None = None,
+        require_studio_ready: bool = False,
     ) -> list[Product]:
         def _query() -> list[Product]:
             sql = "SELECT * FROM products WHERE 1=1"
@@ -329,10 +372,51 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
             with self._connect() as conn:
                 rows = conn.execute(sql, params).fetchall()
 
+            from app.connectors.context_enrichment import (
+                canonical_occasion,
+                infer_subcategory,
+                is_multipack_title,
+            )
+
             norm_terms = [normalize_vi(t) for t in query_terms if t and t.strip()]
             norm_brand = normalize_vi(brand or "")
+            req_gender = gender.strip().lower() if gender else None
+            req_occasions = {c for o in occasions if (c := canonical_occasion(o))} if occasions else set()
+            req_climate = climate.strip().lower() if climate else None
+            req_style = style.strip().lower() if style else None
+            excluded_subcats = {s.strip().lower() for s in (exclude_subcategories or []) if s and s.strip()}
             scored: list[tuple[float, Product]] = []
             for row in rows:
+                product = self._row_to_product(row)
+                attrs = product.attributes or {}
+
+                # Facet gates matching migration 005 hybrid_search_products
+                if req_gender in ("male", "female"):
+                    prod_g = str(attrs.get("gender") or "unisex").lower()
+                    if prod_g in ("male", "female") and prod_g != req_gender:
+                        continue
+                subcat = str(attrs.get("subcategory") or infer_subcategory(product.title, product.category)).lower()
+                if excluded_subcats and subcat in excluded_subcats:
+                    continue
+                if require_studio_ready:
+                    if bool(attrs.get("is_multipack")) or is_multipack_title(product.title):
+                        continue
+                    if attrs.get("studio_ready") is False:
+                        continue
+                if req_occasions:
+                    prod_occ = {canonical_occasion(str(x)) for x in (attrs.get("occasions") or []) if x}
+                    if prod_occ and not (prod_occ & req_occasions):
+                        continue
+                if req_climate and req_climate != "all_season":
+                    prod_clim = {str(x).lower() for x in (attrs.get("climate") or []) if x}
+                    if prod_clim and req_climate not in prod_clim and "all_season" not in prod_clim:
+                        continue
+                style_bonus = 0.0
+                if req_style:
+                    prod_style = str(attrs.get("style") or "").lower()
+                    if prod_style == req_style or req_style in normalize_vi(product.title):
+                        style_bonus = 0.45
+
                 blob = row["search_blob"]
                 if not norm_terms:
                     hit_score = 1.0
@@ -360,10 +444,15 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                 exact_brand = bool(norm_brand and normalize_vi(row["brand"] or "") == norm_brand)
                 if not exact_brand and hit_score <= 0 and semantic_score < 0.2 and not category:
                     continue
-                product = self._row_to_product(row)
                 if semantic_score > 0:
                     product.semantic_score = round(min(1.0, semantic_score), 4)
-                scored.append((hit_score + semantic_score * 3.0 + (20 if exact_brand else 0), product))
+                studio_bonus = 0.35 if (require_studio_ready and attrs.get("cutout_url")) else 0.0
+                scored.append(
+                    (
+                        hit_score + semantic_score * 3.0 + studio_bonus + style_bonus + (20 if exact_brand else 0),
+                        product,
+                    )
+                )
 
             scored.sort(key=lambda x: (x[0], x[1].sold_count), reverse=True)
             return [p for _, p in scored[:limit]]
@@ -695,10 +784,12 @@ class SupabaseCatalogRepo(CatalogRepository):
     async def upsert_products(self, products: list[Product]) -> int:
         if not products:
             return 0
+        from app.connectors.context_enrichment import enrich_product_deterministic
+
         # Deduplicate by (source, external_id) to prevent Postgres 21000 ON CONFLICT errors
         deduped: dict[tuple[str, str], Product] = {}
         for p in products:
-            deduped[(p.source.value, p.external_id)] = p
+            deduped[(p.source.value, p.external_id)] = enrich_product_deterministic(p)
 
         # Group by exact key set so PostgREST never raises PGRST102 (All object keys must match)
         buckets: dict[tuple[str, ...], list[dict[str, Any]]] = {}
@@ -735,12 +826,51 @@ class SupabaseCatalogRepo(CatalogRepository):
         query_embedding: list[float] | None = None,
         limit: int = 80,
         brand: str | None = None,
+        *,
+        gender: str | None = None,
+        occasions: list[str] | None = None,
+        climate: str | None = None,
+        style: str | None = None,
+        exclude_subcategories: list[str] | None = None,
+        require_studio_ready: bool = False,
     ) -> list[Product]:
+        from app.connectors.context_enrichment import (
+            canonical_occasion,
+            infer_subcategory,
+            is_multipack_title,
+        )
+
         # Use the single cleanest primary term for Postgres FTS (combining VN + EN duplicates
         # into one AND-ed tsquery breaks lexical match on Vietnamese-only titles).
         cleaned_terms = [t.strip() for t in query_terms if t and t.strip()]
         query_text = cleaned_terms[0] if cleaned_terms else ""
         brand_value = _brand_filter_value(brand) if brand else None
+        norm_occasions = [c for o in (occasions or []) if (c := canonical_occasion(o))] or None
+        norm_excl_subcats = [s.strip().lower() for s in (exclude_subcategories or []) if s and s.strip()] or None
+
+        def _passes_local_facets(prod: Product) -> bool:
+            attrs = prod.attributes or {}
+            if gender in ("male", "female"):
+                pg = str(attrs.get("gender") or "unisex").lower()
+                if pg in ("male", "female") and pg != gender:
+                    return False
+            subcat = str(attrs.get("subcategory") or infer_subcategory(prod.title, prod.category)).lower()
+            if norm_excl_subcats and subcat in norm_excl_subcats:
+                return False
+            if require_studio_ready:
+                if bool(attrs.get("is_multipack")) or is_multipack_title(prod.title):
+                    return False
+                if attrs.get("studio_ready") is False:
+                    return False
+            if norm_occasions:
+                p_occ = {canonical_occasion(str(x)) for x in (attrs.get("occasions") or []) if x}
+                if p_occ and not (p_occ & set(norm_occasions)):
+                    return False
+            if climate and climate != "all_season":
+                p_clim = {str(x).lower() for x in (attrs.get("climate") or []) if x}
+                if p_clim and climate.lower() not in p_clim and "all_season" not in p_clim:
+                    return False
+            return True
 
         def _filter_table(exact_brand: str | None = None):
             q = self._client.table("products").select("*")
@@ -764,27 +894,46 @@ class SupabaseCatalogRepo(CatalogRepository):
         if brand_value:
             try:
                 res = await asyncio.to_thread(_filter_table, brand_value)
-                exact_items = [self._dict_to_product(row) for row in (res.data or [])]
+                exact_items = [p for row in (res.data or []) if _passes_local_facets(p := self._dict_to_product(row))]
             except Exception as exc:
                 logger.info("Exact catalog brand lookup unavailable (%s)", type(exc).__name__)
 
+        base_rpc_params: dict[str, Any] = {
+            "query_text": query_text,
+            "query_embedding": query_embedding,
+            "filter_category": category,
+            "filter_sources": [s.value for s in sources] if sources else None,
+            "price_min": price_min,
+            "price_max": price_max,
+            "match_count": limit,
+        }
+        has_extended_facets = any((gender, norm_occasions, climate, style, norm_excl_subcats, require_studio_ready))
+
         def _query():
-            rpc_params = {
-                "query_text": query_text,
-                "query_embedding": query_embedding,
-                "filter_category": category,
-                "filter_sources": [s.value for s in sources] if sources else None,
-                "price_min": price_min,
-                "price_max": price_max,
-                "match_count": limit,
-            }
-            return self._client.rpc("hybrid_search_products", rpc_params).execute()
+            if has_extended_facets:
+                ext_params = {
+                    **base_rpc_params,
+                    "filter_gender": gender,
+                    "filter_occasions": norm_occasions,
+                    "filter_climate": climate,
+                    "filter_style": style,
+                    "exclude_subcategories": norm_excl_subcats,
+                    "require_studio_ready": require_studio_ready,
+                }
+                try:
+                    return self._client.rpc("hybrid_search_products", ext_params).execute()
+                except Exception:
+                    # Graceful fallback if remote Supabase instance has not yet applied migration 005
+                    return self._client.rpc("hybrid_search_products", base_rpc_params).execute()
+            return self._client.rpc("hybrid_search_products", base_rpc_params).execute()
 
         try:
             res = await asyncio.to_thread(_query)
             items = []
             for r in res.data or []:
                 prod = self._dict_to_product(r)
+                if not _passes_local_facets(prod):
+                    continue
                 # Preserve pgvector/RRF signal so RankingEngine doesn't discard semantic matches.
                 raw_hybrid = r.get("hybrid_score")
                 if query_embedding is not None and isinstance(raw_hybrid, (int, float)) and raw_hybrid >= 0.005:
@@ -799,7 +948,7 @@ class SupabaseCatalogRepo(CatalogRepository):
         if not exact_items and len(items) < min(12, limit):
             try:
                 res = await asyncio.to_thread(_filter_table)
-                fallback_items = [self._dict_to_product(r) for r in (res.data or [])]
+                fallback_items = [p for r in (res.data or []) if _passes_local_facets(p := self._dict_to_product(r))]
             except Exception as exc:
                 logger.warning("Supabase table fallback failed (%s)", exc)
                 fallback_items = []

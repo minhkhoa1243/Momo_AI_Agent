@@ -35,7 +35,7 @@ class OutfitSettings(BaseSettings):
 
     # Gemini (dùng chung GEMINI_API_KEY & fallback GEMINI_MODEL từ cấu hình B)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = "gemini-2.5-flash"
     gemini_vision_model: str = ""
     gemini_image_model: str = ""
     disable_gemini_api: bool = False

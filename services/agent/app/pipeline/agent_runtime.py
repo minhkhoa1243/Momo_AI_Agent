@@ -591,6 +591,18 @@ class MomoAgentRuntime:
                     if tool_brand:
                         terms.append(tool_brand)
 
+                    from app.connectors.context_enrichment import (
+                        OCCASION_FORBIDDEN_SUBCATEGORIES,
+                        canonical_occasion,
+                    )
+
+                    arg_gender = str(args.get("gender")).strip().lower() if args.get("gender") else None
+                    eff_gender = arg_gender if arg_gender in {"male", "female", "unisex"} else search_intent.gender
+                    occ = canonical_occasion(search_intent.occasion)
+                    excl_subcats = list(search_intent.exclude_subcategories)
+                    if occ and not search_intent.keywords_vi:
+                        excl_subcats.extend(OCCASION_FORBIDDEN_SUBCATEGORIES.get(occ, ()))
+
                     raw_items = await self._repo.search_products(
                         query_terms=terms,
                         category=category or search_intent.category,
@@ -601,6 +613,11 @@ class MomoAgentRuntime:
                         query_embedding=query_embedding,
                         limit=limit,
                         brand=tool_brand,
+                        gender=eff_gender,
+                        occasions=[occ] if occ else None,
+                        climate=search_intent.climate,
+                        style=search_intent.style,
+                        exclude_subcategories=excl_subcats or None,
                     )
                 items = [
                     p
@@ -1057,10 +1074,13 @@ class MomoAgentRuntime:
 
             allow_tools = step_num < self._max_steps
             thinking_cfg = None
-            if self._thinking_level in {"minimal", "low", "medium", "high"} and hasattr(types, "ThinkingConfig"):
+            if hasattr(types, "ThinkingConfig"):
                 try:
-                    level_enum = getattr(types.ThinkingLevel, self._thinking_level.upper(), self._thinking_level)
-                    thinking_cfg = types.ThinkingConfig(thinking_level=level_enum)
+                    if self._thinking_level in {"medium", "high"}:
+                        level_enum = getattr(types.ThinkingLevel, self._thinking_level.upper(), self._thinking_level)
+                        thinking_cfg = types.ThinkingConfig(thinking_level=level_enum)
+                    else:
+                        thinking_cfg = types.ThinkingConfig(thinking_budget=0)
                 except Exception:
                     thinking_cfg = None
             config = types.GenerateContentConfig(
@@ -1071,11 +1091,25 @@ class MomoAgentRuntime:
             )
 
             def _call_model(curr_contents=contents, curr_config=config):
-                return client.models.generate_content(
-                    model=model,
-                    contents=curr_contents,
-                    config=curr_config,
-                )
+                nonlocal model
+                try:
+                    return client.models.generate_content(
+                        model=model,
+                        contents=curr_contents,
+                        config=curr_config,
+                    )
+                except Exception as exc:
+                    msg = str(exc)
+                    if ("404" in msg or "NOT_FOUND" in msg) and model != "gemini-2.5-flash":
+                        resp = client.models.generate_content(
+                            model="gemini-2.5-flash",
+                            contents=curr_contents,
+                            config=curr_config,
+                        )
+                        model = "gemini-2.5-flash"
+                        self._gemini_provider._model = "gemini-2.5-flash"
+                        return resp
+                    raise
 
             response = await asyncio.wait_for(asyncio.to_thread(_call_model), timeout=12.0)
             usage_meta = getattr(response, "usage_metadata", None)
@@ -1122,6 +1156,13 @@ class MomoAgentRuntime:
 
             if env.clarify_request is not None:
                 break
+
+            # Fast exit when Gemini called `present_products` AND already wrote the final text reply in the same turn
+            if all(str(getattr(fc, "name", "")) == "present_products" for fc in calls_to_run):
+                inline_text = str(getattr(response, "text", "") or "").strip()
+                if inline_text:
+                    final_reply = inline_text
+                    break
 
             response_parts = [
                 types.Part.from_function_response(

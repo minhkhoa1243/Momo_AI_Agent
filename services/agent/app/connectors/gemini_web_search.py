@@ -179,7 +179,7 @@ class GeminiWebSearchConnector(BaseConnector):
     def __init__(
         self,
         api_key: str = "",
-        model: str = "gemini-3.5-flash-lite",
+        model: str = "gemini-2.5-flash",
         enabled: bool = True,
         timeout_seconds: float = 8.0,
         client: Any | None = None,

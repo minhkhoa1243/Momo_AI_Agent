@@ -540,6 +540,12 @@ class IntentParser:
                 intent.price_max = rule_intent.price_max
             if rule_intent.price_min is not None:
                 intent.price_min = rule_intent.price_min
+            if not intent.occasion and rule_intent.occasion:
+                intent.occasion = rule_intent.occasion
+            if not intent.climate and rule_intent.climate:
+                intent.climate = rule_intent.climate
+            if not intent.style and rule_intent.style:
+                intent.style = rule_intent.style
             if rule_intent.chips:
                 merged_chips = list(dict.fromkeys([*intent.chips, *rule_intent.chips]))
                 intent = intent.model_copy(update={"chips": merged_chips})
@@ -759,20 +765,58 @@ class IntentParser:
         exclude_sources = [ProductSource(s) for s in base.get("exclude_sources", []) if s not in requested_sources]
         exclude_sources = list(dict.fromkeys([*exclude_sources, *omitted_sources]))
 
-        # Occasion
+        # Occasion & Weather/Climate context
         occasion = base.get("occasion")
-        if any(k in norm for k in ("dam cuoi", "di tiec", "party", "wedding")):
+        if any(k in norm for k in ("dam cuoi", "di tiec", "du tiec", "party", "wedding", "da hoi")):
             occasion = "party"
-        elif any(k in norm for k in ("cong so", "di lam", "office", "work")):
+        elif any(k in norm for k in ("cong so", "di lam", "office", "work", "phong van")):
             occasion = "office"
+        elif any(k in norm for k in ("hen ho", "di date", "date night")):
+            occasion = "date"
+        elif any(k in norm for k in ("the thao", "tap gym", "chay bo", "workout", "sport")):
+            occasion = "sport"
         elif any(k in norm for k in ("di hoc", "school")):
             occasion = "school"
         elif any(k in norm for k in ("di bien", "beach")):
             occasion = "beach"
-        elif any(k in norm for k in ("da lat", "thu dong", "lanh")):
+        elif any(k in norm for k in ("da lat", "thu dong", "lanh", "mua dong", "sapa")):
             occasion = "cold_weather"
-        elif any(k in norm for k in ("di choi", "streetwear", "casual", "hen ho")):
+        elif any(k in norm for k in ("di choi", "streetwear", "casual", "dao pho", "cafe")):
             occasion = "casual"
+
+        climate = base.get("climate")
+        if any(
+            k in norm
+            for k in (
+                "troi nong",
+                "mua he",
+                "oi buc",
+                "nang nong",
+                "thoang mat",
+                "sai gon",
+                "di bien",
+                "summer",
+                "hot weather",
+            )
+        ):
+            climate = "hot"
+        elif any(
+            k in norm
+            for k in (
+                "troi lanh",
+                "mua dong",
+                "thu dong",
+                "da lat",
+                "sapa",
+                "giu nhiet",
+                "winter",
+                "cold weather",
+                "lanh",
+            )
+        ):
+            climate = "cold"
+        elif any(k in norm for k in ("mua thu", "mat me", "se lanh", "autumn", "fall")):
+            climate = "mild"
 
         # Keywords extraction (preserve core product nouns, strip gender/color/fit/conversational filler)
         stopwords = {
@@ -1065,6 +1109,7 @@ class IntentParser:
             exclude_colors=[] if is_conversational else exclude_colors,
             material=None if is_conversational else material,
             occasion=None if is_conversational else occasion,
+            climate=None if is_conversational else climate,
             price_min=None if is_conversational else price_min,
             price_max=None if is_conversational else price_max,
             chips=[] if is_conversational else chips,

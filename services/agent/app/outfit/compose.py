@@ -16,6 +16,7 @@ import random
 import re
 from itertools import islice, product
 
+from app.connectors.context_enrichment import check_context_compatibility, is_multipack_title
 from app.connectors.normalizers import classify_fashion_title, infer_color, infer_gender, normalize_color
 from app.providers.database import normalize_vi
 
@@ -175,13 +176,54 @@ class ComposeService:
         self.settings = settings
         self.inspiration = inspiration
 
+    @staticmethod
+    def _infer_context_from_request(req: ComposeRequest) -> tuple[str | None, str | None]:
+        """Infer effective (occasion, climate) from explicit constraints + free-text style_query."""
+        occ: str | None = req.constraints.occasion
+        clim: str | None = req.constraints.climate
+        if req.style_query:
+            norm = f" {re.sub(r'[^a-z0-9]+', ' ', normalize_vi(req.style_query)).strip()} "
+            if not occ:
+                if any(k in norm for k in (" cong so ", " di lam ", " office ", " work ", " phong van ")):
+                    occ = "work"
+                elif any(k in norm for k in (" du tiec ", " di tiec ", " dam cuoi ", " party ", " wedding ")):
+                    occ = "party"
+                elif any(k in norm for k in (" hen ho ", " date ")):
+                    occ = "date"
+                elif any(k in norm for k in (" the thao ", " gym ", " chay bo ", " sport ")):
+                    occ = "sport"
+                elif any(k in norm for k in (" di bien ", " beach ")):
+                    occ = "beach"
+            if not clim:
+                if any(k in norm for k in (" di bien ", " mua he ", " troi nong ", " sai gon ", " summer ", " hot ")):
+                    clim = "hot"
+                elif any(
+                    k in norm for k in (" da lat ", " mua dong ", " thu dong ", " troi lanh ", " winter ", " cold ")
+                ):
+                    clim = "cold"
+        return occ, clim
+
     async def _find(
-        self, it: GarmentItem, req: ComposeRequest, gender, relax: bool, guidance: StyleSlot | None = None
+        self,
+        it: GarmentItem,
+        req: ComposeRequest,
+        gender,
+        relax: bool,
+        guidance: StyleSlot | None = None,
+        *,
+        unlocked_count: int = 1,
     ) -> list[CandidateProduct]:
+        eff_occ, eff_clim = self._infer_context_from_request(req)
         occ = req.constraints.occasion
         category = it.category
         if category == "tops" and guidance and classify_fashion_title(guidance.keyword) == "outerwear":
             category = "outerwear"
+
+        slot_price_max = None if relax else req.constraints.budget
+        if slot_price_max is not None and req.fast_mode and unlocked_count >= 2:
+            # Avoid filling slot pools with single items consuming >80% of the entire multi-slot outfit budget
+            slot_price_max = max(50_000, int(slot_price_max * 0.78))
+
         q = CandidateQuery(
             category=category,
             gender=gender,
@@ -189,17 +231,41 @@ class ComposeService:
             style=guidance.style
             if guidance and guidance.style
             else (None if relax else (OCCASION_STYLE[occ] if occ else it.style)),
-            price_max=None if relax else req.constraints.budget,
+            occasion=None if relax else eff_occ,
+            climate=None if relax else eff_clim,
+            forbid_multipack=True,
+            require_studio_ready=req.fast_mode,
+            fast_mode=req.fast_mode,
+            price_max=slot_price_max,
             limit=CANDIDATES_PER_SLOT,
         )
         products = await self.search.search(q)
-        return [
-            p
-            for p in products
-            if p.category == category
-            and (it.category != "shoes" or classify_fashion_title(p.title) == "shoes")
-            and _matches_style(p, gender, guidance)
-        ]
+
+        def _accept(p: CandidateProduct, strict_guidance: StyleSlot | None) -> bool:
+            if p.category != category:
+                return False
+            if it.category == "shoes" and classify_fashion_title(p.title) != "shoes":
+                return False
+            if not _matches_style(p, gender, strict_guidance):
+                return False
+            if is_multipack_title(p.title) or bool(p.attributes.get("is_multipack")):
+                return False
+            if not relax and (eff_occ or eff_clim) and not strict_guidance:
+                ok_ctx, _ = check_context_compatibility(
+                    p,
+                    occasion=eff_occ,
+                    climate=eff_clim,
+                    forbid_multipack=True,
+                )
+                if not ok_ctx:
+                    return False
+            return True
+
+        filtered = [p for p in products if _accept(p, guidance)]
+        if not filtered and req.fast_mode and guidance is not None:
+            # In fast_mode (uncited archetype/Gemini shuffle), allow other context-valid subtypes (e.g. dress shirt vs polo)
+            filtered = [p for p in products if _accept(p, None)]
+        return filtered
 
     async def run(self, req: ComposeRequest, request_id: str | None = None) -> ComposeResponse:
         tr = Tracer("compose", request_id)
@@ -231,7 +297,17 @@ class ComposeService:
         async with tr.step("search_candidates", provider=self.search.name) as s:
             searchable = [item for item in unlocked if not plan or item.category in guidance]
             results = await asyncio.gather(
-                *(self._find(i, req, gender, False, guidance.get(i.category)) for i in searchable),
+                *(
+                    self._find(
+                        i,
+                        req,
+                        gender,
+                        False,
+                        guidance.get(i.category),
+                        unlocked_count=len(unlocked),
+                    )
+                    for i in searchable
+                ),
                 return_exceptions=True,
             )
             pools: dict[str, list[CandidateProduct]] = {item.id: [] for item in unlocked}
@@ -339,11 +415,12 @@ class ComposeService:
             chosen = self._select(ok, req.num_combos)
             s["n"] = len(chosen)
 
-        async with tr.step("flatlay") as s:
-            urls = await asyncio.gather(*(self.flatlay.build(c) for c in chosen), return_exceptions=True)
-            for c, u in zip(chosen, urls, strict=True):
-                c.flatlay_url = None if isinstance(u, BaseException) else u
-            s["ok"] = sum(1 for c in chosen if c.flatlay_url)
+        if req.include_flatlay:
+            async with tr.step("flatlay") as s:
+                urls = await asyncio.gather(*(self.flatlay.build(c) for c in chosen), return_exceptions=True)
+                for c, u in zip(chosen, urls, strict=True):
+                    c.flatlay_url = None if isinstance(u, BaseException) else u
+                s["ok"] = sum(1 for c in chosen if c.flatlay_url)
 
         async with tr.step("save_combos"):
             for c in chosen:
