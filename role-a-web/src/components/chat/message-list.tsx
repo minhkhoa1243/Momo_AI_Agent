@@ -3,7 +3,7 @@
 import { AlertTriangle, Check, Copy, Loader2, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip, Skeleton } from "@/components/ui/misc";
 import type { ChatMessage } from "@/hooks/use-agent-chat";
@@ -29,11 +29,7 @@ interface Props {
 }
 
 export function MessageList({ messages, agentName, onQuickReply, onRetry, onViewAll, reorderingId }: Props) {
-  const end = useRef<HTMLDivElement>(null);
-  const last = messages.at(-1);
-  useEffect(() => {
-    end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, last?.content.length, last?.parts.length]);
+  const t = useTranslations("chat");
 
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
@@ -46,6 +42,8 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
               className="animate-glass-rise max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-md px-4 py-2.5 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_26px_-14px_rgba(15,26,21,0.55)] transition-[background] duration-700"
               style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}
             >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {m.imageData && <img src={m.imageData} alt={t("imagePreview")} className="mb-2 max-h-56 max-w-full rounded-xl object-contain" />}
               {m.content}
             </div>
           </div>
@@ -62,7 +60,6 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
           />
         ),
       )}
-      <div ref={end} />
     </div>
   );
 }

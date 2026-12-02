@@ -132,6 +132,51 @@ async def test_compose_uses_reference_keywords_and_keeps_wipes_and_over_budget_o
 
 
 @pytest.mark.asyncio
+async def test_mens_casual_reuses_compatible_shoes_instead_of_kids_or_wrong_style():
+    def shoe(pid, name):
+        return CandidateProduct(id=pid, title=name, category="shoes", price=300_000, source="tiki", gender="unisex")
+
+    previous = shoe("current", "Giày sneaker vải nam")
+
+    class Search:
+        name = "fixtures"
+
+        async def search(self, q):
+            return [
+                shoe("kids", "Giày sneaker Boost cho bé gái"),
+                shoe("women", "Giày sneaker nữ da trắng"),
+                shoe("running", "Giày chạy bộ nam sneaker Boost"),
+                shoe("formal", "Giày loafer da nam"),
+            ]
+
+    class Inspiration:
+        async def recommend(self, req):
+            return StyleRecommendation(
+                StylePlan(
+                    summary="Casual sneakers",
+                    slots=[StyleSlot(category="shoes", keyword="giày sneaker vải")],
+                    source_indexes=[1],
+                )
+            )
+
+    class FlatLay:
+        async def build(self, combo):
+            return None
+
+    service = ComposeService(Search(), FlatLay(), MemoryJobStore(), SimpleNamespace(debug_trace=False), Inspiration())
+    req = ComposeRequest(
+        style_query="casual", gender="male", items=[GarmentItem(id="shoes", category="shoes", product=previous)]
+    )
+    response = await service.run(req)
+    [combo] = response.combos
+    [kept] = combo.items
+    assert kept.locked and kept.product.id == "current" and combo.total_price == 0
+    req.items[0].product = shoe("wrong-current", "Giày Boost trẻ em")
+    response = await service.run(req)
+    assert not response.combos and response.unavailable_slot_ids == ["shoes"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("gender", "query", "serper_key", "provider"),
     [

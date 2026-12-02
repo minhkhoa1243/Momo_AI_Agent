@@ -19,7 +19,7 @@ export function getAgent(): AgentClient {
 export function getOutfit(): OutfitClient {
   if (!outfit) {
     const c = getConfig();
-    outfit = c.outfitMode === "http" ? new HttpOutfitClient(c.outfitUrl, c.agentApiKey, 45_000) : new MockOutfitClient();
+    outfit = c.outfitMode === "http" ? new HttpOutfitClient(c.outfitUrl, c.agentApiKey, Math.max(45_000, c.agentTimeoutMs)) : new MockOutfitClient();
   }
   return outfit;
 }

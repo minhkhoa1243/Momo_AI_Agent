@@ -397,6 +397,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/OutfitCombo" }
         relaxed_constraints: { type: array, items: { type: string } }
+        unavailable_slot_ids: { type: array, items: { type: string } }
         latency_ms: { type: number }
         trace: { type: array, items: { type: object } }
         reference_status: { type: string, enum: [used, unavailable], nullable: true }
@@ -481,6 +482,7 @@ components:
         conversation_id: { type: string, nullable: true }
         user_id: { type: string, nullable: true }
         message: { type: string }
+        image_data: { type: string, maxLength: 1200000, description: Optional JPEG data URL for visual product search }
         history:
           type: array
           items: { $ref: "#/components/schemas/ChatMessage" }

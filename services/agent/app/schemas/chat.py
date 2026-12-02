@@ -25,6 +25,7 @@ class ChatStreamRequest(BaseModel):
     conversation_id: str | None = None
     user_id: str | None = None
     message: str = Field(..., min_length=1)
+    image_data: str | None = Field(default=None, max_length=1_200_000, repr=False)
     history: list[ChatMessage] = Field(default_factory=list)
     previous_intent: dict[str, Any] | None = None
     chips: list[ChipType] = Field(default_factory=list)

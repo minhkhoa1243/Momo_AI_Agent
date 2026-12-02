@@ -1,4 +1,4 @@
-# Render Blueprint — deploy CẢ HỆ THỐNG (agent B+C + web A) từ 1 file, 0 key AI.
+# Render Blueprint — deploy CẢ HỆ THỐNG (agent B+C + web A).
 # dashboard.render.com → New → Blueprint → chọn repo này → điền AGENT_URL → Apply.
 # Từng bước + cách kiểm nghiệm: docs-word/07 - Chạy service & kiểm nghiệm sớm.md, mục 3.
 #
@@ -21,6 +21,8 @@ services:
         generateValue: true
       - key: APP_ENV
         value: production
+      - key: GEMINI_API_KEY                  # Cần cho tìm bằng ảnh và phân tích ảnh mẫu trong Styling Assistant.
+        sync: false
       - key: PRODUCT_SEARCH                   # outfit C tìm món trong kho của B (giống .env.example)
         value: b_pipeline
       # PUBLIC_BASE_URL không cần điền: agent tự lấy RENDER_EXTERNAL_URL do Render cấp.
@@ -49,7 +51,7 @@ services:
           name: momo-agent
           envVarKey: AGENT_API_KEY
       - key: AGENT_TIMEOUT_MS                 # agent free có thể đang ngủ → cho thêm thời gian lần gọi đầu
-        value: "60000"
+        value: "110000"
       - key: QUOTA_DISABLED                   # ĐANG TEST: bỏ giới hạn 10 lượt/ngày. Đổi thành "false" (hoặc xoá) trước khi mở cho người dùng.
         value: "true"
       # ---- Giai đoạn 2: tài khoản thật (07 §4). Để trống = đăng nhập dev bị tắt, khách vẫn dùng được. ----

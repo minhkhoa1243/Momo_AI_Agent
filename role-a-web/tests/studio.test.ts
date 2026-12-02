@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, isStudioGarment, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, toSlot } from "@/lib/style-studio/layers";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, isStudioGarment, outfitTotal, productToUi, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot } from "@/lib/style-studio/layers";
+import type { Combo } from "@/lib/contracts/outfit";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 
@@ -34,6 +35,26 @@ describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
 });
 
 describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () => {
+  it("keeps distinct outfits, filters unusable images and preserves locked pieces", () => {
+    const base = buildDemoSlots(0);
+    const combo = (id: string, shoe: string, img: string): Combo => ({
+      id, total_price: 250000, within_budget: true, reason: "Matched",
+      score: { color: 1, formality: 1, occasion: 1, total: 1 },
+      items: [
+        { slot: "tops", locked: true },
+        { slot: "shoes", locked: false, product: { id: shoe, source: "tiki", title: "Giày sneaker trắng", category: "shoes", price: 250000, images: [img] } },
+      ],
+    });
+    const options = studioSuggestions(base, new Set(["top"]), [
+      combo("first", "shoe-a", "https://shop.example/a.jpg"),
+      combo("duplicate", "shoe-a", "https://shop.example/a.jpg"),
+      combo("wrong", "shoe-b", "https://placehold.co/a.jpg"),
+      combo("second", "shoe-c", "https://shop.example/c.jpg"),
+    ]);
+    expect(options.map(({ combo }) => combo.id)).toEqual(["first", "second"]);
+    expect(options.map(({ slots }) => slots.find((slot) => slot.slotId === "shoes")?.item.id)).toEqual(["shoe-a", "shoe-c"]);
+    expect(options[1].slots.find((slot) => slot.slotId === "top")).toBe(base.find((slot) => slot.slotId === "top"));
+  });
   it("chặn khăn lau sneaker ngay cả khi sản phẩm có nhãn giày", () => {
     expect(isStudioGarment("Khăn giấy ướt vệ sinh giày sneaker", "shoes", "shoes")).toBe(false);
     expect(isStudioGarment("Giày Sneaker Nike Court", "shoes", "shoes")).toBe(true);

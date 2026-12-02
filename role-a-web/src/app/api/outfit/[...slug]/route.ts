@@ -19,7 +19,7 @@ import { apiError } from "@/lib/http";
 import { checkQuota } from "@/lib/quota";
 import { Tracer, requestIdFrom } from "@/lib/trace";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 // Ảnh gửi dạng data URL chỉ dùng ở local; trên Vercel body tối đa ~4.5 MB → dùng /api/upload (Supabase).
 const MAX_BODY = 8 * 1024 * 1024;

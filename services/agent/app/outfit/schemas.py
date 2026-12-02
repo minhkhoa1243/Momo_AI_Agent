@@ -176,6 +176,7 @@ class OutfitPhotoReference(OutfitReference):
 class ComposeResponse(BaseModel):
     combos: list[Combo]
     relaxed_constraints: list[str] = Field(default_factory=list)
+    unavailable_slot_ids: list[str] = Field(default_factory=list)
     latency_ms: float
     trace: list[TraceStep] | None = None
     references: list[OutfitReference] = Field(default_factory=list)

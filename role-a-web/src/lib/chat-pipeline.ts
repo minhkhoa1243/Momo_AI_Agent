@@ -69,7 +69,7 @@ export class Collector {
   intent: Intent | null = null;
   ended: "done" | "error" | null = null;
 
-  constructor(private readonly query: string) {}
+  constructor(private readonly query: string, private readonly imageBased?: boolean) {}
 
   add(ev: UiEvent) {
     switch (ev.type) {
@@ -80,7 +80,7 @@ export class Collector {
         this.intent = ev.intent;
         break;
       case "products":
-        this.parts.push({ type: "products", items: ev.items, priceCompare: ev.priceCompare, total: ev.total, relaxed: ev.relaxed, sourcesMissing: ev.sourcesMissing, query: this.query, intent: this.intent });
+        this.parts.push({ type: "products", items: ev.items, priceCompare: ev.priceCompare, total: ev.total, relaxed: ev.relaxed, sourcesMissing: ev.sourcesMissing, query: this.query, intent: this.intent, imageBased: this.imageBased });
         break;
       case "clarify":
         this.parts.push({ type: "clarify", question: ev.question, quickReplies: ev.quickReplies });
@@ -123,7 +123,7 @@ export function chatStream(opts: {
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (ev: UiEvent) => controller.enqueue(enc.encode(encodeSse(ev.type, ev)));
-      const collector = new Collector(userText);
+      const collector = new Collector(userText, request.imageData ? true : undefined);
       send({ type: "meta", requestId: request.requestId, conversationId: request.conversationId, agent: agent.name });
       let first = true;
       try {

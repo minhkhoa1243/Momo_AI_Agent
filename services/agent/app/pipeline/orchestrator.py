@@ -7,7 +7,9 @@ import time
 from collections.abc import AsyncGenerator
 from typing import Any
 
+from app.connectors.normalizers import normalize_color
 from app.pipeline.agent_runtime import MomoAgentRuntime
+from app.pipeline.image_search import PhotoGarment, identify_photo
 from app.pipeline.intent_parser import IntentParser
 from app.pipeline.parallel_search import ParallelSearchEngine, ParallelSearchResult
 from app.pipeline.price_compare import group_and_compare_prices
@@ -144,6 +146,139 @@ class AgentOrchestrator:
         # product facts deterministically from those same cards to prevent summary/card drift.
         return await self._rag.summarize(intent, cards, relaxed, failed_sources)
 
+    async def _stream_photo_search(
+        self, req: ChatStreamRequest, trace_id: str, started: float
+    ) -> AsyncGenerator[str, None]:
+        en = req.locale == "en"
+        yield format_sse("status", {"step": "analyzing_image"})
+        try:
+            photo, usage = await identify_photo(self._llm, req.image_data or "", req.message, req.locale)
+        except ValueError:
+            yield format_sse(
+                "error",
+                {
+                    "code": "IMAGE_INVALID",
+                    "message": "Choose a valid image."
+                    if en
+                    else "Ảnh này không hợp lệ. Bạn thử chọn một ảnh khác nhé.",
+                    "retryable": False,
+                },
+            )
+            return
+        except Exception:
+            photo, usage = None, TokenUsage()
+
+        if photo is None:
+            yield format_sse(
+                "error",
+                {
+                    "code": "IMAGE_SEARCH_UNAVAILABLE",
+                    "message": "I couldn't analyze the photo right now. Try again in a moment."
+                    if en
+                    else "Tạm thời chưa phân tích được ảnh. Bạn thử lại sau ít phút nhé.",
+                    "retryable": True,
+                },
+            )
+            return
+
+        cards: dict[str, ProductCard] = {}
+        if photo.items:
+            yield format_sse("status", {"step": "searching_sources"})
+            filters = self._intent_parser.parse_deterministic(req.message, req.locale, profile=req.profile)
+            min_prices = [p for p in (req.price_min, filters.price_min) if p is not None]
+            max_prices = [p for p in (req.price_max, filters.price_max) if p is not None]
+
+            async def find(item: PhotoGarment):
+                brand = filters.brand
+                if not brand and (visible_brand := item.visible_brand()):
+                    detected = self._intent_parser.parse_deterministic(visible_brand, req.locale)
+                    brand = await self._intent_parser.resolve_brand(visible_brand, detected) or visible_brand
+                intent = ParsedIntent(
+                    raw_query=item.keyword,
+                    locale=req.locale,
+                    category=item.category,
+                    keywords_vi=[item.keyword],
+                    color=normalize_color(item.color),
+                    gender=filters.gender,
+                    brand=brand,
+                    price_min=max(min_prices, default=None),
+                    price_max=min(max_prices, default=None),
+                    chips=[*filters.chips, *req.chips],
+                    include_sources=req.sources or filters.include_sources,
+                    exclude_sources=filters.exclude_sources,
+                )
+                result = await self._execute_search_with_relaxation(intent, group_by_product=False)
+                if not brand or result[0]:
+                    return intent, result, None
+                fallback_intent = intent.model_copy(update={"brand": None})
+                alternatives, relaxed, failed = await self._execute_search_with_relaxation(
+                    fallback_intent, group_by_product=False
+                )
+                return fallback_intent, (alternatives, relaxed, [*result[2], *failed]), brand
+
+            found = await asyncio.gather(*(find(item) for item in photo.items))
+            if len(found) == 1:
+                yield format_sse("intent", found[0][0].model_dump(mode="json"))
+            for exact in (True, False):
+                results = [result[0] for intent, result, _ in found if bool(intent.brand) == exact]
+                for rank in range(req.limit):
+                    for result in results:
+                        if rank < len(result) and len(cards) < req.limit:
+                            product = result[rank]
+                            cards.setdefault(product.id, product)
+            if cards:
+                yield format_sse(
+                    "products",
+                    {
+                        "items": [c.model_dump(mode="json") for c in cards.values()],
+                        "total": len(cards),
+                        "relaxed_constraints": list(
+                            dict.fromkeys(entry for _, (_, relaxed, _), _ in found for entry in relaxed)
+                        ),
+                        "failed_sources": list(
+                            dict.fromkeys(entry for _, (_, _, failed), _ in found for entry in failed)
+                        ),
+                    },
+                )
+            labels = ", ".join(item.label for item in photo.items)
+            summary = (
+                f"I identified: {labels}. "
+                + ("Here are similar products." if cards else "No similar products matched your filters.")
+                if en
+                else f"Mình nhận ra: {labels}. "
+                + (
+                    "Đây là các sản phẩm tương tự."
+                    if cards
+                    else "Chưa tìm được sản phẩm tương tự với tiêu chí của bạn."
+                )
+            )
+            missing_brands = ", ".join(dict.fromkeys(brand for _, _, brand in found if brand))
+            if missing_brands:
+                summary += (
+                    f" I couldn't find a matching item from {missing_brands}."
+                    if en
+                    else f" Chưa tìm được món đúng hãng {missing_brands}."
+                )
+            elif any(intent.brand for intent, result, _ in found if result[0]):
+                summary += " Same-brand results are shown first." if en else " Kết quả cùng thương hiệu được xếp trước."
+        else:
+            summary = (
+                "I couldn't identify a fashion item. Try a clearer photo."
+                if en
+                else "Mình chưa nhận ra món thời trang nào. Bạn thử ảnh rõ hơn nhé."
+            )
+        yield format_sse("token", {"text": summary})
+        yield format_sse(
+            "done",
+            {
+                "trace_id": trace_id,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "estimated_cost_vnd": usage.estimated_cost_vnd(),
+                "total_found": len(cards),
+                "needs_clarification": False,
+            },
+        )
+
     async def stream_chat(self, req: ChatStreamRequest) -> AsyncGenerator[str, None]:
         t0 = time.perf_counter()
         trace_id = self._obs.new_trace_id()
@@ -152,6 +287,10 @@ class AgentOrchestrator:
         if self._agent_runtime is not None:
             gemini_model = getattr(getattr(self._agent_runtime, "_gemini_provider", None), "_model", None)
         try:
+            if req.image_data:
+                async for event in self._stream_photo_search(req, trace_id, t0):
+                    yield event
+                return
             # Primary path when a live LLM is configured: run the true tool-calling agent environment.
             if self._agent_runtime is not None and self._agent_runtime.is_enabled:
                 emitted_content = False

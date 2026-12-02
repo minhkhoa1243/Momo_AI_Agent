@@ -26,9 +26,9 @@ import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
-  buildDemoSlots, candidateToUi, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isStudioGarment,
+  buildDemoSlots, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isStudioGarment,
   isUsableProductImage, outfitTotal, productToUi, rotatePoolItem, slotToCategory, slotToComboItem,
-  subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY,
+  studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
 } from "@/lib/style-studio/layers";
 import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
@@ -121,6 +121,8 @@ function Studio({ params }: { params: UrlParams }) {
   const [locked, setLocked] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<null | "compose" | "save">(null);
   const [note, setNote] = useState<Note>(null);
+  const [suggestions, setSuggestions] = useState<StudioSuggestion[]>([]);
+  const [selectedCombo, setSelectedCombo] = useState<string>();
   const [savedId, setSavedId] = useState<string | null>(null);
   const seed = useRef(1);
   const realPoolRef = useRef<Partial<Record<ItemSubkind, OutfitItemData[]>>>({});
@@ -252,6 +254,17 @@ function Studio({ params }: { params: UrlParams }) {
   }, [user]);
 
   // ---------- Gợi ý cả bộ từ hàng thật (C: /api/outfit/compose, sản phẩm lấy từ kho của B) ----------
+  function showSuggestion(option: StudioSuggestion) {
+    setSlots((current) => option.slots.map((slot) =>
+      locked.has(slot.slotId) ? current.find((existing) => existing.slotId === slot.slotId) ?? slot : slot,
+    ));
+    setSelectedCombo(option.combo.id);
+    setTitle(null);
+    changed();
+    setPulse(true);
+    setTimeout(() => setPulse(false), 280);
+  }
+
   async function compose(over: {
     budget?: number | null; occasion?: Occasion | null; fallbackDemoIndex?: number; styleQuery?: string;
   } = {}) {
@@ -263,25 +276,32 @@ function Studio({ params }: { params: UrlParams }) {
     }
     setBusy("compose");
     setNote(null);
+    setSuggestions([]);
+    setSelectedCombo(undefined);
     try {
-      const req: CGarment[] = slots.map((s) => {
+      const present = new Set(slots.map((s) => s.slotId));
+      const missing = buildDemoSlots(styleIndex).filter((s) => !s.removable && !present.has(s.slotId));
+      const planned = [...slots, ...missing];
+      const empty = new Set(missing.map((s) => s.slotId));
+      const req: CGarment[] = planned.map((s) => {
         const cat = SUBKIND_TO_CATEGORY[subkindOf(s.item)];
-        const keep = locked.has(s.slotId);
-        const price = s.item.productMeta?.priceAmount ?? 0;
+        const keep = !empty.has(s.slotId) && locked.has(s.slotId);
         return {
-          id: s.slotId, category: cat, locked: keep, image_url: /^https?:/.test(s.item.image) ? s.item.image : null,
-          product: keep ? { id: s.item.id, source: String(s.item.productMeta?.extra?.source ?? "demo"), title: s.item.name, brand: s.item.brand, category: cat, price, url: s.item.productMeta?.buyUrl ?? null, images: [s.item.image] } : null,
+          id: s.slotId, category: cat, locked: keep,
+          image_url: !empty.has(s.slotId) && /^https?:/.test(s.item.image) ? s.item.image : null,
+          product: empty.has(s.slotId) ? null : slotToComboItem(s).product ?? null,
         };
       });
       const res = await api<ComposeResponse>("/api/outfit/compose", {
         method: "POST",
         json: {
-          items: req, constraints: { budget: b, occasion: o }, num_combos: 3, seed: seed.current++,
+          items: req, constraints: { budget: b, occasion: o }, num_combos: over.styleQuery ? 4 : 3, seed: seed.current++,
           style_query: over.styleQuery, gender: audience, locale: locale === "en" ? "en" : "vi",
         },
       });
-      const combo = res.combos[0];
-      if (!combo) {
+      const options = studioSuggestions(planned, locked, res.combos, res.unavailable_slot_ids, empty);
+      const first = options[0];
+      if (!first) {
         if (res.reference_status === "unavailable") {
           setNote({ kind: "info", text: t("noStyleReference") });
         } else if (res.reference_status === "used") {
@@ -295,34 +315,14 @@ function Studio({ params }: { params: UrlParams }) {
         }
         return;
       }
-      // C có thể đổi thứ tự → ghép lại theo danh mục, mỗi món của C lấp 1 slot cùng danh mục
-      const queue = new Map<string, OutfitSlot[]>();
-      for (const s of slots) {
-        const cat = SUBKIND_TO_CATEGORY[subkindOf(s.item)];
-        queue.set(cat, [...(queue.get(cat) ?? []), s]);
-      }
-      let next = slots;
-      for (const ci of combo.items) {
-        const target = queue.get(ci.slot)?.shift();
-        if (!target || locked.has(target.slotId) || !ci.product ||
-          !isStudioGarment(ci.product.title, ci.product.category, target.slotId)) continue;
-        if (!isUsableProductImage(ci.product.images?.[0])) continue;
-        const ui = candidateToUi(ci.product, subkindOf(target.item));
-        next = next.map((s) => (s.slotId === target.slotId ? toSlot(ui, subkindOf(target.item)) : s));
-      }
-      setSlots(next);
-      setTitle(null); // tiêu đề lớn giữ tên style (typography editorial của theme); lý do của C hiện ở trợ lý
+      if (over.styleQuery) setSuggestions(options);
+      showSuggestion(first);
       if (o && over.fallbackDemoIndex === undefined) pickStyle(OCCASION_STYLE[o]);
-      changed();
-      setPulse(true);
-      setTimeout(() => setPulse(false), 280);
-      const total = formatVnd(combo.total_price);
-      const reason = res.style_summary || combo.reason;
       setNote({
         kind: "info",
         references: res.references,
         referencePhoto: res.reference_photo,
-        text: [reason, total ? t("total", { total }) : "", combo.within_budget ? "" : t("overBudget"),
+        text: [res.style_summary || first.combo.reason, first.combo.within_budget ? "" : t("overBudget"),
           res.relaxed_constraints?.length ? t(over.styleQuery ? "stylePartial" : "relaxed") : ""].filter(Boolean).join(" · "),
       });
     } catch (e) {
@@ -450,6 +450,9 @@ function Studio({ params }: { params: UrlParams }) {
         onClearBudget={() => setBudget(null)}
         busy={busy}
         note={note}
+        suggestions={suggestions}
+        selectedCombo={selectedCombo}
+        onSuggestion={showSuggestion}
         onPrompt={onPrompt}
         onCompose={() => void compose({ styleQuery: styleKeyword || OUTFIT_REFERENCE_QUERY[occasion ?? STYLE_OCCASION[style.id] ?? "casual"] })}
         onSave={() => void save()}
@@ -549,6 +552,9 @@ function Assistant(props: {
   onClearBudget: () => void;
   busy: null | "compose" | "save";
   note: Note;
+  suggestions: StudioSuggestion[];
+  selectedCombo?: string;
+  onSuggestion: (option: StudioSuggestion) => void;
   onPrompt: (text: string) => boolean;
   onCompose: () => void;
   onSave: () => void;
@@ -614,6 +620,21 @@ function Assistant(props: {
           ))}
         </ul>
       ) : null}
+
+      {props.suggestions.length > 1 ? (
+        <div className="studio-assistant__chips" role="group" aria-label={t("outfitOptions")}>
+          {props.suggestions.map((option, index) => {
+            const selected = option.combo.id === props.selectedCombo;
+            const price = formatVnd(option.combo.total_price);
+            return (
+              <button key={option.combo.id} type="button" aria-pressed={selected} className={selected ? "is-on" : ""}
+                onClick={() => props.onSuggestion(option)} disabled={props.busy !== null}>
+                {t("outfitOption", { number: index + 1 })}{price ? ` · ${price}` : ""}
+              </button>
+            );
+          })}
+        </div>
+      ) : props.suggestions.length === 1 ? <p className="studio-assistant__note">{t("onlyOneOutfit")}</p> : null}
 
       <details className="studio-assistant__list">
         <summary>

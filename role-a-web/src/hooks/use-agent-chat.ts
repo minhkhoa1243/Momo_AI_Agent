@@ -20,6 +20,7 @@ import { newId } from "@/lib/utils";
 export interface ChatMessage extends StoredMessage {
   pending?: boolean;
   status?: string;
+  imageData?: string;
 }
 
 export interface DebugEvent {
@@ -58,7 +59,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
   }, []);
 
   const send = useCallback(
-    async (text: string, opts: { chips: Chip[] }) => {
+    async (text: string, opts: { chips: Chip[]; imageData?: string }) => {
       const message = text.trim();
       if (!message || phase === "streaming") return;
       const t0 = performance.now();
@@ -66,7 +67,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
       const asstId = newId();
       const asst: ChatMessage = { id: asstId, role: "assistant", content: "", parts: [], createdAt: new Date().toISOString(), pending: true };
       const history = messages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
-      setMessages((list) => [...list, userMsg, asst]);
+      setMessages((list) => [...list, { ...userMsg, imageData: opts.imageData }, asst]);
       setPhase("streaming");
       setEvents([]);
 
@@ -86,6 +87,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
           body: JSON.stringify({
             conversationId: isUser ? conversationId : null,
             message,
+            imageData: opts.imageData,
             chips: opts.chips,
             locale,
             ...(isUser ? {} : { previousIntent: lastIntent, history: history.slice(-10), profile: guestProfileHint() }),
@@ -116,7 +118,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
               setLastIntent(ev.intent);
               break;
             case "products":
-              parts.push({ type: "products", items: ev.items, priceCompare: ev.priceCompare, total: ev.total, relaxed: ev.relaxed, sourcesMissing: ev.sourcesMissing, query: message, intent });
+              parts.push({ type: "products", items: ev.items, priceCompare: ev.priceCompare, total: ev.total, relaxed: ev.relaxed, sourcesMissing: ev.sourcesMissing, query: message, intent, imageBased: Boolean(opts.imageData) || undefined });
               patchAssistant(asstId, (m) => ({ ...m, parts: [...parts] }));
               break;
             case "clarify":
@@ -186,7 +188,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated }: UseAgent
       const lastUser = [...messages].reverse().find((m) => m.role === "user");
       if (!lastUser) return;
       setMessages((list) => list.slice(0, list.lastIndexOf(lastUser)));
-      void send(lastUser.content, { chips });
+      void send(lastUser.content, { chips, imageData: lastUser.imageData });
     },
     [messages, send],
   );

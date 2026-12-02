@@ -87,6 +87,7 @@ export interface OutfitPhotoReference extends OutfitReference {
 export interface ComposeResponse {
   combos: Combo[];
   relaxed_constraints: string[];
+  unavailable_slot_ids?: string[];
   latency_ms: number;
   references?: OutfitReference[];
   reference_photo?: OutfitPhotoReference | null;

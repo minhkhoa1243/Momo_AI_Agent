@@ -4,7 +4,7 @@
  *   nón 10 → kính/dây chuyền 20 → áo 30 → túi 40 (rail trái) → quần 50 → giày 60.
  */
 import type { OutfitItemData, OutfitSlot, TileTier } from "@/components/style-studio/outfit-ui";
-import type { CandidateProduct, ComboItem } from "@/lib/contracts/outfit";
+import type { CandidateProduct, Combo, ComboItem } from "@/lib/contracts/outfit";
 import { buyUrl, type Category, type ProductCard } from "@/lib/contracts/product";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsByKind, getItemsBySubkind, resolveItemImage, type GarmentItem, type ItemSubkind } from "./outfit-catalog";
 
@@ -118,6 +118,52 @@ export function isUsableProductImage(url: string | null | undefined): boolean {
 /** Lọc ưu tiên sản phẩm có ảnh thật chất lượng dùng được (không lấy thẻ placehold.co). */
 export function filterUsableProducts<T extends { images?: string[] }>(items: T[]): T[] {
   return items.filter((item) => isUsableProductImage(item.images?.[0]));
+}
+
+export interface StudioSuggestion {
+  combo: Combo;
+  slots: OutfitSlot[];
+}
+
+export function studioSuggestions(
+  base: OutfitSlot[], locked: ReadonlySet<string>, combos: Combo[], unavailableSlots: string[] = [],
+  emptySlots: ReadonlySet<string> = new Set(),
+): StudioSuggestion[] {
+  const options: StudioSuggestion[] = [];
+  const signatures = new Set<string>();
+  const unavailable = new Set(unavailableSlots);
+  for (const combo of combos) {
+    const queue = new Map<Category, OutfitSlot[]>();
+    for (const slot of base) {
+      const category = SUBKIND_TO_CATEGORY[subkindOf(slot.item)];
+      const group = queue.get(category) ?? [];
+      group.push(slot);
+      queue.set(category, group);
+    }
+    const replacements = new Map<string, OutfitSlot>();
+    let reused = false;
+    for (const item of combo.items) {
+      const group = queue.get(item.slot);
+      const index = group?.findIndex((slot) => item.source_item?.id
+        ? slot.slotId === item.source_item.id
+        : locked.has(slot.slotId) === item.locked) ?? -1;
+      const target = index >= 0 ? group?.splice(index, 1)[0] : undefined;
+      if (target && item.locked && item.product && !locked.has(target.slotId)) reused = true;
+      if (!target || item.locked || !item.product ||
+          !isStudioGarment(item.product.title, item.product.category, target.slotId) ||
+          !isUsableProductImage(item.product.images?.[0])) continue;
+      const subkind = subkindOf(target.item);
+      replacements.set(target.slotId, toSlot(candidateToUi(item.product, subkind), subkind));
+    }
+    if (!replacements.size && !reused) continue;
+    const slots = base.filter((slot) => !unavailable.has(slot.slotId) && (!emptySlots.has(slot.slotId) || replacements.has(slot.slotId)))
+      .map((slot) => replacements.get(slot.slotId) ?? slot);
+    const signature = JSON.stringify(slots.map((slot) => [slot.slotId, slot.item.id]));
+    if (signatures.has(signature)) continue;
+    signatures.add(signature);
+    options.push({ combo, slots });
+  }
+  return options;
 }
 
 type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"> &
