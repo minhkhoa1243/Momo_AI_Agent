@@ -536,7 +536,7 @@ def test_google_keys_prioritized_first_and_vertex_300_credits_wired_to_premium_o
         vertex_api_key="AQ.VertexCredits300Key",
     )
     assert o_cfg.all_google_api_keys == ["AQ.VertexCredits300Key", "AQ.AiStudioKey1"]
-    assert o_cfg.effective_image_model == "gemini-2.5-flash-image"
+    assert o_cfg.effective_image_model == "gemini-3.1-flash-image"
     assert o_cfg.render_chain == ["nano_banana", "local"]
     assert isinstance(build_vision(o_cfg), GeminiVision)
     chain = build_render_chain(o_cfg)

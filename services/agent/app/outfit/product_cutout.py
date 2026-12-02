@@ -1094,7 +1094,9 @@ class ProductCutoutService:
         from app.providers.api_keys import should_retry_aq_in_ai_studio
 
         configured = getattr(self.settings, "effective_image_model", "") or getattr(self.settings, "gemini_image_model", "") or ""
-        candidate_models = list(dict.fromkeys(m for m in (configured, "gemini-2.5-flash-image") if m))
+        candidate_models = list(
+            dict.fromkeys(m for m in (configured, "gemini-3.1-flash-image", "gemini-2.5-flash-image") if m)
+        )
         slot_label = (slot or "garment").replace("_", " ")
         desc_clause = f" ({description})" if description else ""
         prompt = (
@@ -1122,7 +1124,7 @@ class ProductCutoutService:
                             contents=[prompt, part],
                             config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
                         ),
-                        timeout=9.0,
+                        timeout=18.0,
                     )
                     for cand in resp.candidates or []:
                         for p in (cand.content.parts if cand.content else []) or []:
@@ -1139,7 +1141,7 @@ class ProductCutoutService:
                                     contents=[prompt, part],
                                     config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
                                 ),
-                                timeout=9.0,
+                                timeout=18.0,
                             )
                             for cand in resp.candidates or []:
                                 for p in (cand.content.parts if cand.content else []) or []:

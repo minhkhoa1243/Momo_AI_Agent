@@ -29,6 +29,11 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-02 · Antigravity · Cập nhật model tạo ảnh Vertex AI thực tế (`gemini-3.1-flash-image`) & ưu tiên slot #1 cho khóa Vertex $300
+- **Đã làm:** Qua kiểm thử thực tế trên Vertex AI Express (`asia-southeast1`), cập nhật model tạo ảnh mặc định sang `gemini-3.1-flash-image` (kèm fallback `gemini-2.5-flash-image`, timeout 18s cho cutout isolation) trên `OutfitSettings`, `NanoBananaRender`, và `ProductCutoutService`; đưa `VERTEX_API_KEY` lên vị trí đầu tiên trong `all_gemini_api_keys` và bổ sung `gemini-3.5-flash` vào chuỗi fallback của `GeminiVision`.
+- **File:** `services/agent/app/{config.py,outfit/config.py,outfit/providers/render.py,outfit/providers/vision.py,outfit/product_cutout.py}`, `services/agent/.env.example`, `services/agent/tests/test_api_key_rotation_and_reviews.py`.
+- **Test:** 212 test backend (`pytest`) và `ruff check` đạt.
+
 ### 2026-12-02 · Antigravity · Ưu tiên khóa Google trước & đấu nối tín dụng Vertex AI ($300) vào Vision, Virtual Try-On, Boutique Mannequin & Cutout Isolation
 - **Đã làm:** Đặt chế độ ưu tiên Google trước (`LLM_AUTO_ROTATE_PROVIDERS=false`, tự đặt `gemini` #1 khi cấu hình `VERTEX_API_KEY` hoặc `PREFER_GOOGLE_FIRST=true`) — mọi khóa Google vẫn tự động xoay vòng round-robin bên trong pool, còn OpenRouter/OpenAI/free backup tự động bật khi pool Google vào cooldown. Nâng cấp `OutfitSettings`, `GeminiVision`, `NanoBananaRender`, `ProductCutoutService` và `deps.py` đọc đầy đủ `VERTEX_API_KEY`/`GEMINI_API_KEYS`/`SERPER_API_KEYS` (ưu tiên khóa Vertex $300 trước kèm xoay vòng và tự fallback `AQ.` sang AI Studio), tự bật `gemini-2.5-flash-image` + chuỗi render `["nano_banana", "local"]` + ưu tiên `GeminiVision` khi có `VERTEX_API_KEY`, và hiển thị `image_model` + `vertex_credits_wired` trên `/health`.
 - **File:** `services/agent/app/{config.py,providers/llm.py,outfit/config.py,outfit/deps.py,outfit/providers/vision.py,outfit/providers/render.py,outfit/product_cutout.py}`, `services/agent/.env.example`, `services/agent/tests/test_api_key_rotation_and_reviews.py`.

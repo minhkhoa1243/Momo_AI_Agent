@@ -106,11 +106,11 @@ class OutfitSettings(BaseSettings):
 
     @property
     def effective_image_model(self) -> str:
-        """Return configured image model, or auto-enable gemini-2.5-flash-image when Vertex credits key is set."""
+        """Return configured image model, or auto-enable gemini-3.1-flash-image when Vertex credits key is set."""
         if self.gemini_image_model.strip():
             return self.gemini_image_model.strip()
         if self.all_vertex_api_keys and not self.disable_gemini_api:
-            return "gemini-2.5-flash-image"
+            return "gemini-3.1-flash-image"
         return ""
 
     @property

@@ -213,13 +213,13 @@ class Settings(BaseSettings):
     @property
     def all_gemini_api_keys(self) -> list[str]:
         return _parse_api_keys(
-            self.gemini_api_key,
-            self.gemini_api_keys,
             self.vertex_api_key,
             self.vertex_api_keys,
+            self.gemini_api_key,
+            self.gemini_api_keys,
             self.google_api_key,
             self.google_api_keys,
-            env_prefixes=("GEMINI_API_KEY", "VERTEX_API_KEY", "GOOGLE_API_KEY"),
+            env_prefixes=("VERTEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
         )
 
     @property

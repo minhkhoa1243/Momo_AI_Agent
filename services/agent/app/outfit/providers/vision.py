@@ -132,7 +132,11 @@ class GeminiVision:
         self._key_pool = ApiKeyPool("outfit_vision", s.all_google_api_keys)
         self._clients_by_key: dict[str, object] = {}
         self.model = s.effective_vision_model
-        self._fallback_models = [m for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash") if m != self.model]
+        self._fallback_models = [
+            m
+            for m in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash")
+            if m != self.model
+        ]
         # Warm initial client for backward-compat attribute access (`self.client`)
         init_key = self._key_pool.get_active_key(allow_fallback_when_all_cooled=True)
         self.client = build_gemini_client(init_key) if init_key else None

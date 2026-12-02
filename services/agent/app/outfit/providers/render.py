@@ -123,8 +123,10 @@ class NanoBananaRender:
 
         from app.providers.api_keys import build_gemini_client, should_retry_aq_in_ai_studio
 
-        primary_model = self.s.effective_image_model or "gemini-2.5-flash-image"
-        candidate_models = list(dict.fromkeys([primary_model, "gemini-2.5-flash-image", "gemini-2.5-flash-image-preview"]))
+        primary_model = self.s.effective_image_model or "gemini-3.1-flash-image"
+        candidate_models = list(
+            dict.fromkeys([primary_model, "gemini-3.1-flash-image", "gemini-2.5-flash-image"])
+        )
         cfg = types.GenerateContentConfig(response_modalities=["IMAGE"])
 
         async def _call_client(client) -> bytes | None:
