@@ -9,6 +9,7 @@ import { chatStream, loadContext } from "@/lib/chat-pipeline";
 import { CHAT_IMAGE_MAX_LENGTH, CHAT_IMAGE_PREFIX } from "@/lib/contracts/chat-image";
 import { CHIPS, IntentSchema, ProductCardSchema, SOURCES } from "@/lib/contracts/product";
 import { apiError, readBody } from "@/lib/http";
+import { UserPreferencesSchema } from "@/lib/contracts/profile";
 import { checkQuota } from "@/lib/quota";
 import { Tracer, requestIdFrom } from "@/lib/trace";
 
@@ -34,14 +35,7 @@ const Body = z.object({
   previousIntent: IntentSchema.nullish(),
   previousProducts: z.array(ProductCardSchema).max(12).optional(),
   history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(4000) })).max(20).default([]),
-  profile: z
-    .object({
-      gender: z.enum(["male", "female"]).nullish(),
-      size: z.string().max(4).nullish(),
-      height_cm: z.number().nullish(),
-      weight_kg: z.number().nullish(),
-    })
-    .nullish(),
+  profile: UserPreferencesSchema.nullish(),
 });
 
 export async function POST(request: Request) {

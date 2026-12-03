@@ -386,6 +386,7 @@ class StyleInspiration:
             "slots": sorted(categories),
             "locked_items": [item.product.title for item in req.items if item.locked and item.product],
         }
+        preference_context = req.user_preferences.prompt_context() if req.user_preferences else ""
         try:
             direct, _ = await asyncio.wait_for(
                 self.llm.generate_structured(
@@ -399,7 +400,8 @@ class StyleInspiration:
                         "'quần tây ống suông', 'giày sneaker', 'áo len cổ lọ') WITHOUT brand names, colors, or prices. "
                         "Set `color` to a canonical English color (white, black, beige, cream, navy, olive, brown, grey, blue) "
                         "and `style` to one of sporty, street, casual, smart_casual, formal."
-                    ),
+                    )
+                    + preference_context,
                     temperature=0.15,
                 ),
                 timeout=3.5,
@@ -465,6 +467,9 @@ class StyleInspiration:
         if req.fast_mode:
             cache_key = (
                 f"{normalize_vi(req.style_query or '')}|{req.gender}|{req.locale}|{','.join(sorted(categories))}"
+                f"|{req.constraints.model_dump_json()}"
+                f"|{tuple(item.product.id for item in req.items if item.locked and item.product)}"
+                f"|{req.user_preferences.model_dump_json() if req.user_preferences else ''}"
             )
             if cache_key in self._fast_cache:
                 self._fast_cache.move_to_end(cache_key)
@@ -596,7 +601,8 @@ class StyleInspiration:
                         "Put its basic English color in color. Treat a blazer or jacket worn as the main upper "
                         "garment as tops when tops is requested and outerwear is not. "
                         "Give a brief description of the selected outfit in the requested locale."
-                    ),
+                    )
+                    + (req.user_preferences.prompt_context() if req.user_preferences else ""),
                     temperature=0.0,
                 ),
                 timeout=9,
@@ -641,7 +647,8 @@ class StyleInspiration:
                         "Put the suggested color separately as a basic English color, e.g. white or beige. "
                         "Summarize the design in the user's locale without inline citation markers. "
                         "Return only the indexes of the sources you actually used in source_indexes."
-                    ),
+                    )
+                    + (req.user_preferences.prompt_context() if req.user_preferences else ""),
                     temperature=0.1,
                 ),
                 timeout=9,

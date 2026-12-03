@@ -19,7 +19,6 @@ import { CATEGORIES, buyUrl, compareFromCard, type Category, type ProductCard as
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import { cn, formatVnd } from "@/lib/utils";
 
-/** Báo B 1 lượt bấm ra sàn (unit economics). sendBeacon không chặn việc mở tab mới. */
 export function trackClickOut(p: Card) {
   const body = JSON.stringify({ type: "click_out", payload: { product_id: p.id, source: p.source, price: p.price } });
   navigator.sendBeacon?.("/api/events", new Blob([body], { type: "application/json" }));

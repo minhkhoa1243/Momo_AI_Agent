@@ -22,11 +22,11 @@ from app.connectors.shopify_haravan import ShopifyHaravanConnector
 from app.connectors.shopify_storefront import ShopifyStorefrontSearchConnector
 from app.connectors.tiki import TikiPublicConnector
 from app.pipeline.cross_platform_eval import evaluate_cross_platform_offers
-from app.pipeline.intent_parser import IntentParser
+from app.pipeline.intent_parser import IntentParser, apply_profile_defaults
 from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
 from app.pipeline.parallel_search import ParallelSearchEngine
 from app.pipeline.price_compare import group_and_compare_prices
-from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources
+from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources, dedupe_ranked_cards
 from app.providers.api_budget import ApiBudgetGovernor
 from app.providers.database import CatalogRepository, normalize_vi
 from app.providers.llm import (
@@ -356,6 +356,7 @@ class AgentEnvironment:
     api_budget_mode: str = "live_first"
     api_budget_reason: str = "live_first"
     collected_products: dict[str, Product] = field(default_factory=dict)
+    search_matches: dict[str, Product] = field(default_factory=dict)
     selected_product_ids: list[str] = field(default_factory=list)
     composed_outfit_ids: list[str] = field(default_factory=list)
     discovered_web_products: list[Product] = field(default_factory=list)
@@ -953,6 +954,8 @@ class MomoAgentRuntime:
                         gender=eff_gender,
                     )
                     ranked_cards = self._ranking.rank(raw_items, retrieval_intent)
+                    by_id = {p.id: p for p in raw_items}
+                env.search_matches.update((card.id, by_id[card.id]) for card in ranked_cards if card.id in by_id)
                 items = [
                     p
                     for p in raw_items
@@ -1028,6 +1031,7 @@ class MomoAgentRuntime:
                         env.connector_stats = list(results.connector_stats)
                     ranked = self._ranking.rank(results.products, retrieval_intent)
                     by_id = {p.id: p for p in results.products}
+                    env.search_matches.update((card.id, by_id[card.id]) for card in ranked)
                     raw_items = [by_id[c.id] for c in cover_product_sources(ranked, limit)]
                 else:
                     query_embedding: list[float] | None = None
@@ -1773,8 +1777,6 @@ class MomoAgentRuntime:
             ui_filters.append(f"budget={req.price_min or 0}..{req.price_max or 'unlimited'} VND")
         if req.sources:
             ui_filters.append(f"sources={[s.value for s in req.sources]}")
-        if req.profile:
-            ui_filters.append(f"profile={req.profile.model_dump(exclude_none=True)}")
         if req.previous_intent:
             ui_filters.append(f"previous_intent={json.dumps(req.previous_intent, ensure_ascii=False)}")
         header = f"[Context | ui_locale={req.locale} | {'; '.join(ui_filters)}]"
@@ -1855,10 +1857,9 @@ class MomoAgentRuntime:
         chosen_cats = {p.category for p in chosen}
         is_outfit_selection = (
             bool(env.composed_outfit_ids)
-            or len(chosen_cats) > 1
             or any(t.tool == "compose_outfit" for t in env.trace)
         )
-        rank_intent = base_intent.model_copy(update={"category": None}) if len(chosen_cats) > 1 else base_intent
+        rank_intent = base_intent.model_copy(update={"category": None}) if is_outfit_selection and len(chosen_cats) > 1 else base_intent
         real_chosen = [p for p in chosen if not is_placeholder_product(p)]
         if real_chosen or self._repo.name == "supabase":
             chosen = real_chosen
@@ -1907,7 +1908,7 @@ class MomoAgentRuntime:
             if len(cards) >= env.request.limit:
                 break
         if len(cards) >= 2 and not is_outfit_selection:
-            cards, _ = group_and_compare_prices(cards)
+            cards, _ = group_and_compare_prices(dedupe_ranked_cards(cards))
         return cards
 
     async def _run_gemini_native_loop(
@@ -1963,7 +1964,7 @@ class MomoAgentRuntime:
                 except Exception:
                     thinking_cfg = None
             config = types.GenerateContentConfig(
-                system_instruction=GEMINI_NATIVE_AGENT_PROMPT,
+                system_instruction=GEMINI_NATIVE_AGENT_PROMPT + (req.profile.prompt_context() if req.profile else ""),
                 tools=[tool_bundle] if allow_tools else None,
                 thinking_config=thinking_cfg,
                 temperature=0.2,
@@ -2097,7 +2098,8 @@ class MomoAgentRuntime:
             decision, usage = await active_llm.generate_structured(
                 prompt=prompt,
                 response_model=AgentDecision,
-                system_instruction=AGENT_STRUCTURED_PROMPT,
+                system_instruction=AGENT_STRUCTURED_PROMPT
+                + (env.request.profile.prompt_context() if env.request.profile else ""),
                 temperature=0.15,
             )
             env.add_usage(usage)
@@ -2165,6 +2167,7 @@ class MomoAgentRuntime:
                 "chips": list(dict.fromkeys([*intent.chips, *req.chips])),
                 "include_sources": list(req.sources or intent.include_sources),
                 "brand": brand,
+                **({"is_conversational": False, "needs_clarification": False, "clarify": None} if brand else {}),
             }
         )
         session_key = ApiBudgetGovernor.session_key(req.conversation_id, req.user_id)
@@ -2180,7 +2183,7 @@ class MomoAgentRuntime:
         )
         env = AgentEnvironment(
             request=req,
-            search_intent=intent,
+            search_intent=apply_profile_defaults(intent, req.profile),
             turn_mode=turn_mode,
             session_key=session_key,
             api_budget_mode=budget_mode,
@@ -2309,6 +2312,30 @@ class MomoAgentRuntime:
         if not cards and any_search_found and len(selected_ids) < len(env.collected_products):
             fresh_ids = [pid for pid in env.collected_products if pid not in prev_product_ids]
             cards = self._build_cards_from_selection(env, fresh_ids or list(env.collected_products), locale=locale)
+        total_found = len(cards)
+        user_text = normalize_vi(req.message)
+        has_explicit_count = re.search(
+            r"\b(?:\d+|mot|hai|ba|bon|nam|one|two|three|four|five)\s+"
+            r"(?:san pham|lua chon|mon|mau|products?|items?|options?)\b",
+            user_text,
+        )
+        if (
+            env.turn_mode == "query_only"
+            and env.search_matches
+            and not has_explicit_count
+            and not re.search(r"\b(?:so sanh|compare|comparison)\b", user_text)
+            and not is_previous_products_followup(req.message, intent, has_previous_products=bool(req.previous_products))
+        ):
+            matches = list(env.search_matches.values())
+            real_matches = [product for product in matches if not is_placeholder_product(product)]
+            if real_matches or self._repo.name == "supabase":
+                matches = real_matches
+            ranked = self._ranking.rank(matches, intent)
+            if ranked:
+                grouped, _ = group_and_compare_prices(dedupe_ranked_cards(ranked))
+                total_found = len(grouped)
+                cards = grouped[:req.limit] if intent.chips else cover_product_sources(grouped, req.limit)
+
         is_conversational = not env.trace and not cards
 
         if env.discovered_web_products:
@@ -2333,7 +2360,7 @@ class MomoAgentRuntime:
                 "products",
                 {
                     "items": [c.model_dump(mode="json") for c in cards],
-                    "total": len(cards),
+                    "total": total_found,
                     "relaxed_constraints": [],
                     "failed_sources": list(dict.fromkeys(env.failed_sources)),
                 },
@@ -2388,7 +2415,7 @@ class MomoAgentRuntime:
             "thinking_level": self._thinking_level if active_pipeline_mode == "gemini_native_fc" else None,
             "fallback_reason": local_fallback_reason,
             "latency_ms": latency_ms,
-            "result_count": len(cards),
+            "result_count": total_found,
             "collected_count": len(env.collected_products),
             "selected_product_ids": selected_ids,
             "web_actions": [a["action"] for a in env.web_actions],
@@ -2415,7 +2442,7 @@ class MomoAgentRuntime:
             query=req.message,
             latency_ms=latency_ms,
             estimated_cost_vnd=total_cost,
-            result_count=len(cards),
+            result_count=total_found,
             failed_sources=failed_sources,
             user_id=req.user_id,
             telemetry=telemetry,
@@ -2428,7 +2455,7 @@ class MomoAgentRuntime:
                 "trace_id": trace_id,
                 "latency_ms": latency_ms,
                 "estimated_cost_vnd": total_cost,
-                "total_found": len(cards),
+                "total_found": total_found,
                 "needs_clarification": False,
                 "agent_steps": len(env.trace),
                 "telemetry": telemetry,

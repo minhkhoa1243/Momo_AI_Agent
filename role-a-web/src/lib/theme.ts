@@ -72,17 +72,15 @@ export function textForGradient(from: string, to: string): "#ffffff" | "#111111"
   return minWith("#ffffff") >= minWith("#111111") ? "#ffffff" : "#111111";
 }
 
-/** Biến CSS áp lên khung chat. Bong bóng gradient: chọn màu chữ theo màu tối hơn trong 2 đầu → an toàn cho cả dải. */
+/** Màu phẳng của bong bóng chat và màu chữ có độ tương phản cao nhất. */
 export function themeVars(setting: ThemeSetting | null | undefined): Record<string, string> {
   const preset = PRESETS.find((p) => p.id === setting?.preset) ?? PRESETS[0];
   // Preset "Mặc định" = bong bóng đá xám editorial của globals.css (--bg-subtle / --text-primary),
   // tự đổi theo sáng/tối → không ghi đè biến nào.
   if (preset.id === "default" && setting?.preset !== "custom") return {};
   const from = setting?.preset === "custom" && setting.bubble && parseHex(setting.bubble) ? setting.bubble : preset.from;
-  const to = setting?.preset === "custom" && setting.bubble && parseHex(setting.bubble) ? setting.bubble : preset.to;
   return {
-    "--bubble-user-bg": from === to ? from : `linear-gradient(135deg, ${from}, ${to})`,
-    "--bubble-user-fg": textForGradient(from, to),
-    "--chat-wallpaper": setting?.preset === "custom" ? "transparent" : preset.wallpaper,
+    "--bubble-user-bg": from,
+    "--bubble-user-fg": readableTextOn(from),
   };
 }

@@ -61,8 +61,7 @@ export function SharpFullViewModal({
     return () => window.removeEventListener("message", onMessage);
   }, [onStatusChange]);
 
-  // Persistent clean inline embed matching MoMo Style's studio background (#eceae2)
-  const persistentIframeSrc = `${localSharpUrl.replace(/\/$/, "")}/?auto=1&preload=1&clean=1&bg=%23eceae2`;
+  const persistentIframeSrc = `${localSharpUrl.replace(/\/$/, "")}/?auto=1&preload=1&clean=1`;
 
   const dispatchItemToSharp = useCallback((targetItem: OutfitItemData) => {
     const win = iframeRef.current?.contentWindow;
@@ -89,6 +88,8 @@ export function SharpFullViewModal({
       dispatchItemToSharp(item);
     }
   }, [item, iframeLoaded, dispatchItemToSharp]);
+
+  if (!item && !visible) return null;
 
   return (
     <div

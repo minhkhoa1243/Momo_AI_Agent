@@ -3,6 +3,7 @@
  * đọc/ghi chéo người. Bảng: supabase/migrations/003_web_accounts.sql.
  * userId vẫn được truyền vào để ghi cột user_id; RLS kiểm tra nó khớp với phiên.
  */
+import { SavedItemSchema, type SavedItem } from "@/lib/contracts/cart";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   EMPTY_PROFILE, MAX_SAVED_OUTFITS,
@@ -120,6 +121,22 @@ export class SupabaseStore implements Store {
     return n;
   }
 
+  async listSavedItems(userId: string) {
+    const rows = check(await this.db.from("saved_items").select("product").eq("user_id", userId).order("created_at", { ascending: false }));
+    return (rows ?? []).flatMap(({ product }) => {
+      const result = SavedItemSchema.safeParse(product);
+      return result.success ? [result.data] : [];
+    });
+  }
+
+  async addSavedItem(userId: string, product: SavedItem) {
+    check(await this.db.from("saved_items").upsert({ user_id: userId, product_id: product.id, product }));
+  }
+
+  async removeSavedItem(userId: string, id: string) {
+    check(await this.db.from("saved_items").delete().eq("user_id", userId).eq("product_id", id));
+  }
+
   async getProfile(_userId: string): Promise<Profile> {
     const row = check(await this.db.from("profiles").select("*").maybeSingle());
     if (!row) return { ...EMPTY_PROFILE };
@@ -128,6 +145,10 @@ export class SupabaseStore implements Store {
       size: (row.size as Profile["size"]) ?? null,
       height_cm: (row.height_cm as number | null) ?? null,
       weight_kg: (row.weight_kg as number | null) ?? null,
+      top_size: (row.top_size as string | null) ?? null,
+      bottom_size: (row.bottom_size as string | null) ?? null,
+      liked_colors: (row.liked_colors as string[] | null) ?? [],
+      avoided_colors: (row.avoided_colors as string[] | null) ?? [],
       styles: (row.styles as string[]) ?? [],
       default_budget: (row.default_budget as number | null) ?? null,
       preferred_sources: (row.preferred_sources as string[]) ?? [],

@@ -10,7 +10,7 @@
 
 | Việc (spec/task) | Người / agent | Nhánh | Bắt đầu | Ghi chú |
 |---|---|---|---|---|
-| _(trống)_ | | | | |
+| Studio 3D local | Codex | main | 2026-12-02 | Đã thử local. Chờ key Google có quyền tạo ảnh và `MESHY_API_KEY` |
 
 ## Việc tiếp theo
 
@@ -18,16 +18,70 @@
 
 1. Spec 01, task S1: chặn query ngoài thời trang. Xem [specs/01-search-scope.md](specs/01-search-scope.md).
 2. Spec 01, task S4: giữ scope qua nhiều lượt chat.
-3. Spec 02, task P1: migration `006_price_watch.sql`. Xem [specs/02-price-watch.md](specs/02-price-watch.md).
+3. Spec 02, task P1 dùng số migration tiếp theo sau `006_personalize_and_cart.sql`. Xem [specs/02-price-watch.md](specs/02-price-watch.md).
 
 ## Vấn đề đã biết / blocker
 
+- 2026-12-03, sau merge `2691d80`: `product-card.tsx` và `saved-view.tsx` được giữ theo bản HEAD, nên giỏ đồ không còn nút thêm món trên thẻ sản phẩm và không còn khối xem/xoá ở trang Saved. Studio và topbar vẫn đọc giỏ. Cần chốt: khôi phục giỏ đồ hay bỏ hẳn.
+
+- Studio local ngày 2026-12-02 nhận HTTP 401 với khóa Gemini, HTTP 403 trên Vertex và HTTP 402 qua AI Studio khi dùng khóa ở ô Vertex. Chưa cấu hình `MESHY_API_KEY` để dựng GLB thật.
+- 2026-12-02: Gemini Google Search Grounding trả HTTP 429 trên local. `serper_shopping` đã bật trên local với hai key. Đã xác nhận Shopee/Lazada có dữ liệu, nhưng một số lượt vẫn nhận ít ứng viên khi nguồn phản hồi chậm.
+- Bản cloud cần áp dụng `006_personalize_and_cart.sql` để lưu hồ sơ mới và giỏ đồ tài khoản qua Supabase.
 - 2026-12-01: key OpenAI trong `services/agent/.env` local trả `401 Unauthorized`. Bước parse đang tự rơi về parser luật (`LocalHeuristicProvider`).
 - 2026-12-02: `role-a-web` typecheck báo lỗi ở `MannequinStage.tsx` nếu chưa cài `three`. Chạy `npm install` trong `role-a-web/` là hết (package đã có trong `package.json`). Nếu `next dev` vẫn báo thiếu `@tailwindcss/postcss` sau khi cài, xoá cache `role-a-web/.next/dev` rồi chạy lại.
 
 ## Nhật ký
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Sửa lỗi sau khi resolve conflict merge `2691d80`
+- **Đã làm:** Gỡ marker còn sót ở `globals.css`, `layout.tsx`, `theme.ts`, `style-studio-view.tsx`. Hai bên được gộp lại: bảng màu và font editorial ViseShoper, cùng bố cục và class của Codex (`chat-dock`, `segmented`, `product-tile`, `wardrobe`). Sửa các import và prop bị rơi khi trộn, wordmark "momo" thành ViseShoper, JSX thừa `</div>` ở Search. Gắn lại avatar `BrandMark`. Nút lịch sử ở chat-subbar giờ thu hoặc mở ngăn trên desktop.
+- **File:** `role-a-web/src/app/{globals.css,layout.tsx}`, `src/lib/theme.ts`, `src/components/{chat/chat-app,chat/composer,chat/message-list,history/sidebar,saved/saved-view,search/search-view,shell/glass-topbar,style-studio/style-studio-view}.tsx`.
+- **Test:** `tsc --noEmit` sạch. `eslint src` báo 0 lỗi và 11 cảnh báo. `vitest` có 99 test đạt. `next build --webpack` đạt. Chưa xem giao diện trên trình duyệt.
+- **Còn dở / tiếp theo:** Chưa `git add` và chưa commit merge. Xem mục giỏ đồ ở phần blocker.
+- **Ghi chú:** Bỏ CSS không còn dùng: nền `momo-ambient` và thanh tab trượt `momo-nav__*`. Các token `--radius-sm/md/lg/xl` của Codex ghi đè thang `rounded-*` của Tailwind.
+
+### 2026-12-03 · Codex · Tích hợp bản sửa MOMO lên main
+- **Đã làm** Tích hợp tìm kiếm, Chat/Studio/Saved, giỏ đồ, cá nhân hóa và Studio 3D trên nền main `c153293`. Giữ key pool và trace của Studio, ghép cơ chế Try Again với trường hợp đã có ảnh mặt trước.
+- **File** `role-a-web/`, `services/agent/`, `contracts/openapi.yaml`, `supabase/migrations/006_personalize_and_cart.sql`.
+- **Test** 278 pytest, 99 Vitest, TypeScript và Ruff đạt trên worktree tích hợp. ESLint có 0 lỗi và 5 cảnh báo.
+- **Còn dở / tiếp theo** Cần áp dụng migration `006_personalize_and_cart.sql` trên Supabase để có giỏ đồ và tùy chọn hồ sơ mới. Studio 3D thật cần kiểm tra với quyền API đầy đủ.
+
+### 2026-12-03 · Codex · Nguồn chính hãng Coolmate trong Search
+- **Đã làm** Đọc giá VND, ảnh và tồn kho ngay từ dữ liệu công khai của bộ sưu tập Coolmate. Nguồn này chạy song song với Serper và dùng lại dữ liệu đã xác minh trong 90 giây.
+- **File** `services/agent/app/connectors/agentic_extractor.py`, `services/agent/app/connectors/serper_shopping.py`, `services/agent/tests/test_search_constraints_end_to_end.py`.
+- **Test** 277 pytest đạt sau khi thêm nguồn chính hãng. Sau bước cache, 65 pytest liên quan và Ruff đạt. Hai cách nhập ngân sách 400k và 400.000đ trả 16 kết quả Coolmate chính hãng qua API web local, giá thấp nhất 129.000đ. Fixture xác nhận kết quả chính hãng đi cùng Lazada.
+- **Còn dở / tiếp theo** Các lượt Coolmate đa nguồn sau cùng vẫn thiếu offer sàn hợp lệ. Nguồn Môi Điên trả HTTP 429 lúc kiểm tra. Bản sửa đang chạy local.
+
+### 2026-12-02 · Codex · Tìm thương hiệu, loại sản phẩm và giá
+- **Đã làm** Chuẩn hóa giá VND và thương hiệu theo Unicode. Lọc cứng loại trang phục, ngân sách và thương hiệu trước khi trả kết quả. Giữ ngữ cảnh khi lọc lại ở Chat/Search và gộp offer trùng. Serper truy vấn song song, đọc URL đích của Google và kiểm tra sản phẩm từ bộ sưu tập công khai qua JSON-LD hoặc ProductGroup.
+- **File** `services/agent/app/search_constraints.py`, `app/pipeline/`, `app/providers/database.py`, các connector Serper/Gemini/marketplace/AgenticWebExtractor/Tiki/Haravan, `role-a-web/src/lib/agent/http.ts`, schema sản phẩm và UI Chat/Search.
+- **Test** 276 pytest, 99 Vitest, TypeScript và Ruff đạt. Qua BFF local, quần đùi ≤500k có 28 kết quả và 12 thẻ hiển thị hợp lệ. Coolmate ≤400k có 6 món đúng hãng và phạm vi. DirtyCoins có 64 kết quả. LIBÉ và SIXDO, ngoài danh sách brand định sẵn, lần lượt có 31 và 47 kết quả. Các thẻ được kiểm tra đều có giá, ảnh và URL.
+- **Còn dở / tiếp theo** Bản sửa đang chạy local. Mỗi nguồn có thể hết thời gian hoặc thiếu trang sản phẩm xác minh được. Lượt thử Môi Điên chưa có sản phẩm hợp lệ.
+
+### 2026-12-02 · Codex · Số kết quả Chat và tìm kiếm Serper
+- **Đã làm** Cho Serper thời gian chờ riêng, dùng chung HTTP client và hai key cho Shopping/organic, giữ kết quả hoàn thành nếu một sàn chậm. Tăng số thẻ Chat lên 12, đưa nút xem tất cả ra dưới lưới và dùng tập xếp hạng cho truy vấn mua sắm thông thường.
+- **File** `services/agent/app/connectors/serper_shopping.py`, `app/pipeline/agent_runtime.py`, cấu hình agent, client và lưới kết quả Chat.
+- **Test** 33 pytest liên quan ở bản cuối, 97 Vitest, TypeScript và Ruff đạt. Một lượt qua BFF tìm 35 món bomber dưới 500k, hiện 12 thẻ Shopee/Lazada. Lượt trình duyệt sau đó nhận 3 ứng viên Serper, lọc còn 1 món khi nhiều nguồn hết thời gian chờ.
+- **Còn dở / tiếp theo** Chưa xác nhận kết quả TikTok Shop đủ điều kiện với truy vấn bomber. Số lượng thực tế phụ thuộc nguồn và bộ lọc. Thay đổi ở local.
+
+### 2026-12-02 · Codex · Hệ thiết kế chung cho Chat, Studio và Saved
+- **Đã làm** Gom màu sáng/tối, typography, bán kính, badge, các nút và bề mặt trong suốt vào hệ dùng chung. Chat hiển thị lưới ảnh 4/3/2 cột và giữ thao tác lưu, mở cửa hàng và phối đồ. Studio có dock tự xuống hàng, vòng xoay dùng được với bàn phím và hỗ trợ giảm chuyển động. Saved có giỏ và lưới bộ đồ.
+- **File** `role-a-web/src/app/globals.css`, `components/ui/`, `components/shell/`, `components/chat/`, `components/style-studio/`, `components/saved/` và bản dịch.
+- **Test** Build production Webpack và 97 Vitest đạt. ESLint có 0 lỗi, 5 cảnh báo. Kiểm tra local từ 320 đến 1280 px, chế độ tối, tìm kiếm thật, lưu/bỏ lưu, mở bộ đã lưu, dock Studio và chuyển 3D/2D.
+- **Còn dở / tiếp theo** Thay đổi ở local. Kiểm tra dựng GLB thật thuộc việc Studio 3D riêng.
+
+### 2026-12-02 · Codex · Kiểm tra key Google và Studio 3D trên local
+- **Đã làm** Đọc cấu hình agent và khởi động lại local. Studio phân biệt lỗi quyền API, thanh toán và hạn mức khi tạo mặt trước hoặc mặt sau.
+- **File** `services/agent/app/outfit/studio_generation.py`, hợp đồng OpenAPI và bản dịch Studio.
+- **Test** 221 pytest, 97 Vitest, TypeScript và Ruff đạt. Bấm nút 3D trong Studio thật và thấy thông báo lỗi quyền Google. Agent và web local đều healthy.
+- **Còn dở / tiếp theo** Google chưa tạo ảnh mặt trước. Cần khóa Google có quyền tạo ảnh và `MESHY_API_KEY` để thử hoàn chỉnh ảnh trước/sau và mô hình GLB xoay. Chưa push.
+
+### 2026-12-02 · Codex · Studio mannequin trước/sau và Meshy đa góc
+- **Đã làm** Đồng bộ 13 commit vào local main `d5fec29`, xử lý conflict và giữ stash dự phòng. Studio tạo ảnh trước và ảnh sau có tham chiếu cùng mannequin rồi gửi cả hai cho Meshy để dựng GLB xoay được.
+- **File** `services/agent/app/outfit/studio_generation.py`, proxy tài nguyên outfit, `AiOutfitPreview.tsx`, hợp đồng OpenAPI và cấu hình mẫu.
+- **Test** 218 pytest, 97 Vitest, TypeScript và Ruff đạt. FastAPI và Next.js local healthy. BFF tạo job HTTP 202, Gemini Image thật trả HTTP 429. Kiểm thử giả lập xác nhận Meshy nhận cả hai ảnh và UI giữ ảnh khi chưa có mô hình.
+- **Còn dở / tiếp theo** Kiểm tra ảnh và GLB thật sau khi có key Gemini/Vertex đủ hạn mức và key Meshy. Chưa đẩy thay đổi local.
 
 ### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Đổi thương hiệu web sang ViseShoper + logo
 - **Đã làm:** Mọi chữ MOMO/MoMo/momo style hiện trên web đổi thành ViseShoper (tiêu đề tab, wordmark topbar, `app.name`, Studio, trang đăng nhập, thông báo hết lượt, tên theme `momo`; id theme giữ nguyên). Logo hướng A "Móc treo đan": favicon (`favicon.ico` 16/32/48, `icon.svg`, `apple-icon.png`) và avatar trợ lý trong chat (`BrandMark`, tự đổi rêu+san hô / kem+đào theo sáng-tối qua `--brand-mark-*`). Câu chào và tên tự xưng của agent đổi sang ViseShoper.
@@ -80,6 +134,12 @@
 - **File:** `services/agent/app/connectors/{marketplace_search,gemini_web_search,normalizers,tiki,gemini_db}.py`, `services/agent/app/pipeline/{intent_parser,ranking,outfit_tools,agent_runtime,orchestrator}.py`, `services/agent/app/outfit/{product_cutout,compose,style_inspiration,router}.py`, `services/agent/app/providers/database.py`, `role-a-web/src/{hooks/use-agent-chat.ts,app/api/chat/route.ts,lib/chat-pipeline.ts,lib/agent/http.ts,components/chat/product-card.tsx,components/style-studio/style-studio-view.tsx}`.
 - **Test:** 190 test backend (`pytest`) và `ruff check` đạt; 94 test web (`vitest`) và `eslint` (0 lỗi) đạt; `tsc --noEmit` sạch mọi file sửa (chỉ còn lỗi thiếu `three` ở `MannequinStage.tsx` đã biết); đã kiểm thử thực tế với kho Supabase.
 - **Còn dở / tiếp theo:** Đã commit & push lên `main`; nên chạy `prebake_cutouts.py` để tạo sẵn ảnh cắt nền v4 trên Supabase và chạy `npm install` trong `role-a-web/` nếu cần build cục bộ.
+### 2026-12-02 · Codex · Chat phẳng, giỏ đồ, cá nhân hóa và tìm đa sàn
+- **Đã làm** Chat nền kem, sidebar đóng/mở, cuộn độc lập, dán ảnh trong Chat và Studio. Giỏ đồ hỗ trợ chọn và kéo thả, thay món cùng slot và lưu mở lại cả bộ.
+- **Đã làm** Cá nhân hóa qua BFF xuống Gemini, phối theo dịp với luật màu và độ trang trọng, tìm từng sàn qua Serper/Gemini và lọc theo trang sản phẩm, giá và danh mục.
+- **File** `role-a-web/`, `services/agent/`, `contracts/openapi.yaml`, `supabase/migrations/006_personalize_and_cart.sql`.
+- **Test** 94 Vitest, 178 pytest, TypeScript, Ruff trên các file Python sửa và build Webpack đạt. ESLint còn 6 cảnh báo. Kiểm tra trình duyệt desktop và viewport hẹp, dán ảnh, tick giỏ, thay món, lưu rồi mở lại bộ. Mũi tên hẹn hò trả 3 gợi ý. Kiểm tra thêm lưu/đọc hồ sơ và giỏ bằng đăng nhập dev.
+- **Còn dở / tiếp theo** Source thật local trả Tiki và local brand. Coverage 5 nguồn qua kiểm thử giả lập. Chưa áp migration hoặc triển khai cloud.
 
 ### 2026-12-02 · Codex · Hợp nhất các bản sửa tìm kiếm
 - **Đã làm** Đưa bốn commit của `fix/restore-official-brand-search` vào bản hợp nhất. Chuyển phần còn thiếu từ `7ff774a` về thông báo ngân sách, lọc màu và đồng bộ Supabase sang pipeline hiện tại.

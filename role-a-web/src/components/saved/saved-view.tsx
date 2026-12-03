@@ -12,10 +12,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CountBadge, SectionHeading } from "@/components/ui/design";
 import { Skeleton } from "@/components/ui/misc";
+import { useCart } from "@/hooks/use-cart";
 import { useViewer } from "@/hooks/use-viewer";
 import { api } from "@/lib/api-client";
+import { guestOutfits } from "@/lib/guest-outfits";
+import { productSlot } from "@/lib/contracts/product";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { resolveItemImage } from "@/lib/style-studio/outfit-catalog";
@@ -30,6 +34,8 @@ const isItem = (o: SavedOutfit) => o.items.length === 1;
 
 export function SavedView() {
   const t = useTranslations("saved");
+  const tc = useTranslations("cart");
+  const cart = useCart();
   const { info } = useViewer();
   const isUser = info?.viewer.kind === "user";
   const [items, setItems] = useState<SavedOutfit[] | null>(null);
@@ -38,15 +44,16 @@ export function SavedView() {
   const [sort, setSort] = useState<SortKey>("newest");
 
   useEffect(() => {
-    if (!isUser) return;
+    if (!info) return;
     let alive = true;
-    api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" })
+    const source = isUser ? api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" }) : Promise.resolve({ items: guestOutfits.list() });
+    source
       .then((d) => alive && setItems(d.items))
       .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       alive = false;
     };
-  }, [isUser]);
+  }, [info, isUser]);
 
   const visible = useMemo(() => {
     if (!items) return null;
@@ -69,7 +76,8 @@ export function SavedView() {
   async function remove(o: SavedOutfit) {
     if (!window.confirm(t("deleteConfirm"))) return;
     try {
-      await api(`/api/outfits/${o.id}`, { method: "DELETE" });
+      if (isUser) await api(`/api/outfits/${o.id}`, { method: "DELETE" });
+      else guestOutfits.remove(o.id);
       setItems((l) => (l ?? []).filter((x) => x.id !== o.id));
       window.dispatchEvent(new Event(SAVED_CHANGED_EVENT));
     } catch (e) {

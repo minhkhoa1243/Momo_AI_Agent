@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Newsreader, Plus_Jakarta_Sans } from "next/font/google";
 import { ViewTransition } from "react";
 import { Providers } from "@/components/providers";
-import { GlassTopbar } from "@/components/shell/glass-topbar";
+import { Topbar } from "@/components/shell/glass-topbar";
 import { ROOM_BOOT_SCRIPT } from "@/components/shell/rooms";
 import "./globals.css";
 
@@ -36,24 +36,17 @@ export const viewport: Viewport = {
 };
 
 /**
- * Vỏ chung mọi tab: nền canvas editorial + thanh trên cùng cố định nằm Ở LAYOUT → không dựng lại khi
- * chuyển trang; chỉ nội dung trang đổi, qua <ViewTransition> (cross-fade nhẹ).
+ * Vỏ chung mọi tab: thanh trên cùng nằm Ở LAYOUT → không dựng lại khi chuyển trang. Body là cột flex cao
+ * đúng màn hình; .momo-page chiếm phần còn lại và tự cuộn. Nội dung trang đổi qua <ViewTransition>.
  * Layout KHÔNG đọc cookie/header → vỏ trang vẫn prerender tĩnh (Cache Components).
  */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="vi" suppressHydrationWarning className={`${serif.variable} ${sans.variable} h-full antialiased`}>
-      <body className="min-h-full font-sans">
+      <body className="flex h-dvh flex-col overflow-hidden font-sans">
         <script dangerouslySetInnerHTML={{ __html: ROOM_BOOT_SCRIPT }} />
-        <div className="momo-ambient" aria-hidden>
-          <div className="momo-ambient__room momo-ambient__room--studio" />
-          <div className="momo-ambient__room momo-ambient__room--chat" />
-          <div className="momo-ambient__room momo-ambient__room--saved" />
-          <div className="momo-ambient__room momo-ambient__room--login" />
-          <div className="momo-ambient__veil" />
-        </div>
         <Providers>
-          <GlassTopbar />
+          <Topbar />
           <ViewTransition default="room-swap">
             <div className="momo-page">{children}</div>
           </ViewTransition>

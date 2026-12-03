@@ -1,8 +1,9 @@
+import re
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 class ProductSource(StrEnum):
@@ -19,7 +20,43 @@ class MatchType(StrEnum):
     NONE = "none"
 
 
-class Product(BaseModel):
+class ProductSlot(StrEnum):
+    TOP = "top"
+    BOTTOM = "bottom"
+    OUTERWEAR = "outerwear"
+    SHOES = "shoes"
+    ACCESSORY = "accessory"
+    FULL_BODY = "full_body"
+
+
+CATEGORY_SLOTS = {
+    "tops": ProductSlot.TOP,
+    "bottoms": ProductSlot.BOTTOM,
+    "outerwear": ProductSlot.OUTERWEAR,
+    "shoes": ProductSlot.SHOES,
+    "bags": ProductSlot.ACCESSORY,
+    "accessories": ProductSlot.ACCESSORY,
+    "dresses": ProductSlot.FULL_BODY,
+}
+
+
+def product_slot(category: str, title: str = "") -> ProductSlot | None:
+    if category == "dresses" and re.search(r"chân váy|\bchan vay\b|\bskirts?\b", title.casefold()):
+        return ProductSlot.BOTTOM
+    return CATEGORY_SLOTS.get(category)
+
+
+class SlottedProduct(BaseModel):
+    category: str
+    title: str
+
+    @computed_field
+    @property
+    def slot(self) -> ProductSlot | None:
+        return product_slot(self.category, self.title)
+
+
+class Product(SlottedProduct):
     """Canonical product schema shared across all connectors (Overview §10)."""
 
     id: str = Field(..., description="Unique ID formatted as '<source>:<external_id>'")
@@ -88,7 +125,7 @@ class ProductGroup(BaseModel):
     min_price: int
 
 
-class ProductCard(BaseModel):
+class ProductCard(SlottedProduct):
     """UI-ready product card returned to Next.js BFF. All numbers strictly come from source data."""
 
     id: str

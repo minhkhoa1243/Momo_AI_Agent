@@ -147,6 +147,7 @@ class Settings(BaseSettings):
     gemini_web_search_timeout_seconds: float = 8.0
     enable_non_affiliate_marketplace_search: bool = True
     marketplace_search_timeout_seconds: float = 8.0
+    serper_search_timeout_seconds: float = 12.0
     google_cse_api_key: str = ""
     google_cse_api_keys: str = ""
     google_cse_cx: str = ""

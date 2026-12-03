@@ -35,6 +35,10 @@ class ParsedIntent(BaseModel):
     gender: str | None = Field(default=None, description="male, female, or unisex")
     color: str | None = None
     exclude_colors: list[str] = Field(default_factory=list)
+    preferred_styles: list[str] = Field(default_factory=list)
+    preferred_colors: list[str] = Field(default_factory=list)
+    avoided_colors: list[str] = Field(default_factory=list)
+    preferred_sources: list[ProductSource] = Field(default_factory=list)
     material: str | None = None
     style: str | None = None
     fit: str | None = None

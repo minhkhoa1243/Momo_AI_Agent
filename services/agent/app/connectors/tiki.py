@@ -17,6 +17,7 @@ from app.connectors.normalizers import (
 from app.connectors.search_query import build_live_product_query
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
+from app.search_constraints import parse_vnd_price
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ class TikiPublicConnector(BaseConnector):
         for raw in items[:limit]:
             pid = str(raw.get("id", ""))
             title = (raw.get("name") or "").strip()
-            price = int(raw.get("price") or 0)
+            price = parse_vnd_price(raw.get("price"))
             category = classify_fashion_title(title)
             if not pid or price <= 0 or not category or (category_hint and category != category_hint):
                 continue
@@ -117,7 +118,7 @@ class TikiPublicConnector(BaseConnector):
                         "material": infer_material(title),
                     },
                     price=price,
-                    original_price=int(raw.get("original_price") or price) or None,
+                    original_price=parse_vnd_price(raw.get("original_price")) or price,
                     currency="VND",
                     rating=float(raw.get("rating_average")) if raw.get("rating_average") else None,
                     rating_count=int(raw.get("review_count") or 0),

@@ -16,9 +16,10 @@ import random
 import re
 from itertools import islice, product
 
-from app.connectors.context_enrichment import check_context_compatibility, is_multipack_title
+from app.connectors.context_enrichment import check_context_compatibility
 from app.connectors.normalizers import classify_fashion_title, infer_color, infer_gender, normalize_color
 from app.providers.database import normalize_vi
+from app.schemas.product import product_slot
 
 from .rules import score_combo
 from .schemas import (
@@ -39,7 +40,7 @@ CANDIDATES_PER_SLOT = 12  # số ứng viên lấy từ search cho mỗi slot
 KEEP_TOP = 2  # luôn giữ 2 ứng viên tốt nhất của search …
 SAMPLE_PER_SLOT = 6  # … cộng mẫu ngẫu nhiên (theo seed) cho đủ 6
 MAX_ENUM = 3000  # trần số combo được chấm điểm
-JITTER = 0.03  # nhiễu xếp hạng theo seed (shuffle)
+JITTER = 0.012  # nhiễu xếp hạng theo seed (shuffle)
 DIVERSITY_PENALTY = 0.25  # phạt combo trùng món với combo đã chọn
 COMBO_TTL_S = 2 * 3600
 
@@ -81,9 +82,7 @@ _HEAD_ACCESSORY_RE = re.compile(
     r"\b(?:mu|non|caps?|beanies?|bucket|hats?|berets?|visors?|kinh|sunglass\w*|eyewear|gong kinh|"
     r"day chuyen|vong co|necklaces?|pendants?|chokers?)\b"
 )
-_PACKAGED_OR_FOLDED_RE = re.compile(
-    r"\b(?:hop qua|qua tang|tang kem hop|gap san|dong hop|gift\s*box|gift\s*set)\b"
-)
+_PACKAGED_OR_FOLDED_RE = re.compile(r"\b(?:hop qua|qua tang|tang kem hop|gap san|dong hop|gift\s*box|gift\s*set)\b")
 _STIFF_OFFICE_RE = re.compile(r"\b(?:trung nien|cong so|van phong|doanh nhan)\b")
 _ATHLETIC_SHOE_RE = re.compile(r"\b(?:chay bo|running|tap gym|training|bong ro|da bong|football|soccer)\b")
 _FORMAL_SHOE_RE = re.compile(r"\b(?:giay tay|oxford|derby|loafer|giay luoi|giay da nam)\b")
@@ -304,8 +303,6 @@ class ComposeService:
         eff_occ, eff_clim = self._infer_context_from_request(req)
         occ = req.constraints.occasion
         category = it.category
-        if category == "tops" and guidance and classify_fashion_title(guidance.keyword) == "outerwear":
-            category = "outerwear"
 
         slot_price_max = None if relax else req.constraints.budget
         if slot_price_max is not None and req.fast_mode and unlocked_count >= 2:
@@ -319,7 +316,7 @@ class ComposeService:
             style=guidance.style
             if guidance and guidance.style
             else (None if relax else (OCCASION_STYLE[occ] if occ else it.style)),
-            occasion=None if relax else eff_occ,
+            occasion=eff_occ,
             climate=None if relax else eff_clim,
             forbid_multipack=True,
             require_studio_ready=True,
@@ -330,32 +327,33 @@ class ComposeService:
         products = await self.search.search(q)
 
         def _accept(p: CandidateProduct, strict_guidance: StyleSlot | None) -> bool:
-            if p.category != category:
-                return False
-            if it.category == "shoes" and classify_fashion_title(p.title) != "shoes":
+            expected_slot = product_slot(category, it.product.title if it.product else "")
+            if p.category != category or p.slot != expected_slot:
                 return False
             if p.attributes.get("studio_ready") is False:
                 return False
-            if not _matches_style(p, gender, strict_guidance):
-                return False
-            if is_multipack_title(p.title) or bool(p.attributes.get("is_multipack")):
-                return False
-            if not relax and (eff_occ or eff_clim) and not strict_guidance:
-                ok_ctx, _ = check_context_compatibility(
-                    p,
-                    occasion=eff_occ,
-                    climate=eff_clim,
-                    forbid_multipack=True,
-                )
-                if not ok_ctx:
-                    return False
-            return True
+            return self._fits_context(p, gender, eff_occ, eff_clim, strict_guidance)
 
         filtered = [p for p in products if _accept(p, guidance)]
         if not filtered and req.fast_mode and guidance is not None:
             # In fast_mode (uncited archetype/Gemini shuffle), allow other context-valid subtypes (e.g. dress shirt vs polo)
             filtered = [p for p in products if _accept(p, None)]
         return filtered
+
+    @staticmethod
+    def _fits_context(
+        candidate: CandidateProduct,
+        gender: Gender | None,
+        occasion: str | None,
+        climate: str | None,
+        guidance: StyleSlot | None = None,
+    ) -> bool:
+        if candidate.category == "shoes" and classify_fashion_title(candidate.title) != "shoes":
+            return False
+        if not _matches_style(candidate, gender, guidance):
+            return False
+        allowed, _ = check_context_compatibility(candidate, occasion=occasion, climate=climate, forbid_multipack=True)
+        return allowed
 
     async def run(self, req: ComposeRequest, request_id: str | None = None) -> ComposeResponse:
         tr = Tracer("compose", request_id)
@@ -372,6 +370,16 @@ class ComposeService:
                     if lg in {"male", "female"}:
                         gender = lg  # type: ignore[assignment]
                         break
+        profile = req.user_preferences
+        if profile:
+            gender = gender or (profile.gender if profile.gender in {"male", "female", "unisex"} else None)
+            constraints = req.constraints
+            if constraints.budget is None and profile.default_budget is not None:
+                constraints = constraints.model_copy(update={"budget": profile.default_budget})
+            req = req.model_copy(update={"constraints": constraints, "gender": gender})
+        occasion, climate = self._infer_context_from_request(req)
+        liked = {normalize_color(value) for value in profile.liked_colors} - {None} if profile else set()
+        avoided = {normalize_color(value) for value in profile.avoided_colors} - {None} if profile else set()
         wants_reference = bool(req.style_query and req.style_query.strip())
         recommendation = StyleRecommendation()
         if wants_reference and self.inspiration:
@@ -426,18 +434,21 @@ class ComposeService:
             if pools[it.id]:
                 continue
             if plan:
-                unlocked.remove(it)
                 slot = guidance.get(it.category)
-                compatible = it.product and _matches_style(it.product, gender, slot)
-                if compatible and (not recommendation.photo or not slot or _visual_match(it.product, slot) >= 0):
-                    relaxed.append(f"Giữ món {it.category} hiện tại vì chưa tìm được món thay phù hợp")
+                existing = it.product
+                if (
+                    existing
+                    and existing.source != "demo"
+                    and self._fits_context(existing, gender, occasion, climate, slot)
+                    and (not recommendation.photo or not slot or _visual_match(existing, slot) >= 0)
+                ):
+                    unlocked.remove(it)
                     locked.append(it.model_copy(update={"locked": True}))
                     reused_existing = True
-                elif it.product:
-                    unavailable_slots.append(it.id)
-                    relaxed.append(f"Chưa tìm được món {it.category} phù hợp")
+                    relaxed.append(f"Giữ món {it.category} hiện tại vì chưa tìm được món thay phù hợp")
                 else:
-                    locked.append(it.model_copy(update={"locked": True}))
+                    unlocked.remove(it)
+                    unavailable_slots.append(it.id)
                     relaxed.append(f"Chưa tìm được món {it.category} phù hợp")
                 continue
             empty_no_plan.append(it)
@@ -457,16 +468,24 @@ class ComposeService:
                     found_total += len(r_res)
                     if r_res:
                         relaxed.append(f"Bỏ giới hạn giá/phong cách cho {it.category}")
-                    else:
+                    elif (
+                        it.product
+                        and it.product.source != "demo"
+                        and self._fits_context(it.product, gender, occasion, climate)
+                    ):
+                        reused_existing = True
                         relaxed.append(f"Không tìm được {it.category} thay thế, giữ món gốc")
                         unlocked.remove(it)
                         locked.append(it.model_copy(update={"locked": True}))
+                    else:
+                        unlocked.remove(it)
+                        unavailable_slots.append(it.id)
                 s["n"] = found_total
 
         # Món khóa có thể là ảnh cắt từ ảnh mẫu (không giá) hoặc sản phẩm thật từ thẻ "Phối đồ với món này"
         locked_items = []
         for item in locked:
-            if item.product and plan and not _matches_style(item.product, gender, None):
+            if item.product and not _matches_style(item.product, gender, None):
                 unavailable_slots.append(item.id)
                 relaxed.append(f"Không dùng món {item.category} vì không phù hợp đối tượng")
                 continue
@@ -492,15 +511,38 @@ class ComposeService:
                     ComboItem(slot=it.category, locked=False, product=p) for it, p in zip(unlocked, choice, strict=True)
                 ]
                 items = locked_items + new_items
-                if not _combo_gender_coherent(items, gender):
+                if not items or not _combo_gender_coherent(items, gender):
                     continue
+                colors = [normalize_color(item.color) for item in items]
                 br, reason = score_combo(
-                    [i.color for i in items],
+                    colors,
                     [i.style for i in items],
                     req.constraints.occasion,
                     locale=req.locale,
                 )
                 quality_adj = _combo_quality_adjustment(items, eff_occ_score)
+                color_preference = 0.045 * sum(color in liked for color in colors) - 0.08 * sum(
+                    color in avoided for color in colors
+                )
+                fit_preference = 0.0
+                if profile:
+                    for item in new_items:
+                        size = (
+                            profile.bottom_size
+                            if item.slot == "bottoms"
+                            else profile.top_size
+                            if item.slot in {"tops", "outerwear", "dresses"}
+                            else None
+                        )
+                        sizes = item.product.attributes.get("sizes") if item.product else None
+                        if (
+                            size
+                            and isinstance(sizes, list)
+                            and any(str(value).casefold() == size.casefold() for value in sizes)
+                        ):
+                            fit_preference += 0.025
+                style_preference = 0.025 * sum(item.style in profile.styles for item in new_items) if profile else 0.0
+                preference = color_preference + fit_preference + style_preference
                 budget = req.constraints.budget  # ngân sách chỉ áp cho phần CÒN LẠI (Overview §4.1)
                 combo = Combo(
                     id=combo_id(items),
@@ -521,16 +563,25 @@ class ComposeService:
                         if (slot := guidance.get(item.slot))
                     )
                     shuffle_noise = 0.0 if recommendation.photo else rng.uniform(0, JITTER)
-                    scored.append((br.total + quality_adj + (0.17 if recommendation.photo else 0.07) * match + shuffle_noise, combo))
+                    scored.append(
+                        (
+                            br.total
+                            + quality_adj
+                            + preference
+                            + (0.17 if recommendation.photo else 0.07) * match
+                            + shuffle_noise,
+                            combo,
+                        )
+                    )
                 else:
-                    scored.append((br.total + quality_adj + rng.uniform(0, JITTER), combo))
+                    scored.append((br.total + quality_adj + preference + rng.uniform(0, JITTER), combo))
             s["n"] = len(scored)
 
         with tr.sync_step("budget_filter") as s:
             ok = [x for x in scored if x[1].within_budget]
             if plan and not unlocked and not reused_existing:
                 ok = []
-            if not ok and scored and not plan:
+            if not ok and scored and not plan and req.include_flatlay:
                 relaxed.append("Không có combo nào trong ngân sách — hiển thị combo gần nhất")
                 ok = sorted(scored, key=lambda x: x[1].total_price)[: max(20, req.num_combos)]
             s["in_budget"] = len(ok)

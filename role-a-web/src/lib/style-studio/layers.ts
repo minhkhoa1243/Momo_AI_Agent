@@ -5,7 +5,7 @@
  */
 import type { OutfitItemData, OutfitSlot, TileTier } from "@/components/style-studio/outfit-ui";
 import type { CandidateProduct, Combo, ComboItem } from "@/lib/contracts/outfit";
-import { buyUrl, type Category, type ProductCard } from "@/lib/contracts/product";
+import { buyUrl, productSlot, type Category, type ProductCard } from "@/lib/contracts/product";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsByKind, getItemsBySubkind, resolveItemImage, type GarmentItem, type ItemSubkind } from "./outfit-catalog";
 
 export const LAYER_SPEC: Record<ItemSubkind, { slotId: string; layer: number; placement: "center" | "side-left"; tileTier: TileTier; label: string; weight: number; removable: boolean }> = {
@@ -14,6 +14,9 @@ export const LAYER_SPEC: Record<ItemSubkind, { slotId: string; layer: number; pl
   necklace: { slotId: "necklace", layer: 20, placement: "center", tileTier: "eyewear", label: "Dây chuyền", weight: 0.2, removable: true },
   top: { slotId: "top", layer: 30, placement: "center", tileTier: "top", label: "Áo", weight: 1.18, removable: false },
   bag: { slotId: "bag", layer: 40, placement: "side-left", tileTier: "bag", label: "Túi xách", weight: 0.85, removable: true },
+  outerwear: { slotId: "outerwear", layer: 35, placement: "center", tileTier: "top", label: "Áo khoác", weight: 1.18, removable: true },
+  skirt: { slotId: "bottom", layer: 50, placement: "center", tileTier: "bottom", label: "Chân váy", weight: 1.25, removable: true },
+  full_body: { slotId: "full_body", layer: 43, placement: "center", tileTier: "bottom", label: "Đầm / đồ liền", weight: 1.6, removable: true },
   bottom: { slotId: "bottom", layer: 50, placement: "center", tileTier: "bottom", label: "Quần", weight: 1.3, removable: false },
   shoes: { slotId: "shoes", layer: 60, placement: "center", tileTier: "shoes", label: "Giày", weight: 0.5, removable: false },
 };
@@ -22,7 +25,7 @@ const SUBKINDS = Object.keys(LAYER_SPEC) as ItemSubkind[];
 
 /** Danh mục của B/C (Category) ↔ loại món của Style Studio (ItemSubkind). */
 export const SUBKIND_TO_CATEGORY: Record<ItemSubkind, Category> = {
-  hat: "accessories", eyewear: "accessories", necklace: "accessories", top: "tops", bag: "bags", bottom: "bottoms", shoes: "shoes",
+  hat: "accessories", eyewear: "accessories", necklace: "accessories", top: "tops", bag: "bags", bottom: "bottoms", shoes: "shoes", outerwear: "outerwear", full_body: "dresses", skirt: "dresses",
 };
 
 /** slot UI ("top", "gap-top"…) → danh mục gửi cho /api/search. */
@@ -34,13 +37,15 @@ export function slotToCategory(slotOrZone: string): Category | undefined {
 export function inferSubkind(text: string, category: string | null | undefined, fallback?: string): ItemSubkind {
   const t = text.toLowerCase();
   const cat = (category ?? "").toLowerCase();
+  if (cat === "outerwear") return "outerwear";
+  if (cat === "dresses") return productSlot({ title: text, category }) === "bottom" ? "skirt" : "full_body";
   if (/(nón|mũ|\bcap\b|beanie|bucket|\bhat\b)/.test(t)) return "hat";
   if (/(kính|sunglass|eyewear|gọng)/.test(t)) return "eyewear";
   if (/(dây chuyền|vòng cổ|necklace|pendant)/.test(t)) return "necklace";
   if (cat === "bags" || /(túi|balo|backpack|tote|crossbody|\bbag\b)/.test(t)) return "bag";
   if (cat === "shoes" || /(giày|sneaker|boot|loafer|sandal|dép|\bshoes?\b)/.test(t)) return "shoes";
   if (cat === "bottoms" || /(quần|jeans|denim|trouser|short|\bpants?\b|kaki|chino|chân váy|skirt)/.test(t)) return "bottom";
-  if (cat === "tops" || cat === "outerwear" || cat === "dresses") return "top";
+  if (cat === "tops") return "top";
   if (fallback && (SUBKINDS as string[]).includes(fallback)) return fallback as ItemSubkind;
   if (cat === "accessories") return "hat";
   return "top";
@@ -141,7 +146,7 @@ export function buildDemoSlots(styleIndex: number): OutfitSlot[] {
   if (idx === 1 || idx === 3) items.push(pick(by("hat"), 0));
   if (idx === 3 || idx === 4) items.push(pick(by("eyewear"), 0));
   if (idx === 2 || idx === 4) items.push(pick(by("bag"), 0));
-  return items.map((g) => toSlot(catalogToUi(g), g.subkind));
+  return items.reduce<OutfitSlot[]>((slots, garment) => upsertSlot(slots, toSlot(catalogToUi(garment))), []);
 }
 
 // ---------- Sản phẩm thật từ B (/api/search) và C (/api/outfit/compose) ----------
@@ -183,6 +188,7 @@ export function studioSuggestions(
       queue.set(category, group);
     }
     const replacements = new Map<string, OutfitSlot>();
+    const retained = new Set<string>();
     let reused = false;
     for (const item of combo.items) {
       const group = queue.get(item.slot);
@@ -190,15 +196,21 @@ export function studioSuggestions(
         ? slot.slotId === item.source_item.id
         : locked.has(slot.slotId) === item.locked) ?? -1;
       const target = index >= 0 ? group?.splice(index, 1)[0] : undefined;
-      if (target && item.locked && item.product && !locked.has(target.slotId)) reused = true;
+      if (target && item.locked) {
+        retained.add(target.slotId);
+        if (item.product && !locked.has(target.slotId)) reused = true;
+      }
       if (!target || item.locked || !item.product ||
           !isStudioGarment(item.product.title, item.product.category, target.slotId) ||
           !isUsableProductImage(item.product.images?.[0])) continue;
       const subkind = subkindOf(target.item);
-      replacements.set(target.slotId, toSlot(candidateToUi(item.product, subkind), subkind));
+      const replacement = candidateToUi(item.product, subkind);
+      if (toSlot(replacement).slotId !== target.slotId) continue;
+      replacements.set(target.slotId, toSlot(replacement));
     }
     if (!replacements.size && !reused) continue;
-    const slots = base.filter((slot) => !unavailable.has(slot.slotId) && (!emptySlots.has(slot.slotId) || replacements.has(slot.slotId)))
+    const slots = base.filter((slot) => !unavailable.has(slot.slotId) &&
+      (replacements.has(slot.slotId) || (!emptySlots.has(slot.slotId) && retained.has(slot.slotId))))
       .map((slot) => replacements.get(slot.slotId) ?? slot);
     const signature = JSON.stringify(slots.map((slot) => [slot.slotId, slot.item.id]));
     if (signatures.has(signature)) continue;
@@ -209,10 +221,12 @@ export function studioSuggestions(
 }
 
 type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"> &
-  Partial<Pick<ProductCard, "brand" | "category" | "images" | "affiliate_url" | "currency" | "shop_name" | "why_recommended" | "attributes" | "rating" | "sold_count">>;
+  Partial<Pick<ProductCard, "brand" | "category" | "slot" | "images" | "affiliate_url" | "currency" | "shop_name" | "why_recommended" | "attributes" | "rating" | "sold_count">>;
 
 export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemData {
-  const subkind = inferSubkind(p.title, p.category, fallbackSlot);
+  const canonical = productSlot(p);
+  const subkind = canonical === "bottom" && p.category === "dresses" ? "skirt" :
+    canonical && canonical !== "accessory" ? canonical : inferSubkind(p.title, p.category, fallbackSlot);
   const link = buyUrl({ url: p.url ?? "", affiliate_url: p.affiliate_url ?? null });
   const attrs = (p.attributes ?? {}) as Record<string, unknown>;
   const preCutout =
@@ -226,9 +240,9 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
     ? attrs.gallery_images.filter((u): u is string => typeof u === "string" && isUsableProductImage(u))
     : (p.images ?? []).filter((u) => isUsableProductImage(u));
   const rawPrimary = gallery[0] ?? p.images?.[0];
-  const primaryImage = preCutout || cleanShot || rawPrimary || "/blender-icons/acc-sunglasses-3d.png";
+  const primaryImage = preCutout || cleanShot || rawPrimary || "";
   const renderAsPair =
-    preCutout && typeof attrs.render_as_pair === "boolean" ? attrs.render_as_pair : subkind === "shoes";
+    typeof attrs.render_as_pair === "boolean" ? attrs.render_as_pair : subkind === "shoes";
   const itemGender = typeof attrs.gender === "string" ? attrs.gender.toLowerCase() : undefined;
   const itemColor = typeof attrs.color === "string" ? attrs.color.toLowerCase() : undefined;
   const itemStyle = typeof attrs.style === "string" ? attrs.style.toLowerCase() : undefined;
@@ -279,7 +293,7 @@ interface StudioAttrs {
   catalogId?: string;
 }
 
-const savableUrl = (u: string | undefined) => (u && (/^https?:\/\//i.test(u) || /^\/(?!\/)/.test(u)) && u.length <= 2048 ? u : undefined);
+const savableUrl = (u: string | undefined) => (u && (/^https?:\/\//i.test(u) || /^\/(?![/\\])/.test(u)) && u.length <= 2048 ? u : undefined);
 
 export function slotToComboItem(slot: OutfitSlot): ComboItem {
   const it = slot.item;
@@ -299,6 +313,7 @@ export function slotToComboItem(slot: OutfitSlot): ComboItem {
       title: it.name.slice(0, 300),
       brand: it.brand,
       category: SUBKIND_TO_CATEGORY[subkind],
+      slot: productSlot({ title: it.name, category: SUBKIND_TO_CATEGORY[subkind] }),
       price: it.productMeta?.priceAmount ?? parseVnd(it.productMeta?.price) ?? 0,
       url: savableUrl(it.productMeta?.buyUrl) ?? null,
       images: image ? [image] : [],
@@ -333,7 +348,16 @@ export function outfitTotal(slots: OutfitSlot[]): number {
 
 /** Đặt 1 món vào đúng lớp của nó: thay món cùng lớp nếu có, không thì thêm. */
 export function upsertSlot(slots: OutfitSlot[], next: OutfitSlot): OutfitSlot[] {
-  return slots.some((s) => s.slotId === next.slotId) ? slots.map((s) => (s.slotId === next.slotId ? next : s)) : [...slots, next];
+  const getSlot = (slot: OutfitSlot) => productSlot({ title: slot.item.name, category: SUBKIND_TO_CATEGORY[subkindOf(slot.item)] });
+  const target = getSlot(next);
+  const kept = slots.filter((slot) => {
+    const current = getSlot(slot);
+    if (current === target) return false;
+    if (target === "full_body") return current !== "top" && current !== "bottom";
+    if (current === "full_body") return target !== "top" && target !== "bottom";
+    return true;
+  });
+  return [...kept, next].sort((a, b) => a.layer - b.layer);
 }
 
 /** Từ khóa tìm kiếm mặc định để lấy danh sách món thật khi người dùng bấm mũi tên ‹ › xoay từng món. */
@@ -345,6 +369,9 @@ export const SUBKIND_ROTATE_QUERY: Record<ItemSubkind, string> = {
   bag: "túi balo",
   bottom: "quần",
   shoes: "giày sneaker",
+  outerwear: "áo khoác",
+  full_body: "đầm váy liền thân",
+  skirt: "chân váy",
 };
 
 /** Xoay tới/lui 1 bước trong danh sách món (vòng tròn, tự tránh lặp lại món hiện tại nếu danh sách có ≥ 2 món). */

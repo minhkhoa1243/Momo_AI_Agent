@@ -19,6 +19,13 @@ servers:
 security:
   - BearerAuth: []
 
+x-momo-web-bff:
+  /api/saved-items:
+    auth: Supabase user session
+    GET: { response: { $ref: '#/components/schemas/SavedItems' } }
+    PUT: { body: { $ref: '#/components/schemas/SavedItem' } }
+    DELETE: { body: { type: object, required: [id], properties: { id: { type: string } } } }
+
 paths:
   /health:
     get:
@@ -193,7 +200,7 @@ paths:
 
   /v1/outfit/studio-ai:
     post:
-      summary: Tạo ảnh mannequin từ outfit đang chọn, sau đó dựng mô hình GLB
+      summary: Tạo ảnh mannequin mặt trước và mặt sau, sau đó dựng mô hình GLB đa góc
       requestBody:
         required: true
         content:
@@ -210,7 +217,7 @@ paths:
                     type: object
                     required: [slot, title, image_data]
                     properties:
-                      slot: { type: string, enum: [top, bottom, shoes, hat, eyewear, necklace, bag] }
+                      slot: { type: string, enum: [top, bottom, outerwear, shoes, accessory, full_body, hat, eyewear, necklace, bag, outfit_reference] }
                       title: { type: string, maxLength: 200 }
                       image_data: { type: string, maxLength: 470000, description: JPEG data URL }
       responses:
@@ -250,13 +257,14 @@ paths:
               type: object
               required: [items]
               properties:
-                items: { type: array, items: { type: object } }
+                items: { type: array, minItems: 1, maxItems: 6, items: { type: object }, description: One garment per product slot. A full-body garment replaces top and bottom. }
                 constraints:
                   type: object
                   properties:
-                    budget: { type: integer, nullable: true }
+                    budget: { type: integer, minimum: 0, nullable: true }
                     occasion: { type: string, enum: [work, casual, date, party, sport], nullable: true }
                     prefer_wardrobe: { type: boolean, default: false }
+                user_preferences: { $ref: '#/components/schemas/UserProfileContext', nullable: true }
                 gender: { type: string, enum: [male, female, unisex], nullable: true }
                 num_combos: { type: integer, default: 3, minimum: 1, maximum: 4 }
                 seed: { type: integer, nullable: true }
@@ -382,12 +390,14 @@ components:
       properties:
         id: { type: string }
         stage: { type: string, enum: [image, model, done, failed] }
-        photo_url: { type: string, nullable: true }
+        photo_url: { type: string, nullable: true, description: Ảnh studio mặt trước }
+        back_photo_url: { type: string, nullable: true, description: Ảnh studio mặt sau }
+        provider: { type: string, enum: [gemini, gemini_meshy], nullable: true }
         model_url: { type: string, nullable: true }
         progress: { type: integer, minimum: 0, maximum: 100, nullable: true }
         error:
           type: string
-          enum: [image_configuration, image_quota, image_failed, model_configuration, model_quota, model_failed]
+          enum: [image_configuration, image_access, image_billing, image_quota, image_failed, back_image_access, back_image_billing, back_image_quota, back_image_failed, model_configuration, model_quota, model_failed]
           nullable: true
     OutfitComposeResponse:
       type: object
@@ -457,6 +467,25 @@ components:
       type: string
       enum: [cheapest, premium, top_rated, best_selling]
 
+    SavedItem:
+      description: Product snapshot kept by the signed-in user's web BFF cart.
+      allOf:
+        - $ref: '#/components/schemas/ProductCard'
+        - required: [id, source, title, price, url, images]
+
+    SavedItems:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SavedItem' }
+
+    ProductSlot:
+      type: string
+      enum: [top, bottom, outerwear, shoes, accessory, full_body]
+      description: Studio placement derived from the existing search category.
+
     UserProfileContext:
       type: object
       properties:
@@ -464,6 +493,10 @@ components:
         height_cm: { type: integer, nullable: true }
         weight_kg: { type: integer, nullable: true }
         size: { type: string, enum: [XS, S, M, L, XL, XXL], nullable: true }
+        top_size: { type: string, maxLength: 16, nullable: true }
+        bottom_size: { type: string, maxLength: 16, nullable: true }
+        liked_colors: { type: array, maxItems: 12, items: { type: string } }
+        avoided_colors: { type: array, maxItems: 12, items: { type: string } }
         styles: { type: array, items: { type: string } }
         default_budget: { type: integer, nullable: true }
         preferred_sources: { type: array, items: { type: string } }
@@ -537,6 +570,7 @@ components:
         title: { type: string }
         brand: { type: string, nullable: true }
         category: { type: string }
+        slot: { $ref: '#/components/schemas/ProductSlot', nullable: true }
         price: { type: integer }
         original_price: { type: integer, nullable: true }
         currency: { type: string, default: VND }

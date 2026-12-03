@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import socket
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -27,6 +28,7 @@ from app.connectors.normalizers import (
 from app.providers.llm import LLMProvider
 from app.schemas.extract import ExtractedProduct, SizeChartRow
 from app.schemas.product import Product, ProductSource
+from app.search_constraints import parse_vnd_price
 
 logger = logging.getLogger(__name__)
 
@@ -144,20 +146,60 @@ def _parse_vnd(raw: Any) -> int:
     return int(digits) if digits else 0
 
 
-def _extract_json_ld_product(soup: BeautifulSoup) -> dict[str, Any]:
-    """Pull Schema.org Product JSON-LD block if present (supported by most Shopify/Haravan/WooCommerce stores)."""
-    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
-        raw = script.string or script.get_text() or ""
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
+def _next_flight_text(soup: BeautifulSoup) -> str:
+    chunks = []
+    prefix = "self.__next_f.push("
+    for script in soup.find_all("script"):
+        text = (script.string or "").strip()
+        if not text.startswith(prefix) or not text.endswith(")"):
             continue
-        candidates = data if isinstance(data, list) else data.get("@graph", [data])
+        try:
+            frame = json.loads(text[len(prefix):-1])
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(frame, list) and len(frame) == 2 and frame[0] == 1 and isinstance(frame[1], str):
+            chunks.append(frame[1])
+    return "".join(chunks)
+
+
+def _linked_data(soup: BeautifulSoup) -> Iterator[Any]:
+    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
+        try:
+            yield json.loads(script.string or script.get_text() or "")
+        except (ValueError, RecursionError):
+            continue
+
+    # Some storefronts stream JSON-LD as referenced Next.js text frames.
+    stream = _next_flight_text(soup)
+    refs = re.findall(
+        r'"type"\s*:\s*"application/ld\+json"\s*,\s*"dangerouslySetInnerHTML"\s*:\s*\{\s*"__html"\s*:\s*"\$([\da-f]+)"',
+        stream,
+    )
+    decoder = json.JSONDecoder()
+    for ref in dict.fromkeys(refs):
+        text_frame = re.search(rf"(?m)^{ref}:T([\da-f]{{1,8}}),", stream)
+        if text_frame:
+            start = text_frame.end()
+            try:
+                value, end = decoder.raw_decode(stream, start)
+            except (ValueError, RecursionError):
+                continue
+            if len(stream[start:end].encode("utf-8", errors="surrogatepass")) == int(text_frame[1], 16):
+                yield value
+
+
+def _extract_json_ld_product(soup: BeautifulSoup) -> dict[str, Any]:
+    """Read a Schema.org product or variant group from a storefront's linked data."""
+    for data in _linked_data(soup):
+        candidates = data if isinstance(data, list) else data.get("@graph", [data]) if isinstance(data, dict) else []
+        if not isinstance(candidates, list):
+            continue
         for node in candidates:
             if not isinstance(node, dict):
                 continue
             node_type = node.get("@type")
-            if node_type == "Product" or (isinstance(node_type, list) and "Product" in node_type):
+            types = node_type if isinstance(node_type, list) else [node_type]
+            if any(value in ("Product", "ProductGroup") for value in types):
                 return node
     return {}
 
@@ -221,18 +263,21 @@ class AgenticWebExtractor:
         self._enable_jina_reader = enable_jina_reader
         self._timeout = timeout_seconds
 
-    async def _safe_http_get(self, url: str) -> str:
+    async def _safe_http_get(self, url: str, *, same_store: bool = False) -> str:
         """Fetch URL via httpx while validating EVERY redirect hop against SSRF rules and size cap."""
         headers = {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
             "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8",
         }
         current = await validate_public_http_url(url)
+        host = (urlparse(current).hostname or "").removeprefix("www.")
         async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
             for _ in range(MAX_REDIRECTS + 1):
                 resp = await client.get(current, headers=headers)
                 if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
                     next_url = urljoin(current, resp.headers["location"])
+                    if same_store and (urlparse(next_url).hostname or "").removeprefix("www.") != host:
+                        raise UnsafeURLError("Product offer redirected to another store.")
                     current = await validate_public_http_url(next_url)
                     continue
                 resp.raise_for_status()
@@ -240,6 +285,109 @@ class AgenticWebExtractor:
                     raise ValueError(f"Response exceeds {MAX_RESPONSE_BYTES} byte safety limit.")
                 return resp.text
         raise ValueError(f"Too many redirects (>{MAX_REDIRECTS}) fetching {url}")
+
+    async def extract_store_product_links(self, url: str, limit: int = 12) -> list[str]:
+        """Discover linked product pages on a public storefront or collection."""
+        html = await self._safe_http_get(url, same_store=True)
+        host = (urlparse(url).hostname or "").removeprefix("www.")
+        links: dict[str, None] = {}
+        for tag in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+            try:
+                parsed = urlparse(urljoin(url, str(tag["href"])))
+            except ValueError:
+                continue
+            if (parsed.hostname or "").removeprefix("www.") != host:
+                continue
+            if parsed.scheme not in {"http", "https"} or parsed.username is not None:
+                continue
+            if re.search(r"/(?:products?|san-pham)/[^/]+/?$", parsed.path):
+                links[parsed._replace(query="", fragment="").geturl()] = None
+                if len(links) >= limit:
+                    break
+        return list(links)
+
+    async def extract_coolmate_shorts_collection(self) -> list[dict[str, Any]]:
+        """Read in-stock VND offers from Coolmate's public collection payload."""
+        url = "https://www.coolmate.me/collection/quan-short-nam"
+        html = await self._safe_http_get(url, same_store=True)
+        stream = _next_flight_text(BeautifulSoup(html, "html.parser"))
+        product_list = re.search(r'"serverData"\s*:\s*\{\s*"products"\s*:\s*(?=\[)', stream)
+        if not product_list:
+            return []
+        try:
+            products, _ = json.JSONDecoder().raw_decode(stream, product_list.end())
+        except (ValueError, RecursionError):
+            return []
+
+        offers = []
+        for item in products:
+            if not isinstance(item, dict) or item.get("active") is not True or item.get("is_setdo"):
+                continue
+            quantity = item.get("in_stock")
+            if not isinstance(quantity, int) or quantity <= 0 or item.get("is_out_of_stock") or item.get("coming_soon"):
+                continue
+            href, title, thumbnail = (item.get(field) for field in ("href", "title", "default_thumbnail"))
+            if not isinstance(href, str) or not re.fullmatch(r"/product/[a-zA-Z0-9-]+", href):
+                continue
+            if not isinstance(title, str) or not title.strip() or not isinstance(thumbnail, str) or not thumbnail:
+                continue
+            price = parse_vnd_price(item.get("regular_price"))
+            if not price:
+                continue
+            review = item.get("review")
+            review = review if isinstance(review, dict) else {}
+            offers.append({
+                "link": urljoin(url, href),
+                "title": title,
+                "price": price,
+                "imageUrl": urljoin(url, thumbnail),
+                "brand": "Coolmate",
+                "source": "Coolmate Official Store",
+                "rating": review.get("ratingValue"),
+                "ratingCount": review.get("ratingCount"),
+            })
+        return offers
+
+    async def extract_structured_offer(self, url: str) -> dict[str, Any] | None:
+        """Read the lowest available, explicitly priced VND offer from a product page."""
+        html = await self._safe_http_get(url, same_store=True)
+        soup = BeautifulSoup(html, "html.parser")
+        product = _extract_json_ld_product(soup)
+        variants = product.get("hasVariant")
+        nodes = [product, *variants] if isinstance(variants, list) else [product]
+        candidates = []
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            offers = node.get("offers")
+            for offer in offers if isinstance(offers, list) else [offers]:
+                if not isinstance(offer, dict) or str(offer.get("priceCurrency", "")).upper() != "VND":
+                    continue
+                if str(offer.get("availability", "")).split("/")[-1] in {"OutOfStock", "SoldOut", "Discontinued"}:
+                    continue
+                raw = offer.get("lowPrice") if offer.get("@type") == "AggregateOffer" else offer.get("price")
+                if price := parse_vnd_price(raw):
+                    candidates.append((price, offer, node))
+        if not candidates:
+            return None
+        price, offer, variant = min(candidates, key=lambda candidate: candidate[0])
+        image = variant.get("image") or product.get("image")
+        if isinstance(image, list):
+            image = next((value for value in image if isinstance(value, str) and value), None)
+        if isinstance(image, dict):
+            image = image.get("contentUrl") or image.get("url")
+        seller = offer.get("seller")
+        if not image:
+            tag = soup.find("meta", attrs={"property": "og:image"})
+            image = tag.get("content") if tag else None
+        return {
+            "title": product.get("name"),
+            "price": price,
+            "brand": product.get("brand") or variant.get("brand"),
+            "source": seller.get("name") if isinstance(seller, dict) else None,
+            "imageUrl": urljoin(url, image) if isinstance(image, str) and image else None,
+            "link": url,
+        }
 
     async def _fetch_html_and_markdown(self, url: str) -> tuple[str, str, str]:
         """Returns (raw_html, markdown_text, engine_name)."""

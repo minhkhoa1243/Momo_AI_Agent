@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot } from "@/lib/style-studio/layers";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot, upsertSlot } from "@/lib/style-studio/layers";
 import { resolveOutfitEndpoint, type Combo } from "@/lib/contracts/outfit";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
+import { toSavedItem } from "@/lib/contracts/cart";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 
 describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
@@ -55,6 +56,24 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     expect(options.map(({ slots }) => slots.find((slot) => slot.slotId === "shoes")?.item.id)).toEqual(["shoe-a", "shoe-c"]);
     expect(options[1].slots.find((slot) => slot.slotId === "top")).toBe(base.find((slot) => slot.slotId === "top"));
   });
+  it("replaces a cart item in the same outfit slot and resolves dress conflicts", () => {
+    const place = (title: string, category: string) => toSlot(productToUi(toSavedItem({
+      id: title, source: "local_brand", title, category, price: 220000,
+      url: "https://shop.example/product", images: ["https://shop.example/product.jpg"],
+    })));
+    const base = buildDemoSlots(0);
+    const skirt = place("Chân váy midi xám", "dresses");
+    expect(skirt.slotId).toBe("bottom");
+    expect(upsertSlot(base, skirt).filter((slot) => slot.slotId === "bottom")).toEqual([skirt]);
+    const dress = place("Đầm dự tiệc", "dresses");
+    const dressed = upsertSlot(upsertSlot(base, skirt), dress);
+    expect(dressed.map((slot) => slot.slotId)).toEqual(["full_body", "shoes"]);
+    expect(upsertSlot(dressed, skirt).map((slot) => slot.slotId)).toEqual(["bottom", "shoes"]);
+    const bag = place("Túi tote", "bags");
+    const cap = place("Mũ lưỡi trai", "accessories");
+    expect(upsertSlot([bag], cap)).toEqual([cap]);
+  });
+
   it("chặn khăn lau sneaker, đồ chơi mini và combo/set bộ trên sân khấu Studio", () => {
     expect(isStudioGarment("Khăn giấy ướt vệ sinh giày sneaker", "shoes", "shoes")).toBe(false);
     expect(isStudioGarment("Zuru Đồ Chơi Sưu Tầm Mini Brands Sneaker", "shoes", "shoes")).toBe(false);
@@ -168,7 +187,7 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     expect(ui.renderAsPair).toBe(true);
     expect(inferSubkind("Mũ lưỡi trai đen", "accessories")).toBe("hat");
     expect(inferSubkind("Kính râm gọng tròn", "accessories")).toBe("eyewear");
-    expect(inferSubkind("Áo khoác bomber", "outerwear")).toBe("top");
+    expect(inferSubkind("Áo khoác bomber", "outerwear")).toBe("outerwear");
   });
 
   it("lưu rồi mở lại giữ nguyên món: ảnh mặt sau, filter màu, link mua, món demo vẫn duyệt được catalog", () => {

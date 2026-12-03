@@ -46,7 +46,13 @@ export interface StoredMessage {
 
 export type ConversationPatch = Partial<Pick<Conversation, "title" | "pinned" | "theme" | "lastIntent">>;
 
+import type { SavedItem } from "@/lib/contracts/cart";
+
 export interface Profile {
+  top_size?: string | null;
+  bottom_size?: string | null;
+  liked_colors?: string[];
+  avoided_colors?: string[];
   gender: "male" | "female" | null;
   size: "S" | "M" | "L" | "XL" | null;
   height_cm: number | null;
@@ -58,7 +64,8 @@ export interface Profile {
 }
 
 export const EMPTY_PROFILE: Profile = {
-  gender: null, size: null, height_cm: null, weight_kg: null, styles: [], default_budget: null, preferred_sources: [], onboarded: false,
+  gender: null, size: null, height_cm: null, weight_kg: null, top_size: null, bottom_size: null,
+  liked_colors: [], avoided_colors: [], styles: [], default_budget: null, preferred_sources: [], onboarded: false,
 };
 
 export interface ImportedConversation {
@@ -96,6 +103,9 @@ export interface Store {
   appendMessages(userId: string, conversationId: string, messages: StoredMessage[]): Promise<void>;
   /** Gộp lịch sử khách vào tài khoản khi đăng nhập (A6). Trả số hội thoại đã nhập. */
   importConversations(userId: string, items: ImportedConversation[]): Promise<number>;
+  listSavedItems(userId: string): Promise<SavedItem[]>;
+  addSavedItem(userId: string, product: SavedItem): Promise<void>;
+  removeSavedItem(userId: string, id: string): Promise<void>;
   getProfile(userId: string): Promise<Profile>;
   saveProfile(userId: string, profile: Profile): Promise<Profile>;
   listOutfits(userId: string): Promise<SavedOutfit[]>;

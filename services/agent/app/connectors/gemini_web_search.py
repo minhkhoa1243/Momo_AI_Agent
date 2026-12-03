@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.connectors.base import BaseConnector
 from app.connectors.gemini_db import is_unrequested_intimate_or_swim
+from app.connectors.marketplace_urls import listing_source, public_listing_url
 from app.connectors.normalizers import (
     classify_fashion_title,
     infer_category,
@@ -27,6 +28,8 @@ from app.providers.api_keys import ApiKeyPool, build_gemini_client, should_retry
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
+from app.search_constraints import brand_evidence, matches_garment_scope
+from app.search_constraints import parse_vnd_price as _parse_vnd_price
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +39,10 @@ def _sanitize_public_http_url(url: str) -> str | None:
     raw = (url or "").strip()
     if not raw:
         return None
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return None
     host = parsed.hostname.lower().rstrip(".")
@@ -78,38 +84,6 @@ def _infer_source_from_url(url: str, *, grounding_title: str = "", shop_name: st
         if "tiki" in hint:
             return ProductSource.TIKI
     return ProductSource.LOCAL_BRAND
-
-
-def _parse_vnd_price(value: Any) -> int:
-    if isinstance(value, bool):
-        return 0
-    if isinstance(value, (int, float)):
-        price = int(round(value))
-        return price if price > 0 else 0
-    if not isinstance(value, str):
-        return 0
-    raw = value.strip().lower()
-    if not raw:
-        return 0
-    # Handle shorthand like "299k", "1.5tr", "1tr2"
-    m_tr = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:tr|triệu|trieu)\s*(\d+)?", raw)
-    if m_tr:
-        base = float(m_tr.group(1).replace(",", "."))
-        extra = m_tr.group(2)
-        if extra:
-            base += float(f"0.{extra}")
-        return int(round(base * 1_000_000))
-    m_k = re.search(r"(\d+(?:[.,]\d+)?)\s*k\b", raw)
-    if m_k:
-        return int(round(float(m_k.group(1).replace(",", ".")) * 1_000))
-    digits = re.sub(r"[^\d]", "", raw)
-    if not digits:
-        return 0
-    val = int(digits)
-    # Guard against bare shorthand like "299" meaning 299k VND
-    if 10 <= val <= 999:
-        return val * 1_000
-    return val
 
 
 def _extract_json_array_or_object(text: str) -> Any:
@@ -159,8 +133,11 @@ def _match_grounding_chunk(title: str, shop: str, chunks: list[tuple[str, str]])
     best_title = ""
     best_score = 0
     for uri, chunk_title in chunks:
-        safe_uri = _sanitize_public_http_url(uri)
+        safe_uri = public_listing_url(uri)
         if not safe_uri:
+            continue
+        host = urlparse(safe_uri).hostname
+        if host != "vertexaisearch.cloud.google.com" and listing_source(safe_uri) is None:
             continue
         chunk_tokens = set(re.findall(r"[a-z0-9]{3,}", normalize_vi(f"{chunk_title} {safe_uri}")))
         overlap = len(title_tokens & chunk_tokens)
@@ -477,19 +454,23 @@ class GeminiWebSearchConnector(BaseConnector):
             brand = str(item.get("brand") or "").strip() or None
 
             raw_url = str(item.get("url") or "").strip()
-            safe_url = _sanitize_public_http_url(raw_url)
-            matched_chunk_title = ""
-            if not safe_url:
+            safe_url = public_listing_url(raw_url)
+            source = listing_source(safe_url) if safe_url else None
+            if source is None:
                 safe_url, matched_chunk_title = _match_grounding_chunk(title, shop_name, grounding_chunks)
-            if not safe_url or safe_url in seen_urls:
+                if safe_url:
+                    source = _infer_source_from_url(safe_url, grounding_title=matched_chunk_title, shop_name=shop_name)
+            if not safe_url or source is None or safe_url in seen_urls:
                 continue
-            seen_urls.add(safe_url)
-
-            source = _infer_source_from_url(safe_url, grounding_title=matched_chunk_title, shop_name=shop_name)
+            if intent.brand and not brand_evidence(intent.brand, brand=brand or "", title=title, shop=shop_name, url=safe_url):
+                continue
+            if not matches_garment_scope(intent.raw_query, title, category):
+                continue
             if intent.include_sources and source not in intent.include_sources:
                 continue
             if intent.exclude_sources and source in intent.exclude_sources:
                 continue
+            seen_urls.add(safe_url)
 
             images: list[str] = []
             safe_img = _sanitize_public_http_url(str(item.get("image_url") or "").strip())

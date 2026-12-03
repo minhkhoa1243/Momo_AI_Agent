@@ -3,7 +3,10 @@
 import { ArrowUp, ImagePlus, Square, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRef, useState, type CSSProperties } from "react";
+import { Button } from "@/components/ui/button";
+import { GlassToolbar } from "@/components/ui/design";
 import { Chip } from "@/components/ui/misc";
+import { clipboardImage } from "@/lib/clipboard-image";
 import { CHAT_IMAGE_MAX_LENGTH } from "@/lib/contracts/chat-image";
 import { CHIPS, type Chip as ChipId } from "@/lib/contracts/product";
 
@@ -72,57 +75,48 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
   const canSend = Boolean(text.trim() || imageData) && !readingImage && !disabled;
 
   return (
-    <div className="relative mx-auto w-full max-w-3xl px-3 pb-4 sm:px-6 sm:pb-5">
-      <div className="scroll-none -mx-1 mb-2.5 flex gap-1.5 overflow-x-auto px-1 py-0.5" role="group" aria-label={tc("label")}>
-        {CHIPS.map((c) => (
-          <Chip key={c} active={chips.includes(c)} onClick={() => onToggleChip(c)} className="h-7 px-3 text-xs">
-            {tc(c)}
-          </Chip>
-        ))}
-      </div>
-      {imageError && <p className="mb-2 px-2 text-sm text-destructive" role="alert">{imageError}</p>}
-      <form
-        className="capsule flex flex-col"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
+    <div className="chat-dock">
+      <GlassToolbar className="chat-dock__surface">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={tc("label")}>
+          {CHIPS.map((c) => (
+            <Chip key={c} active={chips.includes(c)} onClick={() => onToggleChip(c)}>
+              {tc(c)}
+            </Chip>
+          ))}
+        </div>
         {imageData && (
-          <div className="flex items-center gap-3 px-3 pt-3 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 rounded-[var(--radius-md)] bg-muted p-2 text-xs">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={imageData} alt={t("imagePreview")} className="aspect-[3/4] w-11 rounded-lg border border-hairline object-cover" />
+            <img src={imageData} alt={t("imagePreview")} className="size-12 rounded-lg object-cover" />
             <span className="flex-1">{t("imagePreview")}</span>
-            <button
-              type="button"
-              disabled={readingImage}
-              onClick={() => setImageData(undefined)}
-              aria-label={t("removeImage")}
-              className="grid size-7 place-items-center rounded-full transition-colors hover:bg-subtle hover:text-foreground disabled:opacity-40 [&_svg]:size-3.5"
-            >
-              <X />
-            </button>
+            <Button type="button" variant="ghost" size="icon-sm" disabled={readingImage} onClick={() => setImageData(undefined)} aria-label={t("removeImage")}><X /></Button>
           </div>
         )}
-        <div className="flex items-end gap-1 p-2">
+        {imageError && <p className="px-2 text-sm text-destructive" role="alert">{imageError}</p>}
+        <form
+          className="chat-composer flex items-end gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
           <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = "";
             if (file) void attach(file);
           }} />
-          <button
-            type="button"
-            className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-40 [&_svg]:size-[18px]"
-            aria-label={t("attach")}
-            title={t("attach")}
-            disabled={streaming || disabled || readingImage}
-            onClick={() => fileInput.current?.click()}
-          >
-            <ImagePlus strokeWidth={1.6} />
-          </button>
+          <Button type="button" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground" aria-label={t("attach")} title={t("attach")} disabled={streaming || disabled || readingImage} onClick={() => fileInput.current?.click()}>
+            <ImagePlus />
+          </Button>
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(event) => {
+              const file = clipboardImage(event.clipboardData);
+              if (!file || streaming || disabled || readingImage) return;
+              event.preventDefault();
+              void attach(file);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -133,31 +127,21 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
             maxLength={2000}
             placeholder={t("placeholder")}
             aria-label={t("placeholder")}
-            className="max-h-44 min-h-10 flex-1 resize-none bg-transparent px-1.5 py-2.5 text-base leading-relaxed outline-none placeholder:text-muted-foreground sm:text-[15px]"
+            className="max-h-32 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 text-base outline-none placeholder:text-muted-foreground"
             style={{ fieldSizing: "content" } as CSSProperties}
             disabled={disabled}
           />
           {streaming ? (
-            <button
-              type="button"
-              onClick={onStop}
-              aria-label={t("stop")}
-              className="grid size-10 shrink-0 place-items-center rounded-full border border-hairline bg-subtle text-foreground transition-colors hover:border-foreground [&_svg]:size-3.5"
-            >
+            <Button size="icon" type="button" variant="secondary" onClick={onStop} aria-label={t("stop")}>
               <Square className="fill-current" />
-            </button>
+            </Button>
           ) : (
-            <button
-              type="submit"
-              disabled={!canSend}
-              aria-label={t("send")}
-              className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--accent-primary)] text-[var(--bg-surface)] transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-25 [&_svg]:size-[18px]"
-            >
-              <ArrowUp strokeWidth={2} />
-            </button>
+            <Button size="icon" type="submit" disabled={!canSend} aria-label={t("send")}>
+              <ArrowUp />
+            </Button>
           )}
-        </div>
-      </form>
+        </form>
+      </GlassToolbar>
     </div>
   );
 }

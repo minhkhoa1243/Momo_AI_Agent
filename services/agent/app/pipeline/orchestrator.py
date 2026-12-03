@@ -13,12 +13,12 @@ from app.connectors.normalizers import infer_gender, normalize_color, normalize_
 from app.pipeline.agent_runtime import MomoAgentRuntime, classify_turn_mode, is_previous_products_followup
 from app.pipeline.cross_platform_eval import evaluate_cross_platform_offers
 from app.pipeline.image_search import PhotoGarment, identify_photo
-from app.pipeline.intent_parser import IntentParser
+from app.pipeline.intent_parser import IntentParser, apply_profile_defaults
 from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
 from app.pipeline.parallel_search import ParallelSearchEngine, ParallelSearchResult
 from app.pipeline.price_compare import group_and_compare_prices
 from app.pipeline.product_rag import ProductRAG
-from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources
+from app.pipeline.ranking import RankingEngine, build_why_recommended, cover_product_sources, dedupe_ranked_cards
 from app.providers.api_budget import ApiBudgetGovernor
 from app.providers.database import CatalogRepository, normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
@@ -177,6 +177,7 @@ class AgentOrchestrator:
             if fresh_live:
                 self._schedule_background_upsert(fresh_live)
 
+        cards = dedupe_ranked_cards(cards)
         if group_by_product and cards:
             img_embeddings = {p.id: p.image_embedding for p in res.products if p.image_embedding}
             cards, groups = group_and_compare_prices(cards, image_embeddings=img_embeddings or None)
@@ -303,6 +304,7 @@ class AgentOrchestrator:
                     include_sources=req.sources or filters.include_sources,
                     exclude_sources=filters.exclude_sources,
                 )
+                intent = apply_profile_defaults(intent, req.profile)
                 products, relaxed, failed = await self._execute_search_with_relaxation(intent, group_by_product=False)
                 result = (item.matching_products(products), relaxed, failed)
                 if not brand or result[0]:
@@ -1119,9 +1121,9 @@ class AgentOrchestrator:
             if ui_chips:
                 intent.chips = list(dict.fromkeys([*intent.chips, *ui_chips]))
             if req.price_min is not None:
-                intent.price_min = req.price_min
+                intent.price_min = max(req.price_min, intent.price_min or 0)
             if req.price_max is not None:
-                intent.price_max = req.price_max
+                intent.price_max = min(req.price_max, intent.price_max) if intent.price_max is not None else req.price_max
             if req.sources:
                 intent.include_sources = list(req.sources)
             intent.forbid_multipack = True

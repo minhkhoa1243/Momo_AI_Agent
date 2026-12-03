@@ -11,6 +11,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field, model_validator
 
+from app.schemas.chat import UserProfileContext
+from app.schemas.product import SlottedProduct, product_slot
+
 Category = Literal["tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"]
 Gender = Literal["male", "female", "unisex"]
 Occasion = Literal["work", "casual", "date", "party", "sport"]
@@ -31,7 +34,7 @@ class TraceStep(BaseModel):
 
 
 # ---------- Sản phẩm ứng viên (nhận từ pipeline tìm kiếm của B) ----------
-class CandidateProduct(BaseModel):
+class CandidateProduct(SlottedProduct):
     """Tập con của ProductCard của B mà C cần. Adapter b_search.py ánh xạ từ ProductCard sang."""
 
     id: str
@@ -102,15 +105,16 @@ class CandidateQuery(BaseModel):
 
 # ---------- Phối đồ ----------
 class ComposeConstraints(BaseModel):
-    budget: int | None = Field(default=None, description="Ngân sách VNĐ cho phần phải mua thêm")
+    budget: int | None = Field(default=None, ge=0, description="Ngân sách VNĐ cho phần phải mua thêm")
     occasion: Occasion | None = None
     climate: str | None = None
     prefer_wardrobe: bool = False
 
 
 class ComposeRequest(BaseModel):
-    items: list[GarmentItem] = Field(min_length=1)
+    items: list[GarmentItem] = Field(min_length=1, max_length=6)
     constraints: ComposeConstraints = Field(default_factory=ComposeConstraints)
+    user_preferences: UserProfileContext | None = None
     gender: Gender | None = None
     num_combos: int = Field(default=3, ge=1, le=6)
     seed: int | None = Field(default=None, description="Đổi seed = 'Shuffle lại'")
@@ -124,6 +128,15 @@ class ComposeRequest(BaseModel):
         default=False,
         description="Set True from interactive Style Studio Shuffle for sub-second Gemini/archetype planning & DB search",
     )
+
+    @model_validator(mode="after")
+    def validate_slots(self) -> ComposeRequest:
+        slots = [product_slot(item.category, item.product.title if item.product else "") for item in self.items]
+        if len(set(slots)) != len(slots) or len({item.id for item in self.items}) != len(slots):
+            raise ValueError("Only one garment may occupy each outfit slot")
+        if "full_body" in slots and ("top" in slots or "bottom" in slots):
+            raise ValueError("A full-body garment replaces the top and bottom")
+        return self
 
 
 class ComboItem(BaseModel):

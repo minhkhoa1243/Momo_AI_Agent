@@ -4,18 +4,20 @@ import { NextIntlClientProvider } from "next-intl";
 import { ThemeProvider } from "next-themes";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ViewerProvider, useViewer } from "@/hooks/use-viewer";
+import { CartProvider } from "@/hooks/use-cart";
 import { api } from "@/lib/api-client";
 import { guestStore } from "@/lib/guest-store";
 import { MESSAGES, useLocaleSetting } from "@/lib/i18n";
 
 export function Providers({ children }: { children: ReactNode }) {
   const locale = useLocaleSetting();
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem disableTransitionOnChange>
       <NextIntlClientProvider locale={locale} messages={MESSAGES[locale]} timeZone="Asia/Ho_Chi_Minh">
         <ViewerProvider>
           <GuestHistoryMerge />
-          {children}
+          <CartProvider>{children}</CartProvider>
         </ViewerProvider>
       </NextIntlClientProvider>
     </ThemeProvider>

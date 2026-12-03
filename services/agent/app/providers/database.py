@@ -7,7 +7,6 @@ import math
 import re
 import sqlite3
 import time
-import unicodedata
 import uuid
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
@@ -16,16 +15,12 @@ from typing import Any
 
 from app.config import Settings
 from app.schemas.product import MatchType, Product, ProductGroup, ProductSource
+from app.search_constraints import brand_evidence, brand_key, fold_text
 
 logger = logging.getLogger(__name__)
 
 
-def normalize_vi(text: str) -> str:
-    """Fold Vietnamese accents & lower-case for reliable keyword matching."""
-    text = text.replace("đ", "d").replace("Đ", "D")
-    nfkd = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
-
+normalize_vi = fold_text
 
 def _brand_filter_value(value: str) -> str | None:
     return value if re.fullmatch(r"[^%_*\\]{1,100}", value) else None
@@ -380,7 +375,7 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
             )
 
             norm_terms = [normalize_vi(t) for t in query_terms if t and t.strip()]
-            norm_brand = normalize_vi(brand or "")
+            requested_brand = brand or ""
             req_gender = gender.strip().lower() if gender else None
             req_occasions = {c for o in occasions if (c := canonical_occasion(o))} if occasions else set()
             req_climate = climate.strip().lower() if climate else None
@@ -442,15 +437,23 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
                         p_norm = math.sqrt(sum(b * b for b in product_embedding))
                         if q_norm and p_norm:
                             semantic_score = max(0.0, dot / (q_norm * p_norm))
-                exact_brand = bool(norm_brand and normalize_vi(row["brand"] or "") == norm_brand)
-                if not exact_brand and hit_score <= 0 and semantic_score < 0.2 and not category:
+                brand_fit = brand_evidence(
+                    requested_brand,
+                    brand=product.brand or "",
+                    title=product.title,
+                    shop=product.shop_name,
+                    url=product.url,
+                )
+                if requested_brand and not brand_fit:
+                    continue
+                if not brand_fit and hit_score <= 0 and semantic_score < 0.2 and not category:
                     continue
                 if semantic_score > 0:
                     product.semantic_score = round(min(1.0, semantic_score), 4)
                 studio_bonus = 0.35 if (require_studio_ready and attrs.get("cutout_url")) else 0.0
                 scored.append(
                     (
-                        hit_score + semantic_score * 3.0 + studio_bonus + style_bonus + (20 if exact_brand else 0),
+                        hit_score + semantic_score * 3.0 + studio_bonus + style_bonus + 20 * brand_fit,
                         product,
                     )
                 )
@@ -463,10 +466,9 @@ class LocalSQLiteCatalogRepo(CatalogRepository):
     async def find_brand(self, name: str) -> str | None:
         def _query():
             with self._connect() as conn:
-                row = conn.execute(
-                    "SELECT brand FROM products WHERE lower(trim(brand)) = lower(?) LIMIT 1", (name.strip(),)
-                ).fetchone()
-            return row["brand"] if row else None
+                rows = conn.execute("SELECT DISTINCT brand FROM products WHERE brand IS NOT NULL").fetchall()
+            key = brand_key(name)
+            return next((row["brand"] for row in rows if key and brand_key(row["brand"]) == key), None)
 
         return await asyncio.to_thread(_query)
 
@@ -799,7 +801,7 @@ class SupabaseCatalogRepo(CatalogRepository):
         # Group by exact key set so PostgREST never raises PGRST102 (All object keys must match)
         buckets: dict[tuple[str, ...], list[dict[str, Any]]] = {}
         for p in deduped.values():
-            data = p.model_dump(mode="json", exclude={"text_embedding", "image_embedding", "semantic_score"})
+            data = p.model_dump(mode="json", exclude={"text_embedding", "image_embedding", "semantic_score", "slot"})
             if p.text_embedding is not None:
                 data["text_embedding"] = p.text_embedding
             if p.image_embedding is not None:
@@ -888,7 +890,18 @@ class SupabaseCatalogRepo(CatalogRepository):
         def _filter_table(exact_brand: str | None = None):
             q = self._client.table("products").select("*")
             if exact_brand:
-                q = q.ilike("brand", exact_brand)
+                # PostgREST OR grammar only receives Unicode letters/numbers and our wildcards.
+                tokens = re.findall(r"[^\W_]+", exact_brand)
+                folded = brand_key(exact_brand)
+                patterns = {f"%{folded}%"} if folded else set()
+                if tokens:
+                    patterns.add("%" + "%".join(tokens) + "%")
+                if patterns:
+                    q = q.or_(",".join(
+                        f"{field}.ilike.{pattern}"
+                        for field in ("brand", "title", "shop_name", "url")
+                        for pattern in sorted(patterns)
+                    ))
             if category:
                 q = q.eq("category", category)
             if sources:
@@ -1038,7 +1051,7 @@ class SupabaseCatalogRepo(CatalogRepository):
                         p
                         for p in fallback_items
                         if any(
-                            tok in normalize_vi(f"{p.title} {p.brand or ''} {p.category}") for tok in norm_tokens
+                            tok in normalize_vi(f"{p.title} {p.brand or ''} {p.shop_name} {p.url} {p.category}") for tok in norm_tokens
                         )
                     ]
                 elif category and norm_tokens:
@@ -1058,6 +1071,12 @@ class SupabaseCatalogRepo(CatalogRepository):
 
         if exact_items:
             items = list({p.id: p for p in [*exact_items, *items]}.values())
+        if brand:
+            matches = [
+                (brand_evidence(brand, brand=p.brand or "", title=p.title, shop=p.shop_name, url=p.url), p)
+                for p in items
+            ]
+            items = [p for score, p in sorted(matches, key=lambda entry: -entry[0]) if score]
         if exclude_sources:
             excluded = set(exclude_sources)
             items = [p for p in items if p.source not in excluded]

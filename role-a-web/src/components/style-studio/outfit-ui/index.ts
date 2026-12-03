@@ -8,7 +8,7 @@ export { PodiumTurnRing } from "./PodiumTurnRing";
 export { NativeSplatStage } from "./NativeSplatStage";
 export { SharpFullViewModal } from "./SharpFullViewModal";
 export { composeFullOutfitDataUrl } from "./outfitCompositor";
-export type { OutfitItemData, OutfitSlot, OutfitStageProps, OutfitStageTheme, TileTier } from "./types";
+export type { OutfitItemData, OutfitSlot, OutfitStageProps, TileTier } from "./types";
 export type {
   ChatBotTabPort,
   ChatBotTabPortContext,

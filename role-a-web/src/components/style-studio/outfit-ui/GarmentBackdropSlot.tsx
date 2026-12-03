@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ProductInfoPort } from "./ports";
@@ -113,7 +114,7 @@ export function GarmentBackdropSlot({
     viewSide === "back" && displayed.backImage ? displayed.backImage : displayed.image;
 
   const imgStyle = displayed.imageFilter
-    ? { filter: `${displayed.imageFilter} drop-shadow(0 18px 22px rgba(24, 38, 31, 0.24))` }
+    ? { filter: `${displayed.imageFilter}` }
     : undefined;
 
   const normalizeYaw = (deg: number) => {
@@ -156,7 +157,6 @@ export function GarmentBackdropSlot({
         }
       }}
     >
-      <div className="garment-backdrop-shadow" aria-hidden="true" />
 
       <div className="garment-center">
         <button
@@ -170,7 +170,7 @@ export function GarmentBackdropSlot({
             onRotate(-1);
           }}
         >
-          <img src="/blender-icons/arrow-left-3d.png" alt="" aria-hidden="true" />
+          <ChevronLeft size={18} aria-hidden />
         </button>
 
         {/* Invisible calibrated snap-tile: every garment snaps cleanly into aesthetic proportion */}
@@ -362,7 +362,7 @@ export function GarmentBackdropSlot({
             onRotate(1);
           }}
         >
-          <img src="/blender-icons/arrow-right-3d.png" alt="" aria-hidden="true" />
+          <ChevronRight size={18} aria-hidden />
         </button>
 
         <div className={`garment-drawer ${isOpen ? "garment-drawer--open" : ""}`}>

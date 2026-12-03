@@ -65,7 +65,7 @@ function buildEllipticalArrow(
  * on release.
  */
 export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnRingProps) {
-  const dragRef = useRef<{ startX: number; active: boolean } | null>(null);
+  const dragRef = useRef<{ id: number; startX: number; startPos: number; started: boolean; samples: { x: number; time: number }[] } | null>(null);
   const springRafRef = useRef<number | null>(null);
   const dragDxRef = useRef(0);
   const [dragDx, setDragDx] = useState(0);
@@ -99,32 +99,53 @@ export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnR
     }
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current || event.button !== 0) return;
+    const interrupted = springRafRef.current !== null;
     cancelSpring();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { startX: e.clientX - dragDxRef.current, active: true };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      id: event.pointerId, startX: event.clientX, startPos: interrupted ? dragDxRef.current : angle / .9,
+      started: interrupted, samples: [{ x: event.clientX, time: event.timeStamp }],
+    };
     setIsDragging(true);
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current?.active) return;
-    const dx = e.clientX - dragRef.current.startX;
-    dragDxRef.current = dx;
-    setDragDx(dx);
-    // Continuous rotation — user can keep dragging smoothly past ±180° (back side) and beyond
-    onLiveYaw(Math.round(dx * 0.9));
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    const offset = event.clientX - drag.startX;
+    if (!drag.started && Math.abs(offset) < 8) return;
+    drag.started = true;
+    drag.samples.push({ x: event.clientX, time: event.timeStamp });
+    drag.samples = drag.samples.filter((sample) => event.timeStamp - sample.time <= 90);
+    const position = drag.startPos + offset;
+    dragDxRef.current = position;
+    setDragDx(position);
+    onLiveYaw(Math.round(position * .9));
   };
 
-  const handlePointerRelease = () => {
-    if (!dragRef.current?.active) return;
+  const handlePointerRelease = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
     dragRef.current = null;
     setIsDragging(false);
+    if (!drag.started) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      dragDxRef.current = 0;
+      setDragDx(0);
+      onSpringReturn();
+      return;
+    }
 
-    // Damped spring animation returning both the arrow and outfit smoothly back to 0°
     let pos = dragDxRef.current;
-    let vel = 0;
+    const first = drag.samples[0];
+    const last = drag.samples.at(-1);
+    const canCarryVelocity = event.type === "pointerup" && first && last &&
+      last.time > first.time && event.timeStamp - last.time < 60;
+    let vel = canCarryVelocity ? Math.max(-1600, Math.min(1600, (last.x - first.x) * 1000 / (last.time - first.time))) : 0;
     const stiffness = 170;
-    const damping = 18;
+    const damping = 25;
     let lastTime = performance.now();
 
     const step = (now: number) => {
@@ -164,11 +185,27 @@ export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnR
       aria-label="Kéo vòng tròn quanh bục để xoay xem mặt sau outfit, thả ra để tự bật về mặt trước"
       aria-valuemin={-360}
       aria-valuemax={360}
-      aria-valuenow={angle}
+      aria-valuenow={Math.round(angle % 360)}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerRelease}
       onPointerCancel={handlePointerRelease}
+      onLostPointerCapture={handlePointerRelease}
+      onKeyDown={(event) => {
+        if (!["Home", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault();
+        cancelSpring();
+        if (event.key === "Home") {
+          dragDxRef.current = 0;
+          setDragDx(0);
+          onSpringReturn();
+          return;
+        }
+        const next = angle + (event.key === "ArrowLeft" ? -30 : 30);
+        dragDxRef.current = (next % 360) / .9;
+        setDragDx(dragDxRef.current);
+        onLiveYaw(next % 360);
+      }}
     >
       <svg className="podium-turn-svg" viewBox="0 0 760 204" fill="none" aria-hidden="true">
         <ellipse

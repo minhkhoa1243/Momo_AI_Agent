@@ -6,14 +6,16 @@
  * Dùng chung cho "/" và "/c/[id]". Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
  * history.replaceState (không điều hướng) để không cắt stream; ref `knownId` chặn việc nạp lại.
  */
-import { Bug, Plus } from "lucide-react";
+import { ArrowRight, Bug, Menu, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { HistorySidebar } from "@/components/history/sidebar";
 import { SAVED_CHANGED_EVENT, TOGGLE_HISTORY_EVENT } from "@/components/shell/glass-topbar";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { SectionHeading } from "@/components/ui/design";
+import { useCart } from "@/hooks/use-cart";
 import { useAgentChat } from "@/hooks/use-agent-chat";
 import { useAgentHealth } from "@/hooks/use-agent-health";
 import { useViewer } from "@/hooks/use-viewer";
@@ -41,6 +43,8 @@ type ProductsPart = Extract<MessagePart, { type: "products" }>;
 type ActionPart = Extract<MessagePart, { type: "action" }>;
 
 export function ChatApp() {
+  const { failed: cartFailed } = useCart();
+  const tc = useTranslations("cart");
   const t = useTranslations("chat");
   const ta = useTranslations("app");
   const router = useRouter();
@@ -232,15 +236,32 @@ export function ChatApp() {
   const followReply = useRef(true);
   const firstMessage = chat.messages[0]?.id;
   const viewportFirstMessage = useRef(firstMessage);
+  const positionedResult = useRef<string | null>(null);
   const latestMessage = chat.messages.at(-1);
+  const latestResultId = latestMessage?.parts.some((part) => part.type === "products") ? latestMessage.id : null;
   useLayoutEffect(() => {
     if (viewportFirstMessage.current !== firstMessage) {
       viewportFirstMessage.current = firstMessage;
+      positionedResult.current = null;
       followReply.current = true;
     }
     const viewport = messagesViewport.current;
-    if (viewport && followReply.current) viewport.scrollTop = viewport.scrollHeight;
-  }, [firstMessage, latestMessage?.id, latestMessage?.content.length, latestMessage?.parts.length, chat.phase]);
+    if (!viewport || !followReply.current) return;
+    const queries = viewport.querySelectorAll<HTMLElement>("[data-chat-query]");
+    const currentQuery = queries[queries.length - 1];
+    if (latestResultId) {
+      if (positionedResult.current !== latestResultId) {
+        positionedResult.current = latestResultId;
+        currentQuery?.scrollIntoView({ block: "start" });
+      }
+      return;
+    }
+    if (latestMessage?.pending) {
+      currentQuery?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    viewport.scrollTop = viewport.scrollHeight;
+  }, [firstMessage, latestResultId, latestMessage?.id, latestMessage?.pending, latestMessage?.parts.length, chat.phase]);
   const health = useAgentHealth();
   const { load } = chat;
 
@@ -266,7 +287,7 @@ export function ChatApp() {
     };
   }, [isUser, savedVersion]);
 
-  // Nút lịch sử ở thanh trên cùng: desktop → thu/mở ngăn; mobile → mở ngăn kéo
+  // Nút lịch sử (chat-subbar): desktop → thu/mở ngăn; mobile → mở ngăn kéo
   useEffect(() => {
     const toggle = () => {
       if (window.matchMedia("(min-width: 1024px)").matches) setSidebarCollapsed((c) => !c);
@@ -386,7 +407,7 @@ export function ChatApp() {
         method: "POST",
         json: { query: part.query, intent: part.intent, chips: next, limit: Math.max(8, part.items.length) },
       });
-      chat.replaceProducts(target.id, { ...part, items: res.items, priceCompare: res.price_compare ?? part.priceCompare, total: res.total || part.total });
+      chat.replaceProducts(target.id, { ...part, items: res.items, priceCompare: res.price_compare ?? part.priceCompare, total: res.total });
     } catch {
       /* giữ thứ tự cũ */
     } finally {
@@ -406,11 +427,37 @@ export function ChatApp() {
   const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
 
   const activeTitle = historyItems.find((h) => h.id === chat.conversationId)?.title;
-  // Không còn viên trạng thái "ASSISTANT · ONLINE": chỉ báo một dòng khi máy chủ trợ lý không kết nối được
-  const showOffline = health.status === "offline";
+  const agentName = chatTheme?.agentNickname || t("agentLabel");
+  const isReplying = chat.phase === "streaming";
+  const statusDotClass = isReplying
+    ? "bg-success animate-pulse"
+    : health.status === "online"
+      ? "bg-success"
+      : health.status === "offline"
+        ? "bg-destructive"
+        : "bg-warning animate-pulse";
+  const statusLabel = isReplying
+    ? t("assistantPillReplying", { name: agentName })
+    : health.status === "online"
+      ? t("assistantPill", { name: agentName })
+      : health.status === "offline"
+        ? t("assistantPillOffline", { name: agentName })
+        : health.status === "waking"
+          ? t("assistantPillWaking", { name: agentName })
+          : t("assistantPillChecking", { name: agentName });
+  const statusHint =
+    health.status === "online"
+      ? health.latencyMs !== null
+        ? t("statusHintOnline", { ms: health.latencyMs })
+        : t("statusHintOnlineNoMs")
+      : health.status === "offline"
+        ? t("statusHintOffline")
+        : health.status === "waking"
+          ? t("statusHintWaking")
+          : t("statusHintChecking");
 
   return (
-    <div className="flex h-[calc(100dvh-var(--topbar-h))] overflow-hidden" style={themeVars(chatTheme) as CSSProperties}>
+    <div className="chat-workspace flex h-full min-h-0 overflow-hidden" style={themeVars(chatTheme) as CSSProperties}>
       <HistorySidebar
         items={historyItems}
         activeId={chat.conversationId}
@@ -424,16 +471,25 @@ export function ChatApp() {
         onDelete={(id) => void remove(id)}
       />
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Hình nền theme hội thoại (preset khác "Mặc định") */}
-        <div className="pointer-events-none absolute inset-0 opacity-40 transition-[background] duration-700" style={{ background: "var(--chat-wallpaper)" }} aria-hidden />
-        <div className="relative flex h-12 shrink-0 items-center gap-2 px-4 sm:px-6">
-          {activeTitle && <h2 className="min-w-0 truncate font-serif text-[17px] leading-none">{activeTitle}</h2>}
-          {showOffline && (
-            <button type="button" onClick={health.refresh} title={t("statusHintOffline")} className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
-              <span className="size-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />
-              <span className="truncate">{t("statusHintOffline")}</span>
-            </button>
-          )}
+        <div className="chat-subbar relative flex min-h-14 shrink-0 items-center gap-2 px-[var(--gutter)]">
+          <Button variant="outline" size="icon" aria-controls="chat-history" aria-expanded={sidebarOpen}
+            onClick={() => window.dispatchEvent(new Event(TOGGLE_HISTORY_EVENT))} aria-label={ta("history")}>
+            <Menu />
+          </Button>
+          <button
+            type="button"
+            onClick={health.refresh}
+            title={statusHint}
+            aria-label={statusHint}
+            className="surface-pill pressable flex min-h-9 min-w-0 cursor-pointer items-center gap-2 px-3 text-left"
+          >
+            <span className={`size-2 shrink-0 rounded-full transition-colors duration-300 ${statusDotClass}`} aria-hidden />
+            {activeTitle ? (
+              <span className="truncate text-sm font-semibold">{activeTitle}</span>
+            ) : (
+              <span className="eyebrow-label truncate">{statusLabel}</span>
+            )}
+          </button>
           <div className="ml-auto flex items-center gap-1">
             {debug && <Bug className="size-4 text-warning" aria-label={t("debug")} />}
             {chat.messages.length > 0 && (
@@ -463,23 +519,22 @@ export function ChatApp() {
             />
           )}
           {chat.phase === "quota" && (
-            <div className="mx-auto mb-6 w-full max-w-3xl px-4 sm:px-6" role="alert">
-              <div className="rounded-2xl border border-hairline bg-surface p-6 text-sm">
-                <p className="eyebrow-label">{t("quotaEyebrow")}</p>
-                <p className="mt-2 font-serif text-2xl leading-tight">{t("quotaTitle")}</p>
-                <p className="mt-2 text-muted-foreground">
-                  {t("quotaBody", { searches: info?.limits.guestDailySearches ?? 10, outfits: info?.limits.guestDailyOutfits ?? 1 })}
-                </p>
-                <Link href="/login" className={`${buttonVariants({ size: "sm" })} mt-4`}>
-                  {ta("login")}
-                </Link>
-              </div>
+            <div className="surface mx-auto mb-4 max-w-3xl rounded-3xl p-5 text-sm" role="alert">
+              <p className="eyebrow-label text-warning">{t("quotaEyebrow")}</p>
+              <p className="mt-1 text-lg font-semibold">{t("quotaTitle")}</p>
+              <p className="mt-1 text-muted-foreground">
+                {t("quotaBody", { searches: info?.limits.guestDailySearches ?? 10, outfits: info?.limits.guestDailyOutfits ?? 1 })}
+              </p>
+              <Link href="/login" className={`${buttonVariants({ size: "sm" })} mt-3`}>
+                {ta("login")}
+              </Link>
             </div>
           )}
           {debug && <DebugPanel events={chat.events} requestId={chat.requestId} />}
         </main>
         {!isUser && info && chat.messages.length > 0 && <p className="relative px-4 pb-1 text-center text-[11px] text-muted-foreground">{t("guestNotice")}</p>}
-        <Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s, image) => void send(s, image)} onStop={chat.stop} streaming={chat.phase === "streaming"} />
+        {cartFailed && <p role="alert" className="shrink-0 px-4 text-center text-sm text-destructive">{tc("failed")}</p>}
+        <div className="shrink-0"><Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s, image) => void send(s, image)} onStop={chat.stop} streaming={chat.phase === "streaming"} /></div>
       </section>
     </div>
   );
@@ -488,22 +543,18 @@ export function ChatApp() {
 function EmptyState({ suggestions, onPick }: { suggestions: string[]; onPick: (s: string) => void }) {
   const t = useTranslations("chat");
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col items-center justify-center gap-9 px-5 pb-10 pt-[6vh]">
-      <header className="animate-glass-rise flex max-w-2xl flex-col items-center gap-4 text-center">
-        <h1 className="font-serif text-4xl leading-[1.05] tracking-tight text-balance md:text-5xl">{t("emptyTitle")}</h1>
-        <p className="max-w-lg text-[15px] leading-relaxed text-muted-foreground text-pretty">{t("emptySubtitle")}</p>
-      </header>
-      {/* Gợi ý: viên thuốc trắng viền hairline, đậm viền khi rê chuột */}
-      <ul className="flex w-full max-w-2xl flex-wrap justify-center gap-2.5" aria-label={t("suggestionsLabel")}>
-        {suggestions.map((s, i) => (
-          <li key={s} className="animate-glass-rise min-w-0 max-w-full" style={{ animationDelay: `${80 + i * 50}ms` }}>
+    <div className="chat-empty mx-auto flex w-full max-w-2xl flex-col">
+      <SectionHeading title={t("emptyTitle")} subtitle={t("emptySubtitle")} />
+      <ul className="chat-prompts mx-auto grid w-full gap-2" aria-label={t("suggestionsLabel")}>
+        {suggestions.map((s) => (
+          <li key={s}>
             <button
               type="button"
               onClick={() => onPick(s)}
-              title={s}
-              className="editorial-pill max-w-full px-4 py-2 text-left text-[13.5px] leading-snug sm:max-w-[22rem] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="group surface-pill pressable flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-sm leading-normal"
             >
-              <span className="truncate">{s}</span>
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" aria-hidden />
+              <span className="min-w-0 flex-1">{s}</span>
             </button>
           </li>
         ))}
@@ -514,7 +565,7 @@ function EmptyState({ suggestions, onPick }: { suggestions: string[]; onPick: (s
 
 function DebugPanel({ events, requestId }: { events: { at: number; event: { type: string } }[]; requestId: string | null }) {
   return (
-    <details open className="mx-auto mb-4 max-w-3xl rounded-2xl border border-dashed border-hairline bg-surface p-3 font-mono text-xs">
+    <details open className="surface mx-auto mb-4 max-w-3xl rounded-2xl border-dashed p-3 font-mono text-xs">
       <summary className="cursor-pointer">
         debug · request {requestId ?? "-"} · {events.length} events
       </summary>

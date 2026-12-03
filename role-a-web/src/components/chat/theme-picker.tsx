@@ -16,13 +16,13 @@ export function ThemePicker({ value, onChange }: { value: ThemeSetting | null; o
 
   return (
     <div className="relative">
-      <Button variant="ghost" size="icon-sm" onClick={() => setOpen((o) => !o)} aria-label={t("chatTheme")} aria-expanded={open}>
+      <Button variant="outline" size="icon" onClick={() => setOpen((o) => !o)} aria-label={t("chatTheme")} aria-expanded={open}>
         <Palette />
       </Button>
       {open && (
-        <div className="glass-strong animate-glass-rise absolute right-0 top-10 z-50 w-80 rounded-3xl p-4">
+        <div className="surface-strong animate-surface-rise absolute right-0 top-10 z-50 w-[min(20rem,calc(100vw-1.5rem))] rounded-[var(--radius-lg)] p-4">
           <p className="eyebrow-label mb-3">{t("chatTheme")}</p>
-          <div className="grid grid-cols-6 gap-2">
+          <div className="grid grid-cols-5 justify-items-center gap-2 sm:grid-cols-6">
             {PRESETS.map((p) => (
               <button
                 key={p.id}
@@ -31,8 +31,8 @@ export function ThemePicker({ value, onChange }: { value: ThemeSetting | null; o
                 aria-label={p.name[locale]}
                 aria-pressed={current.preset === p.id}
                 onClick={() => onChange({ ...current, preset: p.id })}
-                className={cn("size-10 rounded-full border-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_10px_-4px_rgba(0,0,0,0.3)] transition-transform hover:scale-105", current.preset === p.id ? "border-ring" : "border-white/60")}
-                style={{ background: `linear-gradient(135deg, ${p.from}, ${p.to})` }}
+                className={cn("size-10 rounded-full border-2 pressable", current.preset === p.id ? "border-ring" : "border-border")}
+                style={{ background: p.from }}
               />
             ))}
             <label className={cn("relative size-10 cursor-pointer rounded-full border-2", current.preset === "custom" ? "border-ring" : "border-border")} title={t("custom")}>
@@ -43,7 +43,7 @@ export function ThemePicker({ value, onChange }: { value: ThemeSetting | null; o
                 onChange={(e) => onChange({ ...current, preset: "custom", bubble: e.target.value })}
                 className="absolute inset-0 size-full cursor-pointer opacity-0"
               />
-              <span className="block size-full rounded-full" style={{ background: current.bubble ?? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" }} />
+              <span className="block size-full rounded-full" style={{ background: current.bubble ?? "#2563eb" }} />
             </label>
           </div>
           <label className="mt-3 block text-xs text-muted-foreground">

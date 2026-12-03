@@ -16,9 +16,9 @@ from app.connectors.normalizers import (
     infer_material,
     infer_style,
 )
-from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
+from app.search_constraints import brand_key, parse_vnd_price
 
 logger = logging.getLogger(__name__)
 
@@ -91,17 +91,8 @@ STANDARD_SIZES = {"XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL", "FREESIZE"}
 
 
 def parse_shopify_or_haravan_price(raw_price: Any) -> int:
-    """Normalize price string/number like '390000', '390000.00', or '390,000' into VND integer."""
-    if raw_price is None:
-        return 0
-    if isinstance(raw_price, (int, float)):
-        return int(round(raw_price))
-    cleaned = str(raw_price).strip().replace(",", "")
-    try:
-        return int(round(float(cleaned)))
-    except ValueError:
-        digits = "".join(ch for ch in cleaned if ch.isdigit())
-        return int(digits) if digits else 0
+    """Normalize the VND prices emitted by the local storefront APIs."""
+    return parse_vnd_price(raw_price)
 
 
 class ShopifyHaravanConnector(BaseConnector):
@@ -114,7 +105,7 @@ class ShopifyHaravanConnector(BaseConnector):
         self, brands: list[LocalBrandConfig] | None = None, timeout_seconds: float = 8.0, enabled_live: bool = False
     ):
         self._brands = brands or DEFAULT_VN_LOCAL_BRANDS
-        self._by_name = {normalize_vi(brand.brand_name): brand for brand in self._brands}
+        self._by_name = {brand_key(brand.brand_name): brand for brand in self._brands}
         self._timeout = timeout_seconds
         self._enabled_live = enabled_live
 
@@ -129,7 +120,7 @@ class ShopifyHaravanConnector(BaseConnector):
             intent.include_sources and self.source not in intent.include_sources
         ):
             return []
-        storefront = self._by_name.get(normalize_vi(intent.brand))
+        storefront = self._by_name.get(brand_key(intent.brand))
         if not storefront:
             return []
         products = await self.sync_brand(storefront, limit=100, in_stock_only=True)

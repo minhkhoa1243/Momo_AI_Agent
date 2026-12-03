@@ -1,53 +1,35 @@
-/*
- * CSS cho phần web A cắm vào Style Studio qua Extension Ports (ProductInfo, ChatBot).
- * Đồng bộ 100% với ngôn ngữ Apple Liquid Glass của MoMo Style Studio (style-studio.css) và biến theme theo style:
- *   --ink (chữ chính), --muted (chữ phụ), --coral (màu nhấn theo từng OutfitStageTheme).
- * Bọc dưới .momo-style-studio như style-studio.css.
- */
-
-/* ---------- ProductInfoPort: giá + link mua trên thanh xoay Liquid Glass khi hover ---------- */
 .momo-style-studio .studio-buy-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 22px;
   padding: 0 3px 0 9px;
-  border-radius: 999px;
-  font-family: 'DM Mono', monospace;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
   font-size: 9.5px;
   font-weight: 500;
   letter-spacing: 0.03em;
   white-space: nowrap;
   color: var(--ink);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(242, 246, 242, 0.48) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.84);
-  backdrop-filter: blur(18px) saturate(175%);
-  -webkit-backdrop-filter: blur(18px) saturate(175%);
-  box-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
-    inset 0 -1px 1px rgba(31, 52, 44, 0.06),
-    0 6px 14px -4px rgba(20, 34, 28, 0.18);
+  background: var(--card);
+  border: 1px solid var(--hairline);
   text-decoration: none;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .momo-style-studio a.studio-buy-badge:hover {
   transform: translateY(-1px);
-  box-shadow:
-    inset 0 1px 0 #ffffff,
-    0 10px 20px -6px rgba(20, 34, 28, 0.24);
 }
 .momo-style-studio .studio-buy-badge strong {
   display: inline-flex;
   align-items: center;
   height: 16px;
   padding: 0 7px;
-  border-radius: 999px;
-  color: #fffef9;
-  background: var(--coral);
+  border-radius: var(--radius-pill);
+  color: var(--primary-foreground);
+  background: var(--primary);
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
 }
 .momo-style-studio .studio-buy-badge--demo {
   padding-right: 9px;
@@ -59,39 +41,26 @@
   text-transform: uppercase;
   font-size: 8.5px;
 }
-
-/* ---------- ChatBotTabPort: Apple Liquid Glass floating surfaces ---------- */
 .momo-style-studio .studio-assistant {
   width: min(330px, calc(100vw - 32px));
-  max-height: min(68dvh, 540px);
+  max-height: min(44dvh, 390px);
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 14px 15px;
-  border-radius: 22px;
+  border-radius: 10px;
   color: var(--ink);
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.64) 0%,
-    rgba(246, 248, 244, 0.42) 55%,
-    rgba(236, 241, 237, 0.52) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  box-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
-    inset 0 -1px 1px rgba(31, 52, 44, 0.07),
-    0 22px 48px -16px rgba(20, 34, 28, 0.28),
-    0 3px 8px rgba(20, 34, 28, 0.06);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  overflow: auto;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   font-size: 12.5px;
 }
 .momo-style-studio .studio-assistant > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-family: 'DM Mono', monospace;
+  font-family: inherit;
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.12em;
@@ -102,9 +71,8 @@
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(236, 241, 237, 0.44) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 2px 6px rgba(20, 34, 28, 0.1);
+  border: 1px solid var(--hairline);
+  background: var(--card);
   color: var(--ink);
   cursor: pointer;
   font-size: 14px;
@@ -115,7 +83,7 @@
 }
 .momo-style-studio .studio-assistant > header button:hover {
   transform: scale(1.06);
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--card);
 }
 .momo-style-studio .studio-assistant__note {
   margin: 0;
@@ -123,7 +91,7 @@
   color: var(--ink);
 }
 .momo-style-studio .studio-assistant__note.is-error {
-  color: #b84935;
+  color: var(--destructive);
 }
 
 .momo-style-studio .studio-assistant__references {
@@ -165,19 +133,18 @@
 .momo-style-studio .studio-assistant__login {
   margin-left: 8px;
   font-weight: 700;
-  color: var(--coral);
+  color: var(--primary);
   text-decoration: none;
 }
 .momo-style-studio .studio-assistant__list {
   padding: 7px 10px;
   border-radius: 14px;
-  background: rgba(31, 52, 44, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.58);
-  box-shadow: inset 0 1px 2px rgba(20, 34, 28, 0.06);
+  background: color-mix(in srgb, var(--foreground) 045%, transparent);
+  border: 1px solid var(--hairline);
 }
 .momo-style-studio .studio-assistant__list summary {
   cursor: pointer;
-  font-family: 'DM Mono', monospace;
+  font-family: inherit;
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -206,7 +173,7 @@
 .momo-style-studio .studio-assistant__list li > button {
   border: 0;
   background: none;
-  color: var(--coral);
+  color: var(--primary);
   cursor: pointer;
   padding: 0;
   font-size: 12px;
@@ -216,15 +183,15 @@
   transform: scale(1.18);
 }
 .momo-style-studio .studio-assistant__list a {
-  font-family: 'DM Mono', monospace;
+  font-family: inherit;
   font-size: 10px;
   font-weight: 500;
-  color: var(--coral);
+  color: var(--primary);
   white-space: nowrap;
   text-decoration: none;
 }
 .momo-style-studio .studio-assistant__list em {
-  font-family: 'DM Mono', monospace;
+  font-family: inherit;
   font-style: normal;
   font-size: 10px;
   opacity: 0.6;
@@ -238,31 +205,25 @@
 .momo-style-studio .studio-assistant__chips button {
   height: 25px;
   padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.76);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(240, 244, 239, 0.38) 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 3px 8px -3px rgba(20, 34, 28, 0.14);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--card);
   color: var(--ink);
-  font-family: 'DM Mono', monospace;
+  font-family: inherit;
   font-size: 10px;
   font-weight: 500;
   letter-spacing: 0.03em;
   cursor: pointer;
-  transition: transform 150ms ease, background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: transform 150ms ease, background 150ms ease, color 150ms ease;
 }
 .momo-style-studio .studio-assistant__chips button:hover:not(:disabled) {
   transform: translateY(-1px);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(246, 248, 245, 0.64) 100%);
+  background: var(--card);
 }
 .momo-style-studio .studio-assistant__chips button.is-on {
-  border-color: rgba(255, 255, 255, 0.36);
-  background: var(--coral);
-  color: #fffef9;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 6px 14px -4px rgba(20, 34, 28, 0.24);
+  border-color: var(--hairline);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 .momo-style-studio .studio-assistant__form {
   display: flex;
@@ -273,40 +234,35 @@
   min-width: 0;
   height: 36px;
   padding: 0 13px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  background: rgba(255, 255, 255, 0.68);
-  box-shadow:
-    inset 0 1px 3px rgba(20, 34, 28, 0.08),
-    0 1px 0 rgba(255, 255, 255, 0.85);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--card);
   color: var(--ink);
   font: inherit;
   font-size: 12.5px;
   outline: none;
-  transition: box-shadow 160ms ease, background 160ms ease;
+  transition: background 160ms ease;
 }
 .momo-style-studio .studio-assistant__form input:focus-visible {
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 0 1.5px var(--coral), inset 0 1px 2px rgba(20, 34, 28, 0.06);
+  background: var(--card);
 }
 .momo-style-studio .studio-assistant__form button,
 .momo-style-studio .studio-assistant__actions button {
   height: 36px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  font-family: 'DM Mono', monospace;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  font-family: inherit;
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: transform 160ms ease, opacity 160ms ease, box-shadow 160ms ease;
+  transition: transform 160ms ease, opacity 160ms ease;
 }
 .momo-style-studio .studio-assistant__form button {
   width: 36px;
-  color: #fffef9;
-  background: var(--ink);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 6px 14px -4px rgba(20, 34, 28, 0.28);
+  color: var(--primary-foreground);
+  background: var(--primary);
 }
 .momo-style-studio .studio-assistant__actions {
   display: grid;
@@ -314,15 +270,13 @@
   gap: 6px;
 }
 .momo-style-studio .studio-assistant__actions button:first-child {
-  color: #fffef9;
-  background: var(--coral);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 8px 18px -6px rgba(20, 34, 28, 0.26);
+  color: var(--primary-foreground);
+  background: var(--primary);
 }
 .momo-style-studio .studio-assistant__actions button:last-child {
   color: var(--ink);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(242, 246, 242, 0.46) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 4px 12px -4px rgba(20, 34, 28, 0.16);
+  background: var(--card);
+  border: 1px solid var(--hairline);
 }
 .momo-style-studio .studio-assistant__actions button:hover:not(:disabled),
 .momo-style-studio .studio-assistant__form button:hover:not(:disabled) {
@@ -332,81 +286,6 @@
   opacity: 0.5;
   cursor: default;
 }
-
-/* Liquid Glass collapsed assistant pill (matches .base-turntable__controls) */
-.momo-style-studio .studio-assistant-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 15px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.64) 0%,
-    rgba(246, 248, 244, 0.4) 55%,
-    rgba(236, 241, 237, 0.48) 100%
-  );
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  color: var(--ink);
-  font-family: 'DM Mono', monospace;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  box-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.95),
-    inset 0 -1px 1px rgba(31, 52, 44, 0.07),
-    0 14px 32px -12px rgba(20, 34, 28, 0.26);
-  cursor: pointer;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
-}
-.momo-style-studio .studio-assistant-pill:hover {
-  transform: translateY(-1px);
-  box-shadow:
-    inset 0 1px 0 #ffffff,
-    0 18px 36px -12px rgba(20, 34, 28, 0.32);
-}
-.momo-style-studio .studio-assistant-pill span {
-  font-weight: 500;
-  opacity: 0.72;
-}
-
-@media (max-width: 720px) {
-  .momo-style-studio .studio-assistant-pill {
-    height: 36px;
-    padding: 0 12px;
-    gap: 6px;
-    font-size: 9.5px;
-    letter-spacing: 0.04em;
-  }
-  .momo-style-studio .studio-assistant {
-    width: min(340px, calc(100vw - 24px));
-    max-height: min(60dvh, 440px);
-    padding: 12px 13px;
-  }
-}
-
-/* ---------- Vỏ chung (thanh tab cố định + nền boutique ở layout gốc) ----------
- * Studio không còn topbar riêng: nằm dưới thanh tab chung, nền trong suốt để thấy nền boutique dùng chung
- * (cùng ảnh store-backdrop-3d) → chuyển tab Chat ↔ Studio là chuyển "khu" trong cùng một cửa hàng. */
-.momo-style-studio {
-  background: transparent;
-  height: auto;
-}
-.momo-style-studio .app-shell {
-  height: calc(100dvh - var(--topbar-h));
-}
-.momo-style-studio .store-backdrop {
-  animation: studio-backdrop-in 700ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-@keyframes studio-backdrop-in {
-  from {
-    opacity: 0;
-  }
-}
 .momo-style-studio .studio-cutout-status {
   position: fixed;
   z-index: 12;
@@ -414,7 +293,7 @@
   inset-block-end: calc(4.5rem + env(safe-area-inset-bottom, 0px));
   max-width: min(20rem, calc(100vw - 2rem));
   padding: 0.5rem 0.75rem;
-  color: var(--ink, var(--room-ink));
+  color: var(--foreground);
   background: var(--surface, var(--background));
   border-radius: 0.75rem;
   font-size: 0.75rem;

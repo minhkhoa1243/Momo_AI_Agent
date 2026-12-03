@@ -14,9 +14,8 @@ interface Props {
   items: HistoryItem[];
   activeId: string | null;
   guest: boolean;
-  /** Ngăn kéo trên mobile đang mở */
-  open: boolean;
-  /** Desktop: thu gọn ngăn lịch sử (nút ở thanh trên cùng) */
+  open?: boolean;
+  /** Desktop: thu gọn ngăn lịch sử (ẩn khỏi bố cục). */
   collapsed?: boolean;
   onClose: () => void;
   onNew: () => void;
@@ -42,14 +41,11 @@ export function HistorySidebar({ items, activeId, guest, open, collapsed = false
 
   return (
     <>
-      {open && <div className="fixed inset-0 top-[var(--topbar-h)] z-30 bg-black/25 lg:hidden" onClick={onClose} aria-hidden />}
-      <aside
+      {open && <div className="absolute inset-0 z-30 bg-[var(--scrim)] lg:hidden" onClick={onClose} aria-hidden />}
+      <aside id="chat-history"
         className={cn(
-          "fixed bottom-0 left-0 top-[var(--topbar-h)] z-40 flex w-72 shrink-0 flex-col overflow-hidden border-r border-hairline bg-subtle",
-          "transition-[transform,width,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          "lg:static lg:z-auto lg:translate-x-0",
-          open ? "translate-x-0" : "-translate-x-full",
-          collapsed && "lg:w-0 lg:border-transparent",
+          "chat-history absolute inset-y-0 left-0 z-40 w-64 max-w-[85vw] shrink-0 flex-col border-r border-border bg-sidebar lg:static lg:z-auto",
+          open === true ? "flex" : open === false ? "hidden" : "hidden lg:flex",
         )}
         aria-label={ta("history")}
         aria-hidden={collapsed && !open ? true : undefined}

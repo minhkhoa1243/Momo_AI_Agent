@@ -4,6 +4,7 @@ import re
 
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
+from app.search_constraints import mentions_brand
 
 _CATEGORY_VI_QUERY: dict[str, str] = {
     "outerwear": "áo khoác",
@@ -53,7 +54,7 @@ def build_live_product_query(intent: ParsedIntent, *, keyword_limit: int = 1) ->
     def includes(value: str) -> bool:
         return f" {normalize_vi(value)} " in f" {normalize_vi(' '.join(parts))} "
 
-    if intent.brand and not includes(intent.brand):
+    if intent.brand and not mentions_brand(" ".join(parts), intent.brand):
         parts.append(intent.brand)
     gender = {"male": "nam", "female": "nữ"}.get(intent.gender or "")
     if gender and not includes(gender):
