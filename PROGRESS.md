@@ -32,6 +32,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · Codex · Sửa vòng lặp tách nền và preview Studio
+- **Đã làm** Giữ nguyên mã sản phẩm và ảnh nguồn khi tách nền thất bại. Áp dụng kết quả theo ảnh nguồn và bỏ qua các lần không làm đổi ảnh hoặc cách hiển thị.
+- **File** role-a-web/src/components/style-studio/style-studio-view.tsx, role-a-web/src/lib/style-studio/layers.ts và role-a-web/tests/studio.test.ts.
+- **Test** 112 Vitest và TypeScript đạt. Đặt áo FNOS từ giỏ lên Studio, mở Chat, quay lại Studio rồi mở Saved thành công bằng thanh điều hướng trên preview 3012. Không ghi nhận lỗi update depth mới trong lượt thử bản cuối.
+- **Ghi chú** Preview 3012 chạy từ checkout hiện tại, dựa trên b08c3b9. Đã đối chiếu với main và chạy lại 112 Vitest cùng TypeScript trước khi phát hành.
+
 ### 2026-12-03 · Codex · Sửa chuyển món, bảng màu Chat và thử đồ
 - **Đã làm** Thay đúng vị trí áo, quần hoặc giày khi chuyển từ Chat. Lưu bảng màu trong trình duyệt. Đổi thanh công cụ Studio và thêm ảnh thử đồ Gemini từ các ảnh trang phục của bộ hiện tại.
 - **File** `role-a-web/src/components/{chat,style-studio}/`, `role-a-web/src/lib/{theme,style-studio}/`, `services/agent/app/outfit/studio_generation.py`, `contracts/openapi.yaml`.

@@ -4,7 +4,7 @@
  *   nón 10 → kính/dây chuyền 20 → áo 30 → túi 40 (rail trái) → quần 50 → giày 60.
  */
 import type { OutfitItemData, OutfitSlot, TileTier } from "@/components/style-studio/outfit-ui";
-import type { CandidateProduct, Combo, ComboItem, StylingTheme } from "@/lib/contracts/outfit";
+import type { CandidateProduct, Combo, ComboItem, ProductCutoutResponse, StylingTheme } from "@/lib/contracts/outfit";
 import { buyUrl, productSlot, type Category, type ProductCard } from "@/lib/contracts/product";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsByKind, getItemsBySubkind, resolveItemImage, type GarmentItem, type ItemSubkind } from "./outfit-catalog";
 
@@ -65,6 +65,31 @@ export const CURRENT_CUTOUT_MARKER = "/product-cutouts/v4-";
 
 export function isCurrentCutoutUrl(url: string | null | undefined): boolean {
   return typeof url === "string" && url.includes(CURRENT_CUTOUT_MARKER);
+}
+
+/** Keep the same state reference when a cached response changes nothing. */
+export function applySlotCutouts(
+  slots: OutfitSlot[],
+  resultFor: (slot: OutfitSlot) => ProductCutoutResponse | undefined,
+): OutfitSlot[] {
+  let changed = false;
+  const next = slots.map((slot) => {
+    const result = resultFor(slot);
+    if (!result?.image_url) return slot;
+    const renderAsPair = result.render_as_pair ?? slot.item.renderAsPair;
+    if (result.image_url === slot.item.image && renderAsPair === slot.item.renderAsPair) return slot;
+    changed = true;
+    return {
+      ...slot,
+      item: {
+        ...slot.item,
+        originalImage: slot.item.originalImage || slot.item.image,
+        image: result.image_url,
+        renderAsPair,
+      },
+    };
+  });
+  return changed ? next : slots;
 }
 
 function foldStudioText(text: string): string {

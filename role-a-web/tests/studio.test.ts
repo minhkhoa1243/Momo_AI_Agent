@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, chatSeedSlot, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, scopedStudioSuggestions, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot, upsertSlot } from "@/lib/style-studio/layers";
+import { applySlotCutouts, buildDemoSlots, chatSeedSlot, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, scopedStudioSuggestions, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot, upsertSlot } from "@/lib/style-studio/layers";
 import { resolveOutfitEndpoint, type Combo } from "@/lib/contracts/outfit";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { toSavedItem } from "@/lib/contracts/cart";
@@ -40,6 +40,30 @@ describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
 });
 
 describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () => {
+  it("keeps the same state for failed and identical cached cutouts", () => {
+    const slots = buildDemoSlots(0);
+    expect(applySlotCutouts(slots, () => ({ image_url: null }))).toBe(slots);
+    expect(applySlotCutouts(slots, (slot) => ({ image_url: slot.item.image }))).toBe(slots);
+  });
+
+  it("applies an actual cutout once and keeps the original image as the source", () => {
+    const slots = buildDemoSlots(0);
+    const [top] = slots;
+    const cutout = { image_url: "https://shop.example/product-cutouts/v4-top.png", render_as_pair: false };
+    const resultFor = (slot: typeof top) => slot.slotId === top.slotId ? cutout : undefined;
+    const updated = applySlotCutouts(slots, resultFor);
+    expect(updated).not.toBe(slots);
+    expect(updated[0].item).toMatchObject({
+      id: top.item.id,
+      image: cutout.image_url,
+      originalImage: top.item.image,
+      renderAsPair: false,
+    });
+    expect(updated[1]).toBe(slots[1]);
+    expect(applySlotCutouts(updated, resultFor)).toBe(updated);
+    expect(applySlotCutouts(updated, () => ({ image_url: null }))).toBe(updated);
+  });
+
   it("binds the generated theme and exact canvas total, including locked prices", () => {
     const combo: Combo = {
       id: "sport", total_price: 730000, outfit_total: 1_010_000, within_budget: false, reason: "Sport",

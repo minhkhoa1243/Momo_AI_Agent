@@ -41,7 +41,7 @@ import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
-  buildDemoSlots, catalogToUi, chatSeedSlot, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
+  applySlotCutouts, buildDemoSlots, catalogToUi, chatSeedSlot, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
   isStudioGarment, isUsableProductImage, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToCategory, slotToComboItem,
   scopedStudioSuggestions, studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
 } from "@/lib/style-studio/layers";
@@ -66,6 +66,23 @@ const OCCASION_SEARCH_HINT: Record<Occasion, string> = {
 const STYLE_OCCASION: Record<string, Occasion> = { weekend: "casual", "minimal-office": "work", "smart-casual": "date", monochrome: "party", "street-denim": "sport" };
 
 const noop = () => () => {};
+
+const cutoutKeyForSlot = (entry: OutfitSlot): {
+  url: string;
+  cat: string;
+  candidateUrls: string[];
+  productId: string | null;
+  cacheKey: string;
+} => {
+  const url = entry.item.originalImage || entry.item.image;
+  const sub = subkindOf(entry.item);
+  const cat = SUBKIND_TO_CATEGORY[sub];
+  const extra = entry.item.productMeta?.extra as { source?: string; candidateUrls?: string[] } | undefined;
+  const candidateUrls = Array.isArray(extra?.candidateUrls) ? extra.candidateUrls : [];
+  const productId = extra?.source && extra.source !== "demo" ? entry.item.id : null;
+  const cacheKey = `${cat}|${url}|${candidateUrls.slice(0, 3).join(",")}`;
+  return { url, cat, candidateUrls, productId, cacheKey };
+};
 
 export function StyleStudioView() {
   // Đọc sessionStorage (món từ chat) → chỉ render sau khi mount để HTML server/client không lệch
@@ -196,76 +213,13 @@ function Studio({ params }: { params: UrlParams }) {
   const fail = (e: unknown) =>
     setNote({ kind: "error", text: e instanceof Error ? e.message : String(e), login: e instanceof ApiCallError && (e.status === 401 || e.status === 429) && !user });
 
-  const cutoutKeyForSlot = (entry: OutfitSlot): {
-    url: string;
-    cat: string;
-    candidateUrls: string[];
-    productId: string | null;
-    cacheKey: string;
-  } => {
-    const url = entry.item.image;
-    const sub = subkindOf(entry.item);
-    const cat = SUBKIND_TO_CATEGORY[sub];
-    const extra = entry.item.productMeta?.extra as { source?: string; candidateUrls?: string[] } | undefined;
-    const candidateUrls = Array.isArray(extra?.candidateUrls) ? extra.candidateUrls : [];
-    const productId = extra?.source && extra.source !== "demo" ? entry.item.id : null;
-    const cacheKey = `${cat}|${url}|${candidateUrls.slice(0, 3).join(",")}`;
-    return { url, cat, candidateUrls, productId, cacheKey };
-  };
-
   const applyCachedCutoutsToSlots = useCallback((inputSlots: OutfitSlot[]): OutfitSlot[] =>
-    inputSlots.map((slot) => {
+    applySlotCutouts(inputSlots, (slot) => {
       if (!isUsableProductImage(slot.item.image) || !/^https?:\/\//i.test(slot.item.image) || isCurrentCutoutUrl(slot.item.image)) {
-        return slot;
+        return;
       }
-      const { cacheKey } = cutoutKeyForSlot(slot);
-      const cached = cutoutCacheRef.current.get(cacheKey);
-      if (cached?.image_url) {
-        return {
-          ...slot,
-          item: {
-            ...slot.item,
-            image: cached.image_url,
-            renderAsPair: typeof cached.render_as_pair === "boolean" ? cached.render_as_pair : slot.item.renderAsPair,
-          },
-        };
-      }
-      return slot;
+      return cutoutCacheRef.current.get(cutoutKeyForSlot(slot).cacheKey);
     }), []);
-
-  const findCleanReplacement = useCallback((slotId: string, sub: ItemSubkind, excludeId: string): OutfitSlot | null => {
-    // 1. Try clean items from prefetched combo decks
-    for (const deck of comboDeckRef.current.values()) {
-      for (const opt of deck) {
-        const cand = opt.slots.find((s) => s.slotId === slotId);
-        if (!cand || cand.item.id === excludeId || rejectedProductIdsRef.current.has(cand.item.id)) continue;
-        const { cacheKey } = cutoutKeyForSlot(cand);
-        const cached = cutoutCacheRef.current.get(cacheKey);
-        if (cached && !cached.image_url) continue;
-        return cached?.image_url
-          ? {
-              ...cand,
-              item: {
-                ...cand.item,
-                image: cached.image_url,
-                renderAsPair: typeof cached.render_as_pair === "boolean" ? cached.render_as_pair : cand.item.renderAsPair,
-              },
-            }
-          : cand;
-      }
-    }
-    // 2. Try cached real pool items for this subkind across cached pools
-    for (const [k, pool] of Object.entries(realPoolRef.current)) {
-      if (!k.endsWith(`|${sub}`)) continue;
-      for (const item of pool) {
-        if (item.id === excludeId || rejectedProductIdsRef.current.has(item.id)) continue;
-        return toSlot(item, sub);
-      }
-    }
-    // 3. Final safety net: clean transparent catalog cutout (never leave an ugly un-cut lifestyle room photo!)
-    const demoPool = getItemsBySubkind(FALLBACK_CATALOG, sub).map(catalogToUi);
-    return demoPool[0] ? toSlot(demoPool[0], sub) : null;
-  }, []);
 
   const prewarmSlotItems = useCallback((items: OutfitItemData[], sub: ItemSubkind) => {
     const batchEntries: Array<{
@@ -395,7 +349,7 @@ function Studio({ params }: { params: UrlParams }) {
       });
   }, []);
 
-  // Tách nền theo lô. Giữ nguyên sản phẩm đã được bộ lọc Styling Assistant xác nhận.
+  // Tách nền theo lô. Kết quả ảnh không thay đổi sản phẩm đang phối.
   useEffect(() => {
     const slotEntries = slots.filter((s) => {
       const url = s.item.image;
@@ -412,18 +366,25 @@ function Studio({ params }: { params: UrlParams }) {
       productId: string | null;
       cacheKey: string;
     }> = [];
-    const immediateHits = new Map<string, ProductCutoutResponse>();
-    const immediateRejected: OutfitSlot[] = [];
+    const cachedResults = new Map<string, ProductCutoutResponse>();
+    const pickedEntry = slotEntries.find(({ item }) => item.id === pickedProduct?.id && item.image === pickedImage);
+    const pickedKey = pickedEntry ? cutoutKeyForSlot(pickedEntry).cacheKey : undefined;
+
+    function applyResults(results: ReadonlyMap<string, ProductCutoutResponse>) {
+      if (!alive || results.size === 0) return;
+      const pickedResult = pickedKey ? results.get(pickedKey) : undefined;
+      if (pickedResult) setCutoutState(pickedResult.image_url ? null : "unavailable");
+      const resultFor = (slot: OutfitSlot) => results.get(cutoutKeyForSlot(slot).cacheKey);
+      if (applySlotCutouts(slots, resultFor) !== slots) {
+        setSlots((current) => applySlotCutouts(current, resultFor));
+      }
+    }
 
     for (const entry of slotEntries) {
       const meta = cutoutKeyForSlot(entry);
-      if (cutoutCacheRef.current.has(meta.cacheKey)) {
-        const cached = cutoutCacheRef.current.get(meta.cacheKey)!;
-        if (cached.image_url) {
-          immediateHits.set(meta.url, cached);
-        } else if (!entry.preserveProductOnCutoutFailure) {
-          immediateRejected.push(entry);
-        }
+      const cached = cutoutCacheRef.current.get(meta.cacheKey);
+      if (cached) {
+        cachedResults.set(meta.cacheKey, cached);
         continue;
       }
       if (cutoutInFlightRef.current.has(meta.cacheKey)) continue;
@@ -431,32 +392,7 @@ function Studio({ params }: { params: UrlParams }) {
       toFetch.push({ entry, ...meta });
     }
 
-    if (immediateHits.size > 0 || immediateRejected.length > 0) {
-      Promise.resolve().then(() => {
-        if (!alive) return;
-        setSlots((cur) =>
-          cur.map((s) => {
-            const hit = immediateHits.get(s.item.image);
-            if (hit?.image_url) {
-              return {
-                ...s,
-                item: {
-                  ...s.item,
-                  image: hit.image_url,
-                  renderAsPair: typeof hit.render_as_pair === "boolean" ? hit.render_as_pair : s.item.renderAsPair,
-                },
-              };
-            }
-            const rej = immediateRejected.find((r) => r.slotId === s.slotId && r.item.id === s.item.id);
-            if (rej && !s.preserveProductOnCutoutFailure && s.item.id !== pickedProduct?.id) {
-              const replacement = findCleanReplacement(s.slotId, subkindOf(s.item), s.item.id);
-              if (replacement) return replacement;
-            }
-            return s;
-          }),
-        );
-      });
-    }
+    if (cachedResults.size) void Promise.resolve().then(() => applyResults(cachedResults));
 
     if (!toFetch.length) {
       return () => {
@@ -480,50 +416,21 @@ function Studio({ params }: { params: UrlParams }) {
     })
       .then((res) => {
         const results = res.results ?? [];
-        const resolvedByUrl = new Map<string, ProductCutoutResponse>();
-        const newlyRejected = new Map<string, OutfitSlot>();
-
+        const resolved = new Map<string, ProductCutoutResponse>();
         toFetch.forEach((item, idx) => {
           const out = results[idx] ?? { image_url: null };
           cutoutCacheRef.current.set(item.cacheKey, out);
-          if (out.image_url) {
-            resolvedByUrl.set(item.url, out);
-          } else if (!item.entry.preserveProductOnCutoutFailure) {
+          resolved.set(item.cacheKey, out);
+          if (!out.image_url && !item.entry.preserveProductOnCutoutFailure) {
             rejectedProductIdsRef.current.add(item.entry.item.id);
-            newlyRejected.set(item.entry.slotId, item.entry);
-          }
-          if (alive && item.url === pickedImage) {
-            setCutoutState(out.image_url ? null : "unavailable");
           }
         });
-
-        if (!alive || (resolvedByUrl.size === 0 && newlyRejected.size === 0)) return;
-        setSlots((cur) =>
-          cur.map((s) => {
-            const hit = resolvedByUrl.get(s.item.image);
-            if (hit?.image_url) {
-              return {
-                ...s,
-                item: {
-                  ...s.item,
-                  image: hit.image_url,
-                  renderAsPair: typeof hit.render_as_pair === "boolean" ? hit.render_as_pair : s.item.renderAsPair,
-                },
-              };
-            }
-            const rej = newlyRejected.get(s.slotId);
-            if (rej && !s.preserveProductOnCutoutFailure && rej.item.id === s.item.id && s.item.id !== pickedProduct?.id) {
-              const replacement = findCleanReplacement(s.slotId, subkindOf(s.item), s.item.id);
-              if (replacement) return replacement;
-            }
-            return s;
-          }),
-        );
+        applyResults(resolved);
       })
       .catch(() => {
         for (const item of toFetch) {
           cutoutCacheRef.current.set(item.cacheKey, { image_url: null });
-          if (alive && item.url === pickedImage) setCutoutState("unavailable");
+          if (alive && item.cacheKey === pickedKey) setCutoutState("unavailable");
         }
       })
       .finally(() => {
@@ -533,7 +440,7 @@ function Studio({ params }: { params: UrlParams }) {
     return () => {
       alive = false;
     };
-  }, [slots, pickedImage, pickedProduct?.id, findCleanReplacement]);
+  }, [slots, pickedImage, pickedProduct?.id]);
 
   async function save() {
     if (!info || !slots.length) return;
