@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "MOMO",
+    "name": "ViseShoper",
     "tagline": "Trợ lý mua sắm thời trang đa sàn",
     "newChat": "Cuộc trò chuyện mới",
     "studio": "Studio outfit",
@@ -102,7 +102,10 @@
     "mall": "Mall",
     "official": "Chính hãng",
     "local_brand": "Local brand",
-    "finalPrice": "Giá cuối cùng theo sàn"
+    "finalPrice": "Giá cuối cùng theo sàn",
+    "save": "Lưu vào tủ đồ",
+    "savedDone": "Đã lưu vào tủ đồ",
+    "saveFailed": "Chưa lưu được — thử lại"
   },
   "compare": {
     "from": "Từ {price} ở {source}",
@@ -228,7 +231,7 @@
     "clearBudget": "Bỏ ngân sách",
     "relaxed": "Đã nới điều kiện để có kết quả: {list}",
     "flatlayPng": "Ảnh ghép",
-    "boardKicker": "MOMO Studio",
+    "boardKicker": "ViseShoper Studio",
     "boardTitle": "Bảng phối đồ",
     "viewBoard": "Phối đồ",
     "viewMannequin": "Hình nhân",
@@ -289,7 +292,7 @@
     "devButton": "Đăng nhập dev",
     "unavailable": "Đăng nhập chưa được cấu hình ở môi trường này.",
     "error": "Đăng nhập không thành công",
-    "eyebrow": "Thành viên MOMO style",
+    "eyebrow": "Thành viên ViseShoper",
     "heroTitle": "Bước vào phòng thử của bạn",
     "signUpTitle": "Tạo tài khoản",
     "passwordNew": "Mật khẩu (ít nhất 8 ký tự)",
@@ -390,7 +393,7 @@
       "model_quota": "Ảnh đã sẵn sàng. Dịch vụ dựng 3D báo hết hạn mức.",
       "model_failed": "Ảnh đã sẵn sàng. Chưa dựng được mô hình 3D. Hãy thử lại sau ít phút.",
       "requestFailed": "Không kết nối được với dịch vụ tạo outfit. Hãy thử lại.",
-      "appQuota": "Bạn đã hết lượt tạo outfit trong MoMo.",
+      "appQuota": "Bạn đã hết lượt tạo outfit trong ViseShoper.",
       "photoLoadFailed": "Không tải được ảnh mannequin đã tạo.",
       "previewLabel": "Kiểu xem outfit AI",
       "photoAlt": "Mannequin trong studio mặc outfit do người dùng chọn",
@@ -414,7 +417,7 @@
     "openedSaved": "Đã mở \"{title}\" từ tủ đồ."
   },
   "nav": {
-    "home": "MOMO style — về trò chuyện",
+    "home": "ViseShoper — về trò chuyện",
     "chat": "Trò chuyện",
     "studio": "Style studio",
     "saved": "Đã lưu"
@@ -434,6 +437,21 @@
     "deleteConfirm": "Xóa outfit này?",
     "outfit": "Outfit",
     "pieces": "{count} món",
-    "noImage": "Chưa có ảnh"
+    "noImage": "Chưa có ảnh",
+    "filterLabel": "Lọc tủ đồ",
+    "filters": {
+      "all": "Tất cả",
+      "items": "Món đồ",
+      "outfits": "Outfit"
+    },
+    "sortLabel": "Sắp xếp",
+    "sorts": {
+      "newest": "Mới nhất",
+      "oldest": "Cũ nhất",
+      "price_asc": "Giá: thấp đến cao",
+      "price_desc": "Giá: cao đến thấp"
+    },
+    "item": "Món đồ",
+    "compare": "So sánh giá"
   }
 }

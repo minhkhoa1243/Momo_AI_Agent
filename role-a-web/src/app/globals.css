@@ -4,210 +4,129 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * DESIGN TOKENS — một ngôn ngữ Apple Liquid Glass cho MỌI tab (Chat · Style studio · Đã lưu · Đăng nhập),
- * cùng bảng màu với Style Studio: ink xanh rêu #1f342c, sage #8bb395, coral #ee765f, nền kem.
- * Tên biến theo shadcn/ui để component có sẵn dùng được ngay. Sáng/tối và theme hội thoại chỉ là các bộ giá trị.
+ * DESIGN TOKENS — Editorial minimalism (Chat · Style studio · Đã lưu · Đăng nhập).
+ * Nền giấy alabaster, viền hairline 1px, mực đen đặc, chữ serif cho tiêu đề và sans cho giao diện.
+ * Bộ biến gốc: --bg-* / --border-hairline / --text-* / --accent-primary / --badge-accent.
+ * Tên biến kiểu shadcn/ui (--background, --foreground, --muted…) trỏ về bộ gốc để component cũ dùng tiếp.
+ * Sáng/tối chỉ là hai bộ giá trị khác nhau của cùng bộ biến.
+ *
+ * Font: --font-serif-family / --font-sans-family do next/font gán trên <html> (app/layout.tsx).
  */
-
-/*
- * "Phòng" (room) — mỗi tab là một khu của cùng 1 boutique dựng bằng Blender (tools/blender_boutique_backdrops.py).
- * Màu phòng đăng ký bằng @property nên đổi tab là màu CHUYỂN DẦN (nội suy), không nhảy.
- * <html data-room="…"> được đặt trước khi vẽ (script trong layout) và cập nhật khi điều hướng (RoomSync).
- */
-@property --room-top {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #f1f3ee;
-}
-@property --room-bottom {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #e3e7de;
-}
-@property --room-accent {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #ee765f;
-}
-@property --room-ink {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #1f342c;
-}
-@property --room-glow {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: rgba(139, 179, 149, 0.22);
-}
 
 :root {
-  /* Một bộ chữ duy nhất cho toàn app (font hệ thống, đủ dấu tiếng Việt). Các tên cũ trỏ về cùng font để CSS cũ vẫn chạy. */
-  --font-app: Arial, Helvetica, sans-serif;
-  --font-display-serif: var(--font-app);
-  --font-label-mono: var(--font-app);
-  --topbar-h: 58px;
-  --room-ease: cubic-bezier(0.4, 0, 0.2, 1);
-  /* 450ms (trước 900ms): mỗi khung hình chuyển màu, cả trang phải tính lại style + vẽ lại → ngắn = đỡ giật */
-  --room-duration: 450ms;
+  /* ---- Bảng màu editorial (sáng, mặc định) ---- */
+  --bg-canvas: #faf9f6;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3f2ee;
+  --border-hairline: #e6e4df;
+  --text-primary: #111111;
+  --text-secondary: #6e6d6a;
+  --accent-primary: #111111;
+  --badge-accent: #d95d39;
 
-  /* tên cũ giữ lại cho tương thích */
+  /* Logo ViseShoper (avatar trợ lý): rêu + san hô trên nền sáng */
+  --brand-mark-line: #1f342c;
+  --brand-mark-accent: #b4472f;
+
+  --elev-hairline: 0 1px 2px rgba(17, 17, 17, 0.04);
+  --elev-float: 0 8px 30px rgba(0, 0, 0, 0.06);
+  --elev-pop: 0 18px 50px -12px rgba(0, 0, 0, 0.14);
+
+  /* ---- Chữ ---- */
+  --font-app: var(--font-sans-family, "Plus Jakarta Sans"), ui-sans-serif, system-ui, Arial, sans-serif;
+  --font-editorial: var(--font-serif-family, "Newsreader"), ui-serif, Georgia, "Times New Roman", serif;
+  --font-display-serif: var(--font-editorial);
+  --font-label-mono: var(--font-app);
+
+  --topbar-h: 60px;
+  --room-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --room-duration: 300ms;
+
+  /* ---- Tên kiểu shadcn → bộ gốc ---- */
+  --background: var(--bg-canvas);
+  --foreground: var(--text-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-surface);
+  --muted: var(--bg-subtle);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--bg-subtle);
+  --accent-foreground: var(--text-primary);
+  --primary: var(--accent-primary);
+  --primary-foreground: var(--bg-surface);
+  --secondary: var(--bg-subtle);
+  --secondary-foreground: var(--text-primary);
+  --destructive: #b8412c;
+  --success: #3f7a52;
+  --warning: #a35a1c;
+  --border: var(--border-hairline);
+  --input: var(--border-hairline);
+  --ring: var(--text-primary);
+  --sidebar: var(--bg-subtle);
+  --sidebar-foreground: var(--text-primary);
+  --sidebar-muted: var(--text-secondary);
+  --sidebar-accent: var(--bg-surface);
+  --canvas: var(--bg-canvas);
+  --paper: var(--bg-subtle);
+
+  /* Tên cũ giữ lại cho tương thích (Style Studio, theme hội thoại) */
+  --brand-ink: var(--text-primary);
   --brand-plum: #70164d;
   --brand-rust: #b6460e;
   --brand-red: #b60e0e;
-  --brand-ink: #1f342c;
-  --brand-gradient: linear-gradient(135deg, #1f342c, #4f6f5b);
-
+  --brand-gradient: linear-gradient(135deg, var(--accent-primary), var(--accent-primary));
   --sage: #8bb395;
-  --coral: #ee765f;
+  --coral: var(--badge-accent);
+  --room-top: var(--bg-canvas);
+  --room-bottom: var(--bg-canvas);
+  --room-accent: var(--badge-accent);
+  --room-ink: var(--text-primary);
+  --room-glow: transparent;
 
-  --background: #f4f3ef;
-  --foreground: #1f342c;
-  --card: rgba(255, 255, 255, 0.62);
-  --card-foreground: #1f342c;
-  --popover: rgba(252, 252, 249, 0.86);
-  --muted: rgba(31, 52, 44, 0.06);
-  --muted-foreground: #5a6d62;
-  --accent: rgba(255, 255, 255, 0.6);
-  --accent-foreground: #1f342c;
-  --primary: #1f342c;
-  --primary-foreground: #fffef9;
-  --secondary: rgba(139, 179, 149, 0.2);
-  --secondary-foreground: #1f342c;
-  --destructive: #c2412d;
-  --success: #2f7d4f;
-  --warning: #b6560e;
-  --border: rgba(31, 52, 44, 0.11);
-  --input: rgba(31, 52, 44, 0.14);
-  --ring: #ee765f;
-  --sidebar: #1f342c;
-  --sidebar-foreground: #f4f6f2;
-  --sidebar-muted: #a7b6ac;
-  --sidebar-accent: #2c4239;
-  --canvas: #e9ece6;
-  --paper: #f4f1ee;
+  /* "Glass" cũ → bề mặt giấy phẳng (không backdrop-filter) */
+  --glass-bg: var(--bg-surface);
+  --glass-bg-strong: var(--bg-surface);
+  --glass-bg-lite: var(--bg-surface);
+  --glass-border: var(--border-hairline);
+  --glass-highlight: transparent;
+  --glass-shadow: var(--elev-hairline);
+  --glass-shadow-sm: none;
+  --glass-blur: none;
 
-  /* Liquid Glass — cùng công thức với thanh xoay / turntable của Style Studio */
-  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(246, 248, 244, 0.4) 55%, rgba(236, 241, 237, 0.48) 100%);
-  --glass-bg-strong: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, rgba(248, 250, 246, 0.64) 100%);
-  --glass-border: rgba(255, 255, 255, 0.74);
-  --glass-highlight: rgba(255, 255, 255, 0.94);
-  --glass-shadow:
-    inset 0 1px 0.5px var(--glass-highlight),
-    inset 0 -1px 1px rgba(31, 52, 44, 0.07),
-    0 14px 32px -12px rgba(20, 34, 28, 0.22),
-    0 2px 6px rgba(20, 34, 28, 0.06);
-  --glass-shadow-sm:
-    inset 0 1px 0 var(--glass-highlight),
-    0 6px 16px -6px rgba(20, 34, 28, 0.18);
-  /* Blur nhỏ hơn + saturate nhẹ hơn: nhìn gần như cũ nhưng GPU đỡ tốn hơn nhiều (blur lớn = lấy mẫu nhiều điểm hơn). */
-  --glass-blur: blur(16px) saturate(150%);
-  /* Kính "lite" — KHÔNG backdrop-filter: dùng cho phần tử nằm trong vùng cuộn (thẻ sản phẩm, bong bóng chat),
-     vì mỗi khung hình cuộn trình duyệt phải làm mờ lại toàn bộ phía sau từng phần tử. Nền đặc hơn để bù. */
-  --glass-bg-lite: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 250, 246, 0.8) 55%, rgba(240, 244, 240, 0.84) 100%);
-
-  /* theme cuộc trò chuyện — ghi đè theo hội thoại bằng lib/theme.ts → themeVars() */
-  --bubble-user-bg: #1f342c;
-  --bubble-user-fg: #ffffff;
-  --bubble-agent-bg: rgba(255, 255, 255, 0.62);
+  /* Theme cuộc trò chuyện — preset "Mặc định" dùng các giá trị này; preset khác ghi đè (lib/theme.ts) */
+  --bubble-user-bg: var(--bg-subtle);
+  --bubble-user-fg: var(--text-primary);
+  --bubble-agent-bg: transparent;
   --chat-wallpaper: transparent;
 
-  /* Ảnh nền boutique: sáng = nguyên bản; tối = "boutique ban đêm" */
-  --backdrop-veil: 0.5;
-}
-
-/* ---------- Bảng màu từng phòng (chuyển dần nhờ @property ở trên) ---------- */
-:root,
-:root[data-room="studio"] {
-  --room-top: #f1f3ee;
-  --room-bottom: #e3e7de;
-  --room-accent: #ee765f;
-  --room-ink: #1f342c;
-  --room-glow: rgba(139, 179, 149, 0.22);
-}
-:root[data-room="chat"] {
-  --room-top: #f2f2ec;
-  --room-bottom: #e5e9e1;
-  --room-accent: #ee765f;
-  --room-ink: #1f342c;
-  --room-glow: rgba(139, 179, 149, 0.26);
-}
-:root[data-room="saved"] {
-  --room-top: #f6f1ea;
-  --room-bottom: #ebe2d8;
-  --room-accent: #c46d46;
-  --room-ink: #2d241e;
-  --room-glow: rgba(214, 160, 128, 0.22);
-}
-:root[data-room="login"] {
-  --room-top: #f4efec;
-  --room-bottom: #e8e3e2;
-  --room-accent: #d4776a;
-  --room-ink: #2a2a2c;
-  --room-glow: rgba(228, 178, 168, 0.24);
-}
-:root[data-room="search"] {
-  --room-top: #eef2f4;
-  --room-bottom: #e0e7ea;
-  --room-accent: #3b6ea5;
-  --room-ink: #1c2c3e;
-  --room-glow: rgba(136, 170, 200, 0.2);
-}
-
-:root {
-  transition:
-    --room-top var(--room-duration) var(--room-ease),
-    --room-bottom var(--room-duration) var(--room-ease),
-    --room-accent var(--room-duration) var(--room-ease),
-    --room-ink var(--room-duration) var(--room-ease),
-    --room-glow var(--room-duration) var(--room-ease);
+  /* Ảnh nền boutique (public/blender-icons) chỉ còn là vân giấy rất nhạt dưới nền canvas */
+  --ambient-image-opacity: 0.035;
 }
 
 .dark {
-  --background: #121815;
-  --foreground: #eef2ee;
-  --card: rgba(30, 38, 34, 0.62);
-  --card-foreground: #eef2ee;
-  --popover: rgba(26, 33, 30, 0.9);
-  --muted: rgba(255, 255, 255, 0.06);
-  --muted-foreground: #a7b6ac;
-  --accent: rgba(255, 255, 255, 0.09);
-  --accent-foreground: #eef2ee;
-  --primary: #eaf1ea;
-  --primary-foreground: #14201a;
-  --secondary: rgba(139, 179, 149, 0.18);
-  --secondary-foreground: #d6e7da;
-  --destructive: #f07062;
-  --success: #5fd08f;
-  --warning: #f0a060;
-  --border: rgba(255, 255, 255, 0.1);
-  --input: rgba(255, 255, 255, 0.15);
-  --ring: #ee765f;
-  --sidebar: #0d1210;
-  --sidebar-accent: #1d2823;
-  --canvas: #121815;
+  /* ---- Editorial charcoal ---- */
+  --bg-canvas: #121211;
+  --bg-surface: #1a1a18;
+  --bg-subtle: #242421;
+  --border-hairline: #2e2e2a;
+  --text-primary: #f5f4f0;
+  --text-secondary: #9e9d99;
+  --accent-primary: #f5f4f0;
+  --badge-accent: #e06a45;
 
-  --glass-bg: linear-gradient(180deg, rgba(46, 56, 51, 0.62) 0%, rgba(28, 35, 32, 0.5) 55%, rgba(22, 28, 25, 0.58) 100%);
-  --glass-bg-strong: linear-gradient(180deg, rgba(52, 63, 57, 0.82) 0%, rgba(30, 38, 34, 0.74) 100%);
-  --glass-bg-lite: linear-gradient(180deg, rgba(44, 54, 49, 0.92) 0%, rgba(31, 39, 35, 0.88) 55%, rgba(26, 33, 30, 0.9) 100%);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-highlight: rgba(255, 255, 255, 0.14);
-  --glass-shadow:
-    inset 0 1px 0.5px var(--glass-highlight),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.3),
-    0 18px 40px -14px rgba(0, 0, 0, 0.6),
-    0 2px 6px rgba(0, 0, 0, 0.25);
-  --glass-shadow-sm:
-    inset 0 1px 0 var(--glass-highlight),
-    0 8px 18px -8px rgba(0, 0, 0, 0.5);
+  /* Logo ViseShoper trên nền tối: kem + đào */
+  --brand-mark-line: #f3efe6;
+  --brand-mark-accent: #e8a27f;
 
-  --bubble-agent-bg: rgba(40, 50, 45, 0.7);
-  --backdrop-veil: 0.55;
-}
-.dark:root,
-.dark[data-room] {
-  --room-top: #18201c;
-  --room-bottom: #0f1412;
-  --room-ink: #eef2ee;
+  --elev-hairline: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --elev-float: 0 8px 30px rgba(0, 0, 0, 0.45);
+  --elev-pop: 0 18px 50px -12px rgba(0, 0, 0, 0.6);
+
+  --destructive: #ec7a66;
+  --success: #7cc495;
+  --warning: #e3a46b;
+
+  --ambient-image-opacity: 0.06;
 }
 
 @theme inline {
@@ -234,72 +153,93 @@
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-muted: var(--sidebar-muted);
   --color-sidebar-accent: var(--sidebar-accent);
-  --color-canvas: var(--canvas);
+  --color-canvas: var(--bg-canvas);
   --color-paper: var(--paper);
-  --color-ink: var(--brand-ink);
+  --color-ink: var(--text-primary);
   --color-sage: var(--sage);
   --color-coral: var(--coral);
   --color-room-accent: var(--room-accent);
   --color-plum: var(--brand-plum);
   --color-rust: var(--brand-rust);
-  --font-sans: Arial, Helvetica, sans-serif;
-  --font-display: Arial, Helvetica, sans-serif;
-  --font-mono: Arial, Helvetica, sans-serif;
+
+  /* Bộ editorial dùng trực tiếp: bg-surface, bg-subtle, border-hairline, text-ink-secondary, bg-badge… */
+  --color-surface: var(--bg-surface);
+  --color-subtle: var(--bg-subtle);
+  --color-hairline: var(--border-hairline);
+  --color-ink-secondary: var(--text-secondary);
+  --color-badge: var(--badge-accent);
+
+  --font-sans: var(--font-app);
+  --font-serif: var(--font-editorial);
+  --font-display: var(--font-editorial);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --shadow-float: var(--elev-float);
+  --shadow-pop: var(--elev-pop);
+  --shadow-hairline: var(--elev-hairline);
 }
 
 html {
-  background: var(--room-bottom);
+  background: var(--bg-canvas);
 }
 
 body {
   background: transparent;
-  color: var(--foreground);
+  color: var(--text-primary);
   font-family: var(--font-app);
   /* Dấu tiếng Việt chồng tầng (ớ, ệ, ụ, ẫ) cần khoảng dòng ≥ 1.5 để không bị cắt mép trên/dưới */
   line-height: 1.5;
+  font-feature-settings: "ss01", "cv11";
 }
 
-/* Không dùng chữ nghiêng trang trí: tiêu đề, nhãn đều chữ đứng cùng một font */
-.italic,
-.font-display {
+::selection {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+
+/* Tiêu đề editorial: serif, chữ đứng, khít chữ nhẹ */
+.font-display,
+.font-serif {
   font-style: normal;
+  font-weight: 400;
+  letter-spacing: -0.02em;
 }
 
-/* Style Studio là CSS sinh tự động (tools/scope_css.py) có gắn tên font riêng → ép về cùng bộ chữ của app */
+/* Style Studio là CSS sinh tự động (tools/scope_css.py) có gắn tên font riêng → ép về bộ chữ của app */
 .momo-style-studio,
 .momo-style-studio * {
-  --title-font: var(--font-app);
+  --title-font: var(--font-editorial);
   --eyebrow-font: var(--font-app);
   font-family: var(--font-app) !important;
   font-style: normal !important;
 }
+.momo-style-studio .canvas-heading h1,
+.momo-style-studio .font-editorial {
+  font-family: var(--font-editorial) !important;
+}
 
-/* ================= Nền boutique (AmbientBackdrop) ================= */
+/* ================= Nền canvas (AmbientBackdrop) =================
+ * Nền giấy phẳng. Ảnh boutique (sáng/tối) của từng phòng vẫn được nạp nhưng chỉ còn vân rất nhạt,
+ * để next-themes đổi sang bản *-dark.webp như trước. */
 .momo-ambient {
   position: fixed;
   inset: 0;
   z-index: -1;
   overflow: hidden;
   contain: strict;
-  transform: translate3d(0, 0, 0);
-  background: linear-gradient(180deg, var(--room-top) 0%, var(--room-bottom) 100%);
+  background: var(--bg-canvas);
   view-transition-name: momo-ambient;
   pointer-events: none;
 }
 .momo-ambient__room {
   position: absolute;
-  inset: -2%;
+  inset: 0;
   background-size: cover;
   background-position: center 62%;
   opacity: 0;
-  /* Phòng đang ẩn: visibility hidden SAU khi mờ xong → trình duyệt không phải ghép 4 ảnh toàn màn hình mỗi khung hình */
   visibility: hidden;
-  transform: translate3d(0, 0, 0) scale(1.03);
-  backface-visibility: hidden;
-  will-change: opacity, transform;
+  filter: grayscale(1);
   transition:
     opacity var(--room-duration) var(--room-ease),
-    transform 1400ms var(--room-ease),
     visibility 0s linear var(--room-duration);
 }
 .momo-ambient__room--studio {
@@ -316,19 +256,12 @@ body {
   background-image: url("/blender-icons/login-entrance-3d.webp");
   background-position: center 55%;
 }
-:root:not([data-room]) .momo-ambient__room--studio,
-:root[data-room="studio"] .momo-ambient__room--studio,
-:root[data-room="search"] .momo-ambient__room--studio,
-:root[data-room="chat"] .momo-ambient__room--chat,
 :root[data-room="saved"] .momo-ambient__room--saved,
 :root[data-room="login"] .momo-ambient__room--login {
-  opacity: 1;
+  opacity: var(--ambient-image-opacity);
   visibility: visible;
-  transform: translate3d(0, 0, 0) scale(1);
   transition-delay: 0s;
 }
-/* Chế độ tối: ảnh đã làm tối sẵn (saturate 0.6 · brightness 0.32 · contrast 1.1 — trước đây là CSS filter chạy
-   trên ảnh toàn màn hình mỗi khung hình). Tạo lại: xem public/blender-icons/*-dark.webp. */
 .dark .momo-ambient__room--studio {
   background-image: url("/blender-icons/store-backdrop-3d-dark.webp");
 }
@@ -341,90 +274,96 @@ body {
 .dark .momo-ambient__room--login {
   background-image: url("/blender-icons/login-entrance-3d-dark.webp");
 }
-/* Màn sương màu phòng phủ lên ảnh — đổi màu dần theo --room-* */
 .momo-ambient__veil {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(120% 70% at 50% 0%, var(--room-glow) 0%, transparent 60%),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--room-top) 72%, transparent) 0%,
-      color-mix(in srgb, var(--room-top) 50%, transparent) 45%,
-      color-mix(in srgb, var(--room-bottom) 74%, transparent) 100%
-    );
-  opacity: var(--backdrop-veil);
-}
-.dark .momo-ambient__veil {
-  opacity: 0.8;
+  display: none;
 }
 
 @layer components {
-/* ================= Liquid Glass primitives ================= */
-.glass {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-}
-.glass-strong {
-  background: var(--glass-bg-strong);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-}
-/* Kính lite: cùng viền + bóng, không làm mờ phía sau (xem --glass-bg-lite) */
-.glass-lite,
-.scroll-thin .glass,
-.scroll-thin .glass-strong,
-.scroll-thin .glass-pill {
-  background: var(--glass-bg-lite);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-}
-/* Người dùng bật "giảm trong suốt" trong hệ điều hành → bỏ hẳn làm mờ */
-@media (prefers-reduced-transparency: reduce) {
+  /* ================= Bề mặt editorial (giữ tên class cũ "glass*" để component cũ chạy tiếp) ================= */
   .glass,
-  .glass-strong,
-  .glass-pill,
-  .momo-topbar {
-    background: var(--glass-bg-lite);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+  .glass-lite {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    box-shadow: var(--elev-hairline);
+  }
+  .glass-strong {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    box-shadow: var(--elev-pop);
+  }
+  .glass-pill {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    transition:
+      border-color 180ms ease,
+      background-color 180ms ease,
+      color 180ms ease;
+  }
+  .glass-pill:hover {
+    border-color: color-mix(in srgb, var(--text-primary) 35%, var(--border-hairline));
+  }
+  /* Nút mực đặc */
+  .ink-pill {
+    background: var(--accent-primary);
+    color: var(--bg-surface);
+    border: 1px solid var(--accent-primary);
+    transition: opacity 180ms ease;
+  }
+  .ink-pill:hover {
+    opacity: 0.86;
+  }
+  /* Nhãn nhỏ chữ in hoa */
+  .eyebrow-label {
+    font-family: var(--font-app);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+  /* Viên thuốc gợi ý / bộ lọc editorial */
+  .editorial-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    color: var(--text-primary);
+    transition:
+      border-color 180ms ease,
+      background-color 180ms ease,
+      color 180ms ease;
+  }
+  .editorial-pill:hover {
+    border-color: var(--text-primary);
+  }
+  .editorial-pill[aria-pressed="true"],
+  .editorial-pill[data-active="true"] {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--bg-surface);
+  }
+  /* Thanh nhập nổi kiểu viên nang */
+  .capsule {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: 24px;
+    box-shadow: var(--elev-float);
+    transition: border-color 180ms ease;
+  }
+  .capsule:focus-within {
+    border-color: color-mix(in srgb, var(--text-primary) 40%, var(--border-hairline));
+  }
+  /* Lưới chấm kiến trúc cho canvas studio */
+  .dot-grid {
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(color-mix(in srgb, var(--text-primary) 13%, transparent) 1px, transparent 1px);
+    background-size: 22px 22px;
   }
 }
-.glass-pill {
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
-}
-/* Nút tối kiểu "3D CẢ OUTFIT" của Studio */
-.ink-pill {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 88%, white 6%) 0%, var(--primary) 100%);
-  color: var(--primary-foreground);
-  border: 1px solid color-mix(in srgb, var(--primary) 70%, white 30%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 10px 22px -10px rgba(15, 26, 21, 0.55);
-}
-/* Nhãn nhỏ kiểu "SMART CASUAL" của Studio */
-.eyebrow-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 400;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-}
-}
 
-/* ================= Thanh tab cố định (GlassTopbar) ================= */
+/* ================= Thanh trên cùng cố định ================= */
 .momo-topbar {
   position: fixed;
   inset: 0 0 auto 0;
@@ -434,39 +373,42 @@ body {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
-  padding: 0 clamp(12px, 4.5vw, 84px);
-  background: color-mix(in srgb, var(--room-top) 46%, transparent);
-  border-bottom: 1px solid var(--glass-border);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  transform: translate3d(0, 0, 0);
+  padding: 0 clamp(12px, 2.5vw, 32px);
+  background: color-mix(in srgb, var(--bg-canvas) 85%, transparent);
+  border-bottom: 1px solid var(--border-hairline);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   contain: layout style;
   view-transition-name: momo-topbar;
 }
-.momo-brand {
+.momo-topbar__left {
   justify-self: start;
-  font-size: 23px;
-  font-weight: 700;
-  letter-spacing: -1.6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.momo-brand {
+  font-family: var(--font-editorial);
+  font-size: 25px;
+  font-weight: 400;
+  letter-spacing: -0.03em;
   line-height: 1;
-  color: var(--room-ink);
+  color: var(--text-primary);
   text-decoration: none;
-  font-family: var(--font-app), sans-serif;
   white-space: nowrap;
 }
+/* "Vise" + "Shoper" nghiêng xám: một từ liền, không chèn khoảng trắng */
 .momo-brand span {
-  margin-left: 3px;
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: -0.5px;
-  color: var(--room-accent);
+  font-style: italic;
+  color: var(--text-secondary);
 }
 .momo-nav {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
+  gap: 2px;
+  padding: 3px;
   border-radius: 999px;
 }
 .momo-nav__item {
@@ -475,22 +417,22 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 16px;
+  height: 32px;
+  padding: 0 14px;
   border-radius: 999px;
-  font-size: 13px;
-  font-weight: 700;
-  color: color-mix(in srgb, var(--room-ink) 62%, transparent);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
   text-decoration: none;
   white-space: nowrap;
-  transition: color 320ms var(--room-ease);
+  transition: color 200ms ease;
 }
 .momo-nav__item:hover,
 .momo-nav__item[aria-current="page"] {
-  color: var(--room-ink);
+  color: var(--text-primary);
 }
 .momo-nav__item:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 1.5px solid var(--text-primary);
   outline-offset: 2px;
 }
 .momo-nav__count {
@@ -500,42 +442,28 @@ body {
   display: inline-grid;
   place-items: center;
   border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 400;
-  color: var(--primary-foreground);
-  background: var(--room-accent);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: var(--badge-accent);
 }
-/* Viên kính trượt dưới tab đang mở + chấm coral (giống Studio), di chuyển kiểu lò xo */
+/* Viên nền trượt dưới tab đang mở */
 .momo-nav__indicator {
   position: absolute;
   z-index: 0;
-  top: 4px;
+  top: 3px;
   left: 0;
-  height: 34px;
+  height: 32px;
   width: var(--ind-w, 0px);
   transform: translate3d(var(--ind-x, 0px), 0, 0);
-  will-change: transform, width;
   border-radius: 999px;
   opacity: var(--ind-o, 0);
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
+  background: var(--bg-subtle);
   transition:
-    transform 560ms cubic-bezier(0.34, 1.32, 0.5, 1),
-    width 560ms cubic-bezier(0.34, 1.32, 0.5, 1),
-    opacity 300ms ease;
-}
-.momo-nav__indicator::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: -9px;
-  width: 5px;
-  height: 5px;
-  margin-left: -2.5px;
-  border-radius: 50%;
-  background: var(--room-accent);
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
 }
 .momo-nav[data-ready="false"] .momo-nav__indicator {
   transition: none;
@@ -544,7 +472,7 @@ body {
   justify-self: end;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 .momo-icon-btn {
   display: inline-grid;
@@ -552,48 +480,66 @@ body {
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  color: var(--room-ink);
-  transition: transform 160ms ease, background 200ms ease;
+  color: var(--text-primary);
+  background: transparent;
+  transition: background-color 180ms ease;
 }
 .momo-icon-btn:hover {
-  transform: translateY(-1px);
+  background: var(--bg-subtle);
+}
+.momo-icon-btn:focus-visible {
+  outline: 1.5px solid var(--text-primary);
+  outline-offset: 1px;
 }
 .momo-icon-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
 }
 .momo-account {
   display: inline-flex;
   align-items: center;
-  height: 34px;
-  padding: 0 14px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 400;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   white-space: nowrap;
-  color: var(--room-ink);
+  color: var(--text-primary);
   text-decoration: none;
-  transition: transform 160ms ease;
+  transition: background-color 180ms ease;
 }
 .momo-account:hover {
-  transform: translateY(-1px);
+  background: var(--bg-subtle);
+}
+.momo-account--solid {
+  background: var(--accent-primary);
+  color: var(--bg-surface);
+  letter-spacing: 0.01em;
+}
+.momo-account--solid:hover {
+  background: var(--accent-primary);
+  opacity: 0.86;
 }
 .momo-avatar {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
+  margin-left: 4px;
   border-radius: 50%;
   font-size: 11px;
-  font-weight: 700;
-  color: #416043;
-  background: radial-gradient(circle at 30% 25%, #e9f3e9 0%, rgba(199, 220, 199, 0.9) 60%, rgba(160, 196, 165, 0.9) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: var(--glass-shadow-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
   text-decoration: none;
+  transition: border-color 180ms ease;
+}
+.momo-avatar:hover {
+  border-color: var(--text-primary);
 }
 @media (max-width: 720px) {
   .momo-topbar {
@@ -601,32 +547,27 @@ body {
     gap: 6px;
   }
   .momo-brand {
-    font-size: 19px;
-  }
-  .momo-brand span {
-    display: none;
+    font-size: 21px;
   }
   .momo-nav {
     justify-self: center;
   }
   .momo-nav__item {
-    padding: 0 10px;
-    font-size: 12px;
+    padding: 0 9px;
+    font-size: 12.5px;
   }
   .momo-topbar__right .momo-hide-sm {
     display: none;
   }
 }
 
-/* Nội dung trang nằm dưới thanh tab cố định */
+/* Nội dung trang nằm dưới thanh trên cùng */
 .momo-page {
   min-height: 100dvh;
   padding-top: var(--topbar-h);
 }
 
-/* ================= Chuyển trang (React <ViewTransition>) =================
- * Thanh tab và nền KHÔNG chụp ảnh tĩnh: hiện "live" để viên kính trượt và màu phòng chuyển dần theo CSS.
- * Chỉ nội dung trang cross-fade + nhòe nhẹ, như đi từ khu này sang khu khác trong cùng cửa hàng. */
+/* ================= Chuyển trang (React <ViewTransition>) ================= */
 ::view-transition-old(momo-topbar),
 ::view-transition-old(momo-ambient) {
   display: none;
@@ -646,10 +587,10 @@ body {
   display: none;
 }
 ::view-transition-old(.room-swap) {
-  animation: room-out 260ms var(--room-ease) both;
+  animation: room-out 200ms var(--room-ease) both;
 }
 ::view-transition-new(.room-swap) {
-  animation: room-in 520ms var(--room-ease) 120ms both;
+  animation: room-in 380ms var(--room-ease) 80ms both;
 }
 ::view-transition-group(.room-swap) {
   animation-duration: 0s;
@@ -657,13 +598,12 @@ body {
 @keyframes room-out {
   to {
     opacity: 0;
-    transform: translate3d(0, 0, 0) scale(0.985);
   }
 }
 @keyframes room-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(1.01);
+    transform: translate3d(0, 6px, 0);
   }
 }
 
@@ -680,47 +620,50 @@ body {
   }
 }
 
-/* Nền gradient thương hiệu */
 .bg-brand-gradient {
   background-image: var(--brand-gradient);
 }
 
-/* Thanh cuộn ngang mảnh cho carousel thẻ sản phẩm */
+/* Thanh cuộn mảnh */
 .scroll-thin {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--text-primary) 16%, transparent) transparent;
   contain: layout style;
   overscroll-behavior: contain;
 }
+.scroll-none {
+  scrollbar-width: none;
+}
+.scroll-none::-webkit-scrollbar {
+  display: none;
+}
 
-/* Hiện dần khi vào (thẻ sản phẩm, tin nhắn) — thuần GPU transform+opacity, bỏ filter:blur tốn rasterize */
+/* Hiện dần khi vào (thẻ sản phẩm, tin nhắn) — chỉ transform + opacity */
 @keyframes glass-rise {
   from {
     opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.985);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 .animate-glass-rise {
-  will-change: transform, opacity;
-  animation: glass-rise 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: glass-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Icon Blender lơ lửng nhẹ */
 @keyframes momo-float {
   50% {
-    transform: translate3d(0, -6px, 0) rotate(-2deg);
+    transform: translate3d(0, -4px, 0);
   }
 }
 .momo-float {
-  will-change: transform;
-  animation: momo-float 5.5s ease-in-out infinite;
+  animation: momo-float 6s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .momo-float {
+  .momo-float,
+  .animate-glass-rise {
     animation: none;
   }
 }

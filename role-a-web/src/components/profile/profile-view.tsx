@@ -69,7 +69,7 @@ function ProfileForm({ isUser }: { isUser: boolean }) {
     <main className="glass-strong animate-glass-rise mx-auto flex w-full max-w-xl flex-col gap-6 rounded-[32px] p-6 sm:p-8">
       <header>
         <p className="eyebrow-label">{t("eyebrow")}</p>
-        <h1 className="mt-1 text-3xl font-bold">{t("title")}</h1>
+        <h1 className="mt-1 font-serif text-4xl leading-tight tracking-tight">{t("title")}</h1>
         <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         {!isUser && <p className="mt-1 text-xs text-warning">{t("guestNote")}</p>}
       </header>

@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "MOMO",
+    "name": "ViseShoper",
     "tagline": "Your multi-marketplace fashion shopping assistant",
     "newChat": "New chat",
     "studio": "Outfit studio",
@@ -102,7 +102,10 @@
     "mall": "Mall",
     "official": "Official",
     "local_brand": "Local brand",
-    "finalPrice": "Final price is on the marketplace"
+    "finalPrice": "Final price is on the marketplace",
+    "save": "Save to wardrobe",
+    "savedDone": "Saved to wardrobe",
+    "saveFailed": "Couldn't save — try again"
   },
   "compare": {
     "from": "From {price} on {source}",
@@ -228,7 +231,7 @@
     "clearBudget": "Clear budget",
     "relaxed": "Relaxed constraints to find results: {list}",
     "flatlayPng": "Flat-lay",
-    "boardKicker": "MOMO Studio",
+    "boardKicker": "ViseShoper Studio",
     "boardTitle": "Outfit board",
     "viewBoard": "Board",
     "viewMannequin": "Mannequin",
@@ -289,7 +292,7 @@
     "devButton": "Dev sign-in",
     "unavailable": "Sign-in isn't configured in this environment.",
     "error": "Sign-in failed",
-    "eyebrow": "MOMO style members",
+    "eyebrow": "ViseShoper members",
     "heroTitle": "Step into your fitting room",
     "signUpTitle": "Create account",
     "passwordNew": "Password (at least 8 characters)",
@@ -390,7 +393,7 @@
       "model_quota": "The photo is ready. The 3D service has run out of quota.",
       "model_failed": "The photo is ready. The 3D model could not be built. Try again in a few minutes.",
       "requestFailed": "Could not reach outfit generation. Try again.",
-      "appQuota": "You have reached your MoMo outfit limit.",
+      "appQuota": "You have reached your ViseShoper outfit limit.",
       "photoLoadFailed": "Could not load the generated mannequin photo.",
       "previewLabel": "AI outfit preview type",
       "photoAlt": "Studio mannequin wearing the selected outfit",
@@ -414,7 +417,7 @@
     "openedSaved": "Opened \"{title}\" from your wardrobe."
   },
   "nav": {
-    "home": "MOMO style — back to chat",
+    "home": "ViseShoper — back to chat",
     "chat": "Chat",
     "studio": "Style studio",
     "saved": "Saved"
@@ -434,6 +437,21 @@
     "deleteConfirm": "Delete this outfit?",
     "outfit": "Outfit",
     "pieces": "{count} pieces",
-    "noImage": "No image yet"
+    "noImage": "No image yet",
+    "filterLabel": "Filter wardrobe",
+    "filters": {
+      "all": "All",
+      "items": "Items",
+      "outfits": "Outfits"
+    },
+    "sortLabel": "Sort",
+    "sorts": {
+      "newest": "Newest",
+      "oldest": "Oldest",
+      "price_asc": "Price: low to high",
+      "price_desc": "Price: high to low"
+    },
+    "item": "Item",
+    "compare": "Compare prices"
   }
 }

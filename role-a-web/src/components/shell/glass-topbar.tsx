@@ -1,12 +1,14 @@
 "use client";
 /**
- * Thanh tab Liquid Glass CỐ ĐỊNH dùng chung mọi trang (nằm trong layout gốc → không bị dựng lại khi chuyển tab).
- *   - Viên kính + chấm màu nhấn trượt kiểu lò xo sang tab đang mở.
- *   - Đồng bộ <html data-room> theo URL → nền boutique và màu phòng chuyển dần (globals.css, @property).
+ * Thanh trên cùng editorial CỐ ĐỊNH dùng chung mọi trang (nằm trong layout gốc → không bị dựng lại khi chuyển tab).
+ *   - Trái: nút mở/thu lịch sử (chỉ ở tab Chat) + wordmark serif "ViseShoper".
+ *   - Giữa: thanh tab không viền, nền đá nhạt trượt dưới tab đang mở.
+ *   - Phải: sáng/tối, VI/EN, ảnh đại diện tròn.
+ *   - Đồng bộ <html data-room> theo URL (globals.css dùng để chọn ảnh nền từng phòng).
  * usePathname có thể "treo" khi prerender route có tham số động (/c/[id]) → bọc Suspense, fallback là
  * cùng thanh tab nhưng chưa đánh dấu tab nào.
  */
-import { LogIn, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react";
+import { LogIn, LogOut, Monitor, Moon, PanelLeft, Sun, UserRound } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
 import Link from "next/link";
@@ -21,6 +23,8 @@ import { roomFor, TABS, type Room } from "./rooms";
 const noopSubscribe = () => () => {};
 /** Studio / trang Đã lưu phát sự kiện này khi thêm/xóa outfit → số trên tab "Đã lưu" cập nhật. */
 export const SAVED_CHANGED_EVENT = "momo-saved-changed";
+/** Nút ở thanh trên cùng phát sự kiện này → ChatApp mở/thu ngăn lịch sử. */
+export const TOGGLE_HISTORY_EVENT = "momo-toggle-history";
 
 export function GlassTopbar() {
   return (
@@ -74,9 +78,12 @@ function Topbar({ pathname }: { pathname: string | null }) {
 
   return (
     <header className="momo-topbar">
-      <Link href="/" prefetch className="momo-brand" aria-label={t("home")}>
-        momo<span>style</span>
-      </Link>
+      <div className="momo-topbar__left">
+        {room === "chat" && <HistoryToggle />}
+        <Link href="/" prefetch className="momo-brand" aria-label={t("home")}>
+          Vise<span>Shoper</span>
+        </Link>
+      </div>
       <SlidingNav active={active}>
         {TABS.map((tab) => (
           <Link key={tab.id} href={tab.href} prefetch data-tab={tab.id} className="momo-nav__item" aria-current={active === tab.id ? "page" : undefined}>
@@ -124,10 +131,19 @@ function SlidingNav({ active, children }: { active: string | null; children: Rea
 
   const style = { "--ind-x": `${ind.x}px`, "--ind-w": `${ind.w}px`, "--ind-o": ind.on ? 1 : 0 } as CSSProperties;
   return (
-    <nav ref={ref} className="momo-nav glass" style={style} data-ready={ind.ready} aria-label="MOMO">
+    <nav ref={ref} className="momo-nav" style={style} data-ready={ind.ready} aria-label="ViseShoper">
       <span className="momo-nav__indicator" aria-hidden />
       {children}
     </nav>
+  );
+}
+
+function HistoryToggle() {
+  const ta = useTranslations("app");
+  return (
+    <button type="button" className="momo-icon-btn" onClick={() => window.dispatchEvent(new Event(TOGGLE_HISTORY_EVENT))} aria-label={ta("history")} title={ta("history")}>
+      <PanelLeft />
+    </button>
   );
 }
 
@@ -139,7 +155,7 @@ function ThemeToggle() {
   const Icon = !mounted ? Monitor : theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
   const label = mounted ? `${tt("toggle")}: ${tt(theme === "light" ? "light" : theme === "dark" ? "dark" : "system")}` : tt("toggle");
   return (
-    <button type="button" className="momo-icon-btn glass-pill momo-hide-sm" onClick={() => setTheme(next)} aria-label={label} title={label}>
+    <button type="button" className="momo-icon-btn momo-hide-sm" onClick={() => setTheme(next)} aria-label={label} title={label}>
       <Icon />
     </button>
   );
@@ -149,7 +165,7 @@ function LocaleToggle() {
   const tl = useTranslations("lang");
   const locale = useLocaleSetting();
   return (
-    <button type="button" className="momo-account glass-pill momo-hide-sm" onClick={() => setLocale(locale === "vi" ? "en" : "vi")} aria-label={tl("label")}>
+    <button type="button" className="momo-account momo-hide-sm" onClick={() => setLocale(locale === "vi" ? "en" : "vi")} aria-label={tl("label")}>
       {locale === "vi" ? "EN" : "VI"}
     </button>
   );
@@ -189,7 +205,7 @@ function Account({ next }: { next: string }) {
   if (!user) {
     const href = next.startsWith("/login") ? "/login" : `/login?next=${encodeURIComponent(next)}`;
     return (
-      <Link href={href} className="momo-account glass-pill">
+      <Link href={href} className="momo-account momo-account--solid">
         <LogIn className="mr-1.5 size-3.5 sm:hidden" />
         <span className="hidden sm:inline">{t("login")}</span>
       </Link>
@@ -203,9 +219,9 @@ function Account({ next }: { next: string }) {
         {initials}
       </button>
       {open && (
-        <div role="menu" className="glass-strong animate-glass-rise absolute right-0 top-11 z-10 w-60 rounded-2xl p-2 text-sm">
-          <p className="truncate px-3 pb-2 pt-1 text-xs text-muted-foreground">{user.email}</p>
-          <Link role="menuitem" href="/profile" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-accent">
+        <div role="menu" className="glass-strong animate-glass-rise absolute right-0 top-11 z-10 w-60 rounded-2xl p-1.5 text-sm">
+          <p className="truncate border-b border-hairline px-3 pb-2.5 pt-1.5 text-xs text-muted-foreground">{user.email}</p>
+          <Link role="menuitem" href="/profile" onClick={() => setOpen(false)} className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-accent">
             <UserRound className="size-4" /> {t("profile")}
           </Link>
           <button role="menuitem" type="button" onClick={() => void logout()} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-accent">

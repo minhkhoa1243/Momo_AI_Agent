@@ -42,6 +42,7 @@ import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 import "./style-studio.css";
 import "./style-studio-ports.css";
+import "./style-studio-editorial.css";
 
 const OCCASIONS: Occasion[] = ["casual", "work", "date", "party", "sport"];
 /** Dịp mặc → style (theme, chữ, màu nền) có sẵn trong outfit-catalog. */

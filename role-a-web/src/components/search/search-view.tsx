@@ -160,7 +160,7 @@ export function SearchView() {
         <section className="min-w-0 flex-1">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h1 className="text-2xl font-bold leading-snug">{t("title")}</h1>
+              <h1 className="font-serif text-3xl leading-tight tracking-tight">{t("title")}</h1>
               {query && <p className="text-sm text-muted-foreground">{t("results", { total, query })}</p>}
               {query && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
@@ -208,7 +208,7 @@ export function SearchView() {
             </p>
           )}
           {query && !loading && !error && items.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{t("empty")}</p>}
-          <div className="grid gap-0.5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-8 lg:grid-cols-3 xl:grid-cols-4">
             {items.map((p) => (
               <ProductCard key={p.id} p={p} />
             ))}

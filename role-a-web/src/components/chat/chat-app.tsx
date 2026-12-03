@@ -1,19 +1,19 @@
 "use client";
 /**
- * Ứng dụng chat 2 vùng: lịch sử trái · chat giữa (có kết quả). Thanh outfit mẫu bên phải đã bỏ để khung chat rộng, gọn.
+ * Ứng dụng chat 2 vùng: ngăn lịch sử trái (thu gọn được từ thanh trên cùng) · chat giữa (có kết quả).
  * Trên điện thoại (390px): lịch sử là ngăn kéo, kết quả là danh sách gọn + trang "Xem tất cả".
  *
  * Dùng chung cho "/" và "/c/[id]". Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
  * history.replaceState (không điều hướng) để không cắt stream; ref `knownId` chặn việc nạp lại.
  */
-import { ArrowRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
+import { Bug, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { HistorySidebar } from "@/components/history/sidebar";
-import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { SAVED_CHANGED_EVENT, TOGGLE_HISTORY_EVENT } from "@/components/shell/glass-topbar";
+import { buttonVariants } from "@/components/ui/button";
 import { useAgentChat } from "@/hooks/use-agent-chat";
 import { useAgentHealth } from "@/hooks/use-agent-health";
 import { useViewer } from "@/hooks/use-viewer";
@@ -54,6 +54,7 @@ export function ChatApp() {
   const [chips, setChips] = useState<Chip[]>([]);
   const [chatTheme, setChatTheme] = useState<ThemeSetting | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [serverItems, setServerItems] = useState<Conversation[]>([]);
   const [savedOutfits, setSavedOutfits] = useState<SavedOutfit[]>([]);
@@ -265,6 +266,16 @@ export function ChatApp() {
     };
   }, [isUser, savedVersion]);
 
+  // Nút lịch sử ở thanh trên cùng: desktop → thu/mở ngăn; mobile → mở ngăn kéo
+  useEffect(() => {
+    const toggle = () => {
+      if (window.matchMedia("(min-width: 1024px)").matches) setSidebarCollapsed((c) => !c);
+      else setSidebarOpen((o) => !o);
+    };
+    window.addEventListener(TOGGLE_HISTORY_EVENT, toggle);
+    return () => window.removeEventListener(TOGGLE_HISTORY_EVENT, toggle);
+  }, []);
+
   useEffect(() => {
     window.addEventListener("momo-history-changed", refreshHistory);
     window.addEventListener(SAVED_CHANGED_EVENT, refreshSaved);
@@ -395,75 +406,40 @@ export function ChatApp() {
   const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
 
   const activeTitle = historyItems.find((h) => h.id === chat.conversationId)?.title;
-  const agentName = chatTheme?.agentNickname || t("agentLabel");
-  const isReplying = chat.phase === "streaming";
-  const statusDotClass = isReplying
-    ? "bg-success shadow-[0_0_10px_var(--success)] animate-pulse"
-    : health.status === "online"
-      ? "bg-success shadow-[0_0_8px_var(--success)]"
-      : health.status === "offline"
-        ? "bg-destructive shadow-[0_0_8px_var(--destructive)]"
-        : "bg-warning shadow-[0_0_8px_var(--warning)] animate-pulse";
-  const statusLabel = isReplying
-    ? t("assistantPillReplying", { name: agentName })
-    : health.status === "online"
-      ? t("assistantPill", { name: agentName })
-      : health.status === "offline"
-        ? t("assistantPillOffline", { name: agentName })
-        : health.status === "waking"
-          ? t("assistantPillWaking", { name: agentName })
-          : t("assistantPillChecking", { name: agentName });
-  const statusHint =
-    health.status === "online"
-      ? health.latencyMs !== null
-        ? t("statusHintOnline", { ms: health.latencyMs })
-        : t("statusHintOnlineNoMs")
-      : health.status === "offline"
-        ? t("statusHintOffline")
-        : health.status === "waking"
-          ? t("statusHintWaking")
-          : t("statusHintChecking");
+  // Không còn viên trạng thái "ASSISTANT · ONLINE": chỉ báo một dòng khi máy chủ trợ lý không kết nối được
+  const showOffline = health.status === "offline";
 
   return (
-    <div className="flex h-[calc(100dvh-var(--topbar-h))] gap-3 overflow-hidden lg:p-3" style={themeVars(chatTheme) as CSSProperties}>
+    <div className="flex h-[calc(100dvh-var(--topbar-h))] overflow-hidden" style={themeVars(chatTheme) as CSSProperties}>
       <HistorySidebar
         items={historyItems}
         activeId={chat.conversationId}
         guest={!isUser}
         open={sidebarOpen}
+        collapsed={sidebarCollapsed}
         onClose={() => setSidebarOpen(false)}
         onNew={newChat}
         onRename={(id, title) => void mutate(id, { title })}
         onTogglePin={(id, pinned) => void mutate(id, { pinned })}
         onDelete={(id) => void remove(id)}
       />
-      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:rounded-[28px]">
-        {/* Hình nền theme hội thoại: phủ mờ để vẫn thấy nền boutique phía sau */}
-        <div className="pointer-events-none absolute inset-0 opacity-55 transition-[background] duration-700" style={{ background: "var(--chat-wallpaper)" }} aria-hidden />
-        <div className="relative flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen(true)} aria-label={ta("menu")}>
-            <Menu />
-          </Button>
-          <button
-            type="button"
-            onClick={health.refresh}
-            title={statusHint}
-            aria-label={statusHint}
-            className="glass-pill flex min-w-0 cursor-pointer items-center gap-2 rounded-full py-1.5 pl-2.5 pr-3.5 text-left transition-opacity hover:opacity-90"
-          >
-            <span className={`size-2 shrink-0 rounded-full transition-colors duration-300 ${statusDotClass}`} aria-hidden />
-            {activeTitle ? (
-              <span className="truncate text-sm font-semibold">{activeTitle}</span>
-            ) : (
-              <span className="eyebrow-label truncate text-[9.5px]">{statusLabel}</span>
-            )}
-          </button>
+      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Hình nền theme hội thoại (preset khác "Mặc định") */}
+        <div className="pointer-events-none absolute inset-0 opacity-40 transition-[background] duration-700" style={{ background: "var(--chat-wallpaper)" }} aria-hidden />
+        <div className="relative flex h-12 shrink-0 items-center gap-2 px-4 sm:px-6">
+          {activeTitle && <h2 className="min-w-0 truncate font-serif text-[17px] leading-none">{activeTitle}</h2>}
+          {showOffline && (
+            <button type="button" onClick={health.refresh} title={t("statusHintOffline")} className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+              <span className="size-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />
+              <span className="truncate">{t("statusHintOffline")}</span>
+            </button>
+          )}
           <div className="ml-auto flex items-center gap-1">
             {debug && <Bug className="size-4 text-warning" aria-label={t("debug")} />}
             {chat.messages.length > 0 && (
-              <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={newChat} aria-label={ta("newChat")}>
-                <MessageSquarePlus />
-              </Button>
+              <button type="button" className="grid size-8 place-items-center rounded-full text-foreground transition-colors hover:bg-subtle lg:hidden" onClick={newChat} aria-label={ta("newChat")}>
+                <Plus className="size-4" />
+              </button>
             )}
             <ThemePicker value={chatTheme} onChange={onTheme} />
           </div>
@@ -487,15 +463,17 @@ export function ChatApp() {
             />
           )}
           {chat.phase === "quota" && (
-            <div className="glass mx-auto mb-4 max-w-3xl rounded-3xl p-5 text-sm" role="alert">
-              <p className="eyebrow-label text-warning">{t("quotaEyebrow")}</p>
-              <p className="mt-1 text-lg font-semibold">{t("quotaTitle")}</p>
-              <p className="mt-1 text-muted-foreground">
-                {t("quotaBody", { searches: info?.limits.guestDailySearches ?? 10, outfits: info?.limits.guestDailyOutfits ?? 1 })}
-              </p>
-              <Link href="/login" className={`${buttonVariants({ size: "sm" })} mt-3`}>
-                {ta("login")}
-              </Link>
+            <div className="mx-auto mb-6 w-full max-w-3xl px-4 sm:px-6" role="alert">
+              <div className="rounded-2xl border border-hairline bg-surface p-6 text-sm">
+                <p className="eyebrow-label">{t("quotaEyebrow")}</p>
+                <p className="mt-2 font-serif text-2xl leading-tight">{t("quotaTitle")}</p>
+                <p className="mt-2 text-muted-foreground">
+                  {t("quotaBody", { searches: info?.limits.guestDailySearches ?? 10, outfits: info?.limits.guestDailyOutfits ?? 1 })}
+                </p>
+                <Link href="/login" className={`${buttonVariants({ size: "sm" })} mt-4`}>
+                  {ta("login")}
+                </Link>
+              </div>
             </div>
           )}
           {debug && <DebugPanel events={chat.events} requestId={chat.requestId} />}
@@ -510,22 +488,22 @@ export function ChatApp() {
 function EmptyState({ suggestions, onPick }: { suggestions: string[]; onPick: (s: string) => void }) {
   const t = useTranslations("chat");
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 pb-8 pt-[10vh]">
-      <header className="flex flex-col gap-1.5 text-center">
-        <h1 className="text-[clamp(22px,3vw,28px)] font-bold leading-snug">{t("emptyTitle")}</h1>
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("emptySubtitle")}</p>
+    <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col items-center justify-center gap-9 px-5 pb-10 pt-[6vh]">
+      <header className="animate-glass-rise flex max-w-2xl flex-col items-center gap-4 text-center">
+        <h1 className="font-serif text-4xl leading-[1.05] tracking-tight text-balance md:text-5xl">{t("emptyTitle")}</h1>
+        <p className="max-w-lg text-[15px] leading-relaxed text-muted-foreground text-pretty">{t("emptySubtitle")}</p>
       </header>
-      {/* Gợi ý: danh sách dòng đơn, không khung/thẻ — chỉ nền mờ khi rê chuột */}
-      <ul className="flex flex-col" aria-label={t("suggestionsLabel")}>
-        {suggestions.map((s) => (
-          <li key={s}>
+      {/* Gợi ý: viên thuốc trắng viền hairline, đậm viền khi rê chuột */}
+      <ul className="flex w-full max-w-2xl flex-wrap justify-center gap-2.5" aria-label={t("suggestionsLabel")}>
+        {suggestions.map((s, i) => (
+          <li key={s} className="animate-glass-rise min-w-0 max-w-full" style={{ animationDelay: `${80 + i * 50}ms` }}>
             <button
               type="button"
               onClick={() => onPick(s)}
-              className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm leading-normal transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none"
+              title={s}
+              className="editorial-pill max-w-full px-4 py-2 text-left text-[13.5px] leading-snug sm:max-w-[22rem] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
-              <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-room-accent" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{s}</span>
+              <span className="truncate">{s}</span>
             </button>
           </li>
         ))}
@@ -536,7 +514,7 @@ function EmptyState({ suggestions, onPick }: { suggestions: string[]; onPick: (s
 
 function DebugPanel({ events, requestId }: { events: { at: number; event: { type: string } }[]; requestId: string | null }) {
   return (
-    <details open className="glass mx-auto mb-4 max-w-3xl rounded-2xl border-dashed p-3 font-mono text-xs">
+    <details open className="mx-auto mb-4 max-w-3xl rounded-2xl border border-dashed border-hairline bg-surface p-3 font-mono text-xs">
       <summary className="cursor-pointer">
         debug · request {requestId ?? "-"} · {events.length} events
       </summary>

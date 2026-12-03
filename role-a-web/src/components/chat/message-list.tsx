@@ -4,6 +4,7 @@ import { AlertTriangle, BookmarkCheck, Check, Copy, Loader2, RefreshCw, Search, 
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
+import { BrandMark } from "@/components/brand/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Chip, Skeleton } from "@/components/ui/misc";
 import type { ChatMessage } from "@/hooks/use-agent-chat";
@@ -70,8 +71,8 @@ function StoreSearchLinks({ part }: { part: Extract<MessagePart, { type: "produc
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>{t("searchOtherShops")}</span>
       {links.map(({ label, url }) => (
-        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="glass-pill rounded-full px-3 py-1.5 font-medium">
-          {label} ↗
+        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="editorial-pill px-3 py-1.5 font-medium">
+          {label} <span aria-hidden>↗</span>
         </a>
       ))}
     </div>
@@ -94,16 +95,16 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-3 py-4 sm:px-4">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 pb-6 pt-4 sm:px-6">
       {messages.map((m) =>
         m.role === "user" ? (
           <div key={m.id} className="flex justify-end">
             <div
-              className="animate-glass-rise max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-md px-4 py-2.5 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_26px_-14px_rgba(15,26,21,0.55)] transition-[background] duration-700"
+              className="animate-glass-rise max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed transition-[background] duration-700"
               style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              {m.imageData && <img src={m.imageData} alt={t("imagePreview")} className="mb-2 max-h-56 max-w-full rounded-xl object-contain" />}
+              {m.imageData && <img src={m.imageData} alt={t("imagePreview")} className="mb-2 max-h-56 max-w-full rounded-lg object-contain" />}
               {m.content}
             </div>
           </div>
@@ -128,15 +129,15 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
 function ActionIcon({ action }: { action: string }) {
   switch (action) {
     case "open_style_studio":
-      return <Sparkles className="size-3.5 text-room-accent" />;
+      return <Sparkles className="size-3.5" strokeWidth={1.8} />;
     case "open_search_page":
-      return <Search className="size-3.5 text-room-accent" />;
+      return <Search className="size-3.5" strokeWidth={1.8} />;
     case "save_outfit":
-      return <BookmarkCheck className="size-3.5 text-room-accent" />;
+      return <BookmarkCheck className="size-3.5" strokeWidth={1.8} />;
     case "update_profile":
-      return <UserCheck className="size-3.5 text-room-accent" />;
+      return <UserCheck className="size-3.5" strokeWidth={1.8} />;
     default:
-      return <SlidersHorizontal className="size-3.5 text-room-accent" />;
+      return <SlidersHorizontal className="size-3.5" strokeWidth={1.8} />;
   }
 }
 
@@ -152,32 +153,36 @@ function AssistantMessage({
   const error = m.parts.find((p): p is Extract<MessagePart, { type: "error" }> => p.type === "error");
 
   return (
-    <div className="animate-glass-rise flex flex-col gap-2">
+    <div className="animate-glass-rise flex flex-col gap-3">
       <span className="flex items-center gap-2">
-        <span className="size-5 rounded-full bg-[radial-gradient(circle_at_32%_28%,#ffffff_0%,#cfe3d3_45%,#8bb395_100%)] shadow-[0_2px_8px_rgba(31,52,44,0.25)]" aria-hidden />
+        <BrandMark className="size-7 shrink-0" weight={8} />
         <span className="eyebrow-label">{agentName || t("agentLabel")}</span>
       </span>
 
       {m.pending && !m.content && !m.parts.length && (
         <div className="flex flex-col gap-2" aria-live="polite">
-          <p className="glass-pill inline-flex items-center gap-2 self-start rounded-full px-3.5 py-1.5 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin text-room-accent" />
+          <p className="inline-flex items-center gap-2 self-start text-[13px] text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" />
             {t.has(`status.${m.status}`) ? t(`status.${m.status}`) : (m.statusMessage || t("status.working"))}
           </p>
           {m.status === "searching_sources" && (
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="glass h-[72px] rounded-2xl" />
+            <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex flex-col gap-2">
+                  <Skeleton className="aspect-[3/4] rounded-xl" />
+                  <Skeleton className="h-3 w-2/3 rounded-full" />
+                  <Skeleton className="h-3 w-1/3 rounded-full" />
+                </div>
               ))}
             </div>
           )}
         </div>
       )}
 
-      {m.content && <div className="glass max-w-[92%] self-start whitespace-pre-wrap rounded-[22px] rounded-tl-md px-4 py-2.5 text-sm leading-relaxed">{m.content}</div>}
+      {m.content && <div className="max-w-[95%] self-start whitespace-pre-wrap text-[15px] leading-[1.7] text-foreground text-pretty">{m.content}</div>}
 
       {clarify && (
-        <div className="glass flex max-w-[92%] flex-col gap-2.5 self-start rounded-[22px] rounded-tl-md px-4 py-3 text-sm">
+        <div className="flex max-w-[95%] flex-col gap-3 self-start text-[15px] leading-relaxed">
           <p>{clarify.question}</p>
           <div className="flex flex-wrap gap-2">
             {clarify.quickReplies.map((r) => (
@@ -197,14 +202,14 @@ function AssistantMessage({
               <Loader2 className="size-3 animate-spin" /> {tc("reordering")}
             </p>
           )}
-          <div className={`grid gap-0.5 transition-opacity sm:grid-cols-2 ${reordering ? "opacity-60" : ""}`}>
+          <div className={`mt-1 grid grid-cols-2 gap-x-3 gap-y-6 transition-opacity sm:grid-cols-3 ${reordering ? "opacity-60" : ""}`}>
             {products.items.map((p) => (
               <ProductCard key={p.id} p={p} />
             ))}
           </div>
           {products.total > products.items.length && (
-            <Link href={searchHref(products)} onClick={() => onViewAll(products)} className="glass-pill self-start rounded-full px-4 py-1.5 text-xs font-semibold transition-transform hover:-translate-y-px">
-              {t("viewAll", { total: products.total })} →
+            <Link href={searchHref(products)} onClick={() => onViewAll(products)} className="editorial-pill mt-1 self-start px-4 py-1.5 text-xs font-semibold">
+              {t("viewAll", { total: products.total })} <span aria-hidden>→</span>
             </Link>
           )}
         </div>
@@ -219,7 +224,7 @@ function AssistantMessage({
               key={`${act.action}-${idx}`}
               type="button"
               onClick={() => onRunAction?.(act)}
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-transform hover:-translate-y-px"
+              className="editorial-pill cursor-pointer px-3.5 py-1.5 text-xs font-semibold"
             >
               <ActionIcon action={act.action} />
               <span>{act.label || act.action}</span>
@@ -230,7 +235,7 @@ function AssistantMessage({
       )}
 
       {error && (
-        <div className="glass flex items-start gap-2 rounded-2xl border-destructive/40 px-3.5 py-2.5 text-sm" role="alert">
+        <div className="flex items-start gap-2.5 rounded-xl border border-hairline bg-surface px-4 py-3 text-sm" role="alert">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="flex-1">
             <p>
@@ -249,7 +254,7 @@ function AssistantMessage({
       )}
 
       {!m.pending && m.content && (
-        <div className="flex gap-1">
+        <div className="-ml-1.5 -mt-1 flex gap-0.5 text-muted-foreground">
           <Button
             size="icon-sm"
             variant="ghost"
