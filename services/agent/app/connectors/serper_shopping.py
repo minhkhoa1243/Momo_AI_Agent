@@ -7,7 +7,7 @@ import time
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
@@ -43,6 +43,23 @@ def _is_google_shopping_offer_link(link: str) -> bool:
         return False
     q = (url.query or "").lower()
     return url.path.startswith("/search") and ("ibp=oshop" in q or "udm=28" in q or "tbm=shop" in q)
+
+
+def _resolve_shop_url(link: str, source: ProductSource, title: str, shop_name: str = "") -> str:
+    """Replace Google Shopping overlay URLs (`google.com/search?ibp=oshop...`) with working direct store search URLs."""
+    if not _is_google_shopping_offer_link(link):
+        return link
+    kw = title.strip() or shop_name.strip() or "thời trang"
+    if source == ProductSource.SHOPEE:
+        return f"https://shopee.vn/search?keyword={quote_plus(kw)}"
+    if source == ProductSource.TIKTOK_SHOP:
+        return f"https://www.tiktok.com/search?q={quote_plus(f'{kw} tiktok shop')}"
+    if source == ProductSource.LAZADA:
+        return f"https://www.lazada.vn/catalog/?q={quote_plus(kw)}"
+    if source == ProductSource.TIKI:
+        return f"https://tiki.vn/search?q={quote_plus(kw)}"
+    q = f"{shop_name.strip()} {kw}".strip() if shop_name.strip() and "google" not in shop_name.lower() else kw
+    return f"https://www.google.com/search?q={quote_plus(q)}"
 
 
 def _infer_source_from_link_or_shop(link: str, shop_name: str = "") -> ProductSource | None:
@@ -184,7 +201,7 @@ class SerperShoppingConnector(BaseConnector):
                     sold_count=0,
                     shop_name=shop,
                     shop_badge=None,
-                    url=link,
+                    url=_resolve_shop_url(link, src, title, shop),
                     images=[str(img)] if img else [],
                     fetched_at=now,
                 )

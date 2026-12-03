@@ -3,7 +3,7 @@
 import { Ellipsis, ExternalLink, Heart, ImageOff, Shirt } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCart } from "@/hooks/use-cart";
 import { buyUrl, type ProductCard as Card } from "@/lib/contracts/product";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
@@ -20,6 +20,7 @@ export function ProductCard({ p, className }: { p: Card; className?: string }) {
   const tc = useTranslations("cart");
   const router = useRouter();
   const cart = useCart();
+  const menuRef = useRef<HTMLDetailsElement>(null);
   const [imgIdx, setImgIdx] = useState(0);
   const saved = cart.items.some((item) => item.id === p.id);
   const source = ts.has(p.source) ? ts(p.source) : p.source;
@@ -28,7 +29,19 @@ export function ProductCard({ p, className }: { p: Card; className?: string }) {
   const originalPrice = p.original_price && p.original_price > p.price ? p.original_price : null;
   const shopLink = { href: buyUrl(p), target: "_blank", rel: "noopener noreferrer sponsored", onClick: () => trackClickOut(p) };
 
+  useEffect(() => {
+    function handleOutsidePointerDown(event: PointerEvent) {
+      const menu = menuRef.current;
+      if (menu?.open && !menu.contains(event.target as Node)) {
+        menu.open = false;
+      }
+    }
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    return () => document.removeEventListener("pointerdown", handleOutsidePointerDown);
+  }, []);
+
   function styleWith() {
+    if (menuRef.current) menuRef.current.open = false;
     sessionStorage.setItem(STUDIO_SEED_KEY, JSON.stringify(p));
     router.push(`/studio?seed=${encodeURIComponent(p.id)}`);
   }
@@ -43,10 +56,7 @@ export function ProductCard({ p, className }: { p: Card; className?: string }) {
               onError={() => setImgIdx((index) => index + 1)} className="size-full object-cover" />
           ) : <ImageOff className="size-6 text-muted-foreground" />}
         </a>
-        <details className="product-tile__menu"
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-          }}
+        <details ref={menuRef} className="product-tile__menu"
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !event.currentTarget.open) return;
             event.stopPropagation();
@@ -57,7 +67,10 @@ export function ProductCard({ p, className }: { p: Card; className?: string }) {
             <Ellipsis aria-hidden />
           </summary>
           <div className="product-tile__actions surface-strong">
-            <a {...shopLink}><ExternalLink aria-hidden />{t("openStore")}</a>
+            <a {...shopLink} onClick={() => {
+              trackClickOut(p);
+              if (menuRef.current) menuRef.current.open = false;
+            }}><ExternalLink aria-hidden />{t("openStore")}</a>
             <button type="button" onClick={styleWith}><Shirt aria-hidden />{t("outfit")}</button>
           </div>
         </details>

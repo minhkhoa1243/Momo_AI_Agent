@@ -500,6 +500,7 @@ async def test_placeholder_filter_402_cooldown_aq_ai_studio_fallback_and_serper_
     )
     assert len(prods) == 1
     assert prods[0].source == ProductSource.SHOPEE
+    assert prods[0].url.startswith("https://shopee.vn/search?keyword=")
     assert prods[0].price == 199_000
     assert prods[0].rating == 4.9
     assert prods[0].rating_count == 42
