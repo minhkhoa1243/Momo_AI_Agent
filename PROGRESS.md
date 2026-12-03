@@ -29,6 +29,20 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Đổi thương hiệu web sang ViseShoper + logo
+- **Đã làm:** Mọi chữ MOMO/MoMo/momo style hiện trên web đổi thành ViseShoper (tiêu đề tab, wordmark topbar, `app.name`, Studio, trang đăng nhập, thông báo hết lượt, tên theme `momo`; id theme giữ nguyên). Logo hướng A "Móc treo đan": favicon (`favicon.ico` 16/32/48, `icon.svg`, `apple-icon.png`) và avatar trợ lý trong chat (`BrandMark`, tự đổi rêu+san hô / kem+đào theo sáng-tối qua `--brand-mark-*`). Câu chào và tên tự xưng của agent đổi sang ViseShoper.
+- **File:** `role-a-web/src/app/{favicon.ico,icon.svg,apple-icon.png,layout.tsx,globals.css}`, `role-a-web/src/components/brand/brand-mark.tsx` (mới), `role-a-web/src/components/{chat/message-list,shell/glass-topbar}.tsx`, `role-a-web/src/lib/theme.ts`, `role-a-web/src/messages/{vi,en}.json`, `services/agent/app/pipeline/{intent_parser,agent_runtime}.py`.
+- **Test:** `tsc --noEmit` sạch; `eslint` file sửa 0 lỗi; `vitest` 96 passed; `ruff check` 2 file Python sạch; `pytest` 191 passed, 21 failed + 2 error, đều do venv local thiếu `google` (google-genai) và `supabase`, không test nào dính chuỗi tên. Đã xem trên trình duyệt (dev server :3000): tiêu đề, wordmark, 3 thẻ icon, avatar sáng/tối đúng.
+- **Còn dở / tiếp theo:** Tên nội bộ (class CSS `momo-*`, key localStorage, User-Agent, tên service backend, harness prompt) cố ý giữ nguyên để không mất dữ liệu người dùng.
+- **Ghi chú:** File logo gốc (SVG/PNG) chưa nằm trong repo. Thấy lỗi console "Transition was aborted because of timeout" lúc HMR tải lại trang, đến từ `<ViewTransition>` sẵn có, không do thay đổi này.
+
+### 2026-12-03 · Claude Code · Redesign UI editorial (Chat · Style studio · Saved)
+- **Đã làm:** Token màu mới (`--bg-canvas/surface/subtle`, `--border-hairline`, `--text-*`, `--accent-primary`, `--badge-accent`) cho sáng (mặc định) và tối, font Newsreader + Plus Jakarta Sans (có subset tiếng Việt). Thanh trên cùng mới (nút lịch sử, wordmark serif), ngăn lịch sử thu gọn được, composer dạng viên nang, thẻ sản phẩm lookbook 3:4 (nút lưu vào tủ đồ = POST `/api/outfits` 1 món), tab Đã lưu có lọc Tất cả/Món đồ/Outfit + sắp xếp, Studio phủ lớp `style-studio-editorial.css` (lưới chấm, thẻ flat-lay, khung 3D, ánh sáng `RoomEnvironment`).
+- **File:** `role-a-web/src/app/{globals.css,layout.tsx}`, `role-a-web/src/components/{shell/glass-topbar,history/sidebar,chat/*,saved/saved-view,ui/*,providers}.tsx`, `role-a-web/src/components/style-studio/{style-studio-editorial.css,style-studio-view.tsx,outfit-ui/MannequinStage.tsx}`, `role-a-web/src/lib/theme.ts`, `role-a-web/src/messages/{vi,en}.json`.
+- **Test:** `tsc --noEmit` sạch; `eslint` 0 lỗi (11 cảnh báo cũ ở file không sửa); `vitest` 96 passed; `next build` thành công; chụp màn hình sáng/tối/mobile bằng Chromium headless với agent mock, không lỗi console.
+- **Còn dở / tiếp theo:** Chưa kiểm thử tab Đã lưu khi đã đăng nhập (chỉ chụp trạng thái khách). Nút lưu món trong chat chưa có test tự động.
+- **Ghi chú:** Không đổi API, schema, SSE hay `services/agent/`. Chọn Newsreader thay Instrument Serif vì Instrument Serif không có dấu tiếng Việt. Thanh điều khiển Studio vẫn còn chữ tiếng Việt viết cứng ("Trước/Sau", "3D CẢ OUTFIT") từ trước, chưa đưa vào i18n.
+
 ### 2026-12-02 · Antigravity · Cập nhật model tạo ảnh Vertex AI thực tế (`gemini-3.1-flash-image`) & ưu tiên slot #1 cho khóa Vertex $300
 - **Đã làm:** Qua kiểm thử thực tế trên Vertex AI Express (`asia-southeast1`), cập nhật model tạo ảnh mặc định sang `gemini-3.1-flash-image` (kèm fallback `gemini-2.5-flash-image`, timeout 18s cho cutout isolation) trên `OutfitSettings`, `NanoBananaRender`, và `ProductCutoutService`; đưa `VERTEX_API_KEY` lên vị trí đầu tiên trong `all_gemini_api_keys` và bổ sung `gemini-3.5-flash` vào chuỗi fallback của `GeminiVision`.
 - **File:** `services/agent/app/{config.py,outfit/config.py,outfit/providers/render.py,outfit/providers/vision.py,outfit/product_cutout.py}`, `services/agent/.env.example`, `services/agent/tests/test_api_key_rotation_and_reviews.py`.

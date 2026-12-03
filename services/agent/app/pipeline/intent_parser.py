@@ -1118,9 +1118,9 @@ class IntentParser:
                 )
             else:
                 conversational_reply = (
-                    "Chào bạn! Mình là trợ lý tìm đồ thời trang MoMo. Bạn đang muốn tìm áo, quần, giày hay phối cả set trong tầm giá nào cứ nhắn mình nhé!"
+                    "Chào bạn! Mình là trợ lý tìm đồ thời trang ViseShoper. Bạn đang muốn tìm áo, quần, giày hay phối cả set trong tầm giá nào cứ nhắn mình nhé!"
                     if detected_locale == "vi"
-                    else "Hi! I'm your MoMo fashion assistant. Tell me what item, style, or budget you're looking for and I'll find matching options!"
+                    else "Hi! I'm your ViseShoper fashion assistant. Tell me what item, style, or budget you're looking for and I'll find matching options!"
                 )
 
         # Clarification gate (Overview §3.1): only ask 1 question when the query is genuinely broad/vague
