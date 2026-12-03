@@ -571,8 +571,18 @@ def test_previous_products_followup_ignores_casual_sao_while_keeping_star_rating
         "reviews?",
         "so sánh giá",
         "cái nào tốt",
+        "cái nào ok",
+        "mẫu nào được",
     ):
         assert is_previous_products_followup(eval_q, empty_preview, has_previous_products=True) is True
+
+
+@pytest.mark.asyncio
+async def test_question_phrases_are_never_misclassified_as_brand():
+    parser = IntentParser(LocalHeuristicProvider())
+    for q in ("cái nào ok", "mẫu nào đẹp", "món nào tốt"):
+        intent, _ = await parser.parse(q)
+        assert intent.brand is None
 
 
 @pytest.mark.asyncio

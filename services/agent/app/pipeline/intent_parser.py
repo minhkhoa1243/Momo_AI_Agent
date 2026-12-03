@@ -515,6 +515,10 @@ class IntentParser:
         if not explicit and (
             norm in _CONVERSATIONAL_EXACT
             or norm in _NON_BRAND_TERMS
+            or re.search(
+                r"\b(?:cai|mau|mon)\s+nao\b|\b(?:nao\s+(?:ok|oke|okay|tot|on|dep|re|duoc)|which\s+one)\b",
+                norm,
+            )
             or any(p in f" {norm} " for p in _PROFANITY_OR_VENTING)
             or any(hint in f" {norm} " for hint in _SHOPPING_ACTION_HINTS)
         ):
