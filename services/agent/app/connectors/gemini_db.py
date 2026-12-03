@@ -266,9 +266,7 @@ class GeminiDatabaseConnector(BaseConnector):
         if intent.brand:
             base_terms.append(intent.brand)
 
-        budget_allows_llm = (
-            self._api_budget is None or not self._api_budget.is_provider_cooled_down("gemini")
-        )
+        budget_allows_llm = self._api_budget is None or not self._api_budget.is_provider_cooled_down("gemini")
         use_llm_planner = self.is_enabled and budget_allows_llm and self._needs_llm_query_expansion(intent)
         plan = await self.plan_queries(intent) if use_llm_planner else None
 

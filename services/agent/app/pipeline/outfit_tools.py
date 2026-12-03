@@ -56,10 +56,9 @@ def _resolve_item_gender(title: str, explicit_gender: str | None) -> str:
 
 
 def _outfit_gender_coherent(items: list[OutfitItemSpec]) -> bool:
-    genders = {
-        g for it in items if (g := _resolve_item_gender(it.title, it.gender)) in {"male", "female"}
-    }
+    genders = {g for it in items if (g := _resolve_item_gender(it.title, it.gender)) in {"male", "female"}}
     return len(genders) <= 1
+
 
 _OCCASION_MAP: dict[str, Occasion] = {
     "work": "work",

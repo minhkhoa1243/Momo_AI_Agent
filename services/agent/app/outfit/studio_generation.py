@@ -143,7 +143,6 @@ class StudioJob(BaseModel):
         | None
     ) = None
 
-
     @property
     def can_retry(self) -> bool:
         return self.stage == "failed" or (
@@ -320,17 +319,29 @@ class StudioGeneration:
         except Exception:
             await self.store.release(lock)
             raise
-        task = asyncio.create_task(self._run(
-            job, f"studio-ai/{digest}", references, pictures, lock,
-            try_on=try_on, mannequin_gender=request.mannequin_gender,
-        ))
+        task = asyncio.create_task(
+            self._run(
+                job,
+                f"studio-ai/{digest}",
+                references,
+                pictures,
+                lock,
+                try_on=try_on,
+                mannequin_gender=request.mannequin_gender,
+            )
+        )
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
         return job
 
     async def _photo(
-        self, references: list[StudioReference], pictures: list[bytes], *, front: bytes | None = None,
-        try_on: bool = False, mannequin_gender: Literal["male", "female"] | None = None,
+        self,
+        references: list[StudioReference],
+        pictures: list[bytes],
+        *,
+        front: bytes | None = None,
+        try_on: bool = False,
+        mannequin_gender: Literal["male", "female"] | None = None,
     ) -> bytes:
         from google.genai import types
 

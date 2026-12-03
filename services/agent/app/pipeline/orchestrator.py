@@ -1123,7 +1123,9 @@ class AgentOrchestrator:
             if req.price_min is not None:
                 intent.price_min = max(req.price_min, intent.price_min or 0)
             if req.price_max is not None:
-                intent.price_max = min(req.price_max, intent.price_max) if intent.price_max is not None else req.price_max
+                intent.price_max = (
+                    min(req.price_max, intent.price_max) if intent.price_max is not None else req.price_max
+                )
             if req.sources:
                 intent.include_sources = list(req.sources)
             intent.forbid_multipack = True

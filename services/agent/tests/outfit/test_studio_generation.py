@@ -91,9 +91,14 @@ async def test_try_on_uses_all_garments_once_and_regenerate_bypasses_cache(tmp_p
     assert "masculine" in context
     assert len(reference_parts) == 6
     assert all(part.inline_data.data == photo for part in reference_parts[1::2])
-    assert all(f'"slot": "{slot}"' in label for slot, label in zip(
-        ("bottom", "shoes", "top"), reference_parts[::2], strict=True,
-    ))
+    assert all(
+        f'"slot": "{slot}"' in label
+        for slot, label in zip(
+            ("bottom", "shoes", "top"),
+            reference_parts[::2],
+            strict=True,
+        )
+    )
     assert (await service.start(request)).id == first.id
     generate.assert_awaited_once()
     create.assert_not_called()

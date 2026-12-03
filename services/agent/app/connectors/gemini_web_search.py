@@ -198,9 +198,7 @@ class GeminiWebSearchConnector(BaseConnector):
     ):
         self._api_key = (api_key or "").strip()
         self._key_pool = (
-            key_pool
-            if key_pool is not None
-            else ApiKeyPool("gemini", [self._api_key] if self._api_key else [])
+            key_pool if key_pool is not None else ApiKeyPool("gemini", [self._api_key] if self._api_key else [])
         )
         self._clients_by_key: dict[str, Any] = {}
         self._model = model
@@ -462,7 +460,9 @@ class GeminiWebSearchConnector(BaseConnector):
                     source = _infer_source_from_url(safe_url, grounding_title=matched_chunk_title, shop_name=shop_name)
             if not safe_url or source is None or safe_url in seen_urls:
                 continue
-            if intent.brand and not brand_evidence(intent.brand, brand=brand or "", title=title, shop=shop_name, url=safe_url):
+            if intent.brand and not brand_evidence(
+                intent.brand, brand=brand or "", title=title, shop=shop_name, url=safe_url
+            ):
                 continue
             if not matches_garment_scope(intent.raw_query, title, category):
                 continue
@@ -495,9 +495,7 @@ class GeminiWebSearchConnector(BaseConnector):
             sold_count = int(sold_raw) if isinstance(sold_raw, (int, float)) and sold_raw > 0 else 0
             raw_hl = item.get("review_highlights")
             review_highlights = (
-                [str(x).strip()[:160] for x in raw_hl if str(x).strip()][:3]
-                if isinstance(raw_hl, list)
-                else []
+                [str(x).strip()[:160] for x in raw_hl if str(x).strip()][:3] if isinstance(raw_hl, list) else []
             )
             shop_badge = str(item.get("shop_badge") or "").strip() or ("Web Verified" if grounding_chunks else None)
 

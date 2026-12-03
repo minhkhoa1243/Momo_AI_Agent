@@ -306,7 +306,9 @@ async def test_agent_runtime_rotates_from_gemini_and_failing_openai_to_free_groq
     fake_gemini._key_pool = ApiKeyPool("gemini", ["AIzaDead"])
     fake_gemini._clients_by_key = {}
     fake_gemini._override_client = SimpleNamespace(
-        models=SimpleNamespace(generate_content=lambda **kw: (_ for _ in ()).throw(RuntimeError("429 RESOURCE_EXHAUSTED")))
+        models=SimpleNamespace(
+            generate_content=lambda **kw: (_ for _ in ()).throw(RuntimeError("429 RESOURCE_EXHAUSTED"))
+        )
     )
     fake_gemini._model = "gemini-3.5-flash-lite"
     fake_gemini._fallback_models = []
@@ -323,7 +325,9 @@ async def test_agent_runtime_rotates_from_gemini_and_failing_openai_to_free_groq
         api_budget=gov,
     )
 
-    chunks = [c async for c in runtime.run_stream(ChatStreamRequest(message="tìm quần jeans nam đen", locale="vi"), "tr-groq")]
+    chunks = [
+        c async for c in runtime.run_stream(ChatStreamRequest(message="tìm quần jeans nam đen", locale="vi"), "tr-groq")
+    ]
     events = _parse_sse(chunks)
     telemetry = next(d for ev, d in events if ev == "telemetry")
     assert telemetry["pipeline_mode"] == "structured_agent_failover"
@@ -543,6 +547,3 @@ def test_google_keys_prioritized_first_and_vertex_300_credits_wired_to_premium_o
     chain = build_render_chain(o_cfg)
     assert isinstance(chain[0], NanoBananaRender)
     assert chain[0].available() is True
-
-
-

@@ -269,7 +269,6 @@ async def test_serper_organic_fallback_checks_the_exact_vnd_offer(monkeypatch):
     assert [(item.url, item.price) for item in products] == [(listing, 259000)]
 
 
-
 @pytest.mark.asyncio
 async def test_serper_keeps_fast_marketplaces_when_another_times_out(monkeypatch):
     clients = set()

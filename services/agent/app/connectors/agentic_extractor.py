@@ -154,7 +154,7 @@ def _next_flight_text(soup: BeautifulSoup) -> str:
         if not text.startswith(prefix) or not text.endswith(")"):
             continue
         try:
-            frame = json.loads(text[len(prefix):-1])
+            frame = json.loads(text[len(prefix) : -1])
         except (ValueError, RecursionError):
             continue
         if isinstance(frame, list) and len(frame) == 2 and frame[0] == 1 and isinstance(frame[1], str):
@@ -336,16 +336,18 @@ class AgenticWebExtractor:
                 continue
             review = item.get("review")
             review = review if isinstance(review, dict) else {}
-            offers.append({
-                "link": urljoin(url, href),
-                "title": title,
-                "price": price,
-                "imageUrl": urljoin(url, thumbnail),
-                "brand": "Coolmate",
-                "source": "Coolmate Official Store",
-                "rating": review.get("ratingValue"),
-                "ratingCount": review.get("ratingCount"),
-            })
+            offers.append(
+                {
+                    "link": urljoin(url, href),
+                    "title": title,
+                    "price": price,
+                    "imageUrl": urljoin(url, thumbnail),
+                    "brand": "Coolmate",
+                    "source": "Coolmate Official Store",
+                    "rating": review.get("ratingValue"),
+                    "ratingCount": review.get("ratingCount"),
+                }
+            )
         return offers
 
     async def extract_structured_offer(self, url: str) -> dict[str, Any] | None:

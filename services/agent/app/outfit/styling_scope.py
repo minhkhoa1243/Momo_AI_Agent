@@ -81,8 +81,8 @@ def _gender_markers(raw: str, folded: str) -> tuple[bool, bool, bool]:
     """(female, male, unisex) markers found in a product's title or metadata."""
     ascii_only = raw.isascii()
     unisex = _matches(raw, _UNISEX_VI) or (ascii_only and _matches(folded, _UNISEX_ASCII))
-    female = _matches(raw, _FEMALE_VI) or _matches(folded, _FEMALE_EN) or (
-        ascii_only and _matches(folded, _FEMALE_ASCII)
+    female = (
+        _matches(raw, _FEMALE_VI) or _matches(folded, _FEMALE_EN) or (ascii_only and _matches(folded, _FEMALE_ASCII))
     )
     male = _matches(raw, _MALE_VI) or _matches(folded, _MALE_EN)
     return female, male, unisex
@@ -123,9 +123,7 @@ class StylingScope:
     def _slot_ok(self, item: CandidateProduct, category: Category) -> bool:
         classified = classify_fashion_title(item.title)
         if category == "tops" and item.category in {"tops", "outerwear"}:
-            return classified == "tops" or (
-                classified == "outerwear" and _matches(_scope_text(item.title), _LAYER_TOP)
-            )
+            return classified == "tops" or (classified == "outerwear" and _matches(_scope_text(item.title), _LAYER_TOP))
         return item.category == category and classified == category
 
     def accepts(self, item: CandidateProduct, category: Category) -> bool:
@@ -137,9 +135,18 @@ class StylingScope:
             return False
         title = _scope_text(item.title)
         attributes = item.attributes
-        evidence_raw = " ".join(str(attributes.get(k) or "") for k in (
-            "category", "subcategory", "source_category", "tags", "gender", "age_group", "audience",
-        ))
+        evidence_raw = " ".join(
+            str(attributes.get(k) or "")
+            for k in (
+                "category",
+                "subcategory",
+                "source_category",
+                "tags",
+                "gender",
+                "age_group",
+                "audience",
+            )
+        )
         evidence = _scope_text(evidence_raw)
         text = f"{title} {evidence}"
         # "baby tee" is an adult garment name, not childrenswear.

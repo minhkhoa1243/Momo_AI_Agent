@@ -34,6 +34,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Agent CI: sửa bước `ruff format --check`
+- **Đã làm:** CI dừng ở `uv run ruff format --check app tests` (30 file chưa format). Đã chạy `uv run ruff format app tests` (ruff 0.17.6). Chỉ đổi cách xuống dòng, không đổi logic.
+- **File:** 30 file trong `services/agent/app` và `services/agent/tests` (vd. `app/pipeline/orchestrator.py`, `app/outfit/*.py`).
+- **Test:** `ruff format --check`: 146 files already formatted; `ruff check`: All checks passed; `uv run pytest -q`: 283 passed, 26 failed, 2 errors, giống trước khi format (local thiếu `google`/`supabase`, lỗi cấu hình Gemini/Google Search).
+- **Còn dở / tiếp theo:** commit + push rồi xem bước `pytest -v` trên CI. Bước này chưa từng chạy trên CI vì bị chặn ở bước format, nên chưa biết có pass không.
+
 ### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Style Studio: nút "Lưu outfit" ở thanh dưới
 - **Đã làm:** Thêm nút "Lưu outfit" vào thanh dưới Studio (giữa nút xoay và "Styling assistant"), gọi lại `save()` có sẵn: đăng nhập → `POST /api/outfits`, khách → `guestOutfits` (localStorage); set hiện ở Cart → Saved outfit sets. Lưu xong nút thành "Đã lưu ✓", là link tới `/saved#saved-sets-heading`; đổi món bất kỳ thì nút trở lại "Lưu outfit" (qua `changed()` sẵn có). Thêm chuỗi `styleStudio.viewSavedSets`.
 - **File:** `role-a-web/src/components/style-studio/outfit-ui/{StudioDock,OutfitStage}.tsx`, `role-a-web/src/components/style-studio/outfit-ui/types.ts`, `role-a-web/src/components/style-studio/style-studio-view.tsx`, `role-a-web/src/messages/{vi,en}.json`.

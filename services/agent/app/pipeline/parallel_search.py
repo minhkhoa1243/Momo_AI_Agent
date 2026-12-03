@@ -157,7 +157,12 @@ class ParallelSearchEngine:
             if self._api_budget is not None:
                 if connector.name in _GEMINI_LIVE_CONNECTORS and ApiBudgetGovernor.is_rate_limit_error(exc):
                     self._api_budget.record_rate_limit("gemini")
-                elif "403" in str(exc) and connector.name in {"tiki_live", "woocommerce_store", "rvb_store", "hi_store"}:
+                elif "403" in str(exc) and connector.name in {
+                    "tiki_live",
+                    "woocommerce_store",
+                    "rvb_store",
+                    "hi_store",
+                }:
                     self._api_budget.record_connector_block(connector.name, err)
             return (
                 connector.name,
@@ -249,14 +254,10 @@ class ParallelSearchEngine:
             has_gemini_web = any(c.name == "gemini_web_search" for c in (*active, *extra))
             if has_gemini_web and not only_shopee_tiktok:
                 extra = [
-                    c
-                    for c in extra
-                    if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
+                    c for c in extra if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
                 ]
                 active = [
-                    c
-                    for c in active
-                    if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
+                    c for c in active if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
                 ]
             elif only_shopee_tiktok:
                 promoted = [c for c in extra if c.name == "shopee_tiktok_search"]
@@ -303,8 +304,11 @@ class ParallelSearchEngine:
                 fb_outcomes = await asyncio.gather(
                     *(
                         self._run_connector(
-                            c, intent, limit_per_source,
-                            session_key=session_key, timeout_cap_seconds=connector_timeout_cap_seconds,
+                            c,
+                            intent,
+                            limit_per_source,
+                            session_key=session_key,
+                            timeout_cap_seconds=connector_timeout_cap_seconds,
                         )
                         for c in extra
                     )

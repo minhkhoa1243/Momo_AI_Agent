@@ -257,17 +257,28 @@ class SerperShoppingConnector(BaseConnector):
         if not self._extractor:
             return []
         product_links = list(dict.fromkeys(links))
-        product_links.sort(key=lambda url: not matches_garment_scope(
-            intent.raw_query, urlsplit(url).path, intent.category or "",
-        ))
+        product_links.sort(
+            key=lambda url: (
+                not matches_garment_scope(
+                    intent.raw_query,
+                    urlsplit(url).path,
+                    intent.category or "",
+                )
+            )
+        )
         offers = await asyncio.gather(
-            *(asyncio.wait_for(self._extractor.extract_structured_offer(link), timeout=3.5)
-              for link in product_links[:6]),
+            *(
+                asyncio.wait_for(self._extractor.extract_structured_offer(link), timeout=3.5)
+                for link in product_links[:6]
+            ),
             return_exceptions=True,
         )
         return self.normalize_shopping_results(
-            [offer for offer in offers if isinstance(offer, dict)
-             and (source != ProductSource.LOCAL_BRAND or offer.get("imageUrl"))],
+            [
+                offer
+                for offer in offers
+                if isinstance(offer, dict) and (source != ProductSource.LOCAL_BRAND or offer.get("imageUrl"))
+            ],
             intent.category,
             intent.gender,
             target_source=source,
@@ -286,24 +297,29 @@ class SerperShoppingConnector(BaseConnector):
         site_filter = (
             "(site:tiktok.com/shop OR site:shop-vn.tiktok.com)"
             if source == ProductSource.TIKTOK_SHOP
-            else f"site:{domain}" if domain else "thời trang cửa hàng sản phẩm"
+            else f"site:{domain}"
+            if domain
+            else "thời trang cửa hàng sản phẩm"
         )
 
         async def search_links(terms: str) -> list[str]:
             rows = await self._request_rows(
                 client, self.ORGANIC_ENDPOINT, {"q": terms, "gl": "vn", "hl": "vi", "num": 8}, "organic"
             )
-            return list(dict.fromkeys(
-                link for row in rows
-                if isinstance(row, dict) and (link := unwrap_search_result_url(str(row.get("link") or "")))
-            ))
+            return list(
+                dict.fromkeys(
+                    link
+                    for row in rows
+                    if isinstance(row, dict) and (link := unwrap_search_result_url(str(row.get("link") or "")))
+                )
+            )
 
         links = await search_links(f"{query} {site_filter}")
         product_links = [link for link in links if listing_source(link) == source]
         if source == ProductSource.LOCAL_BRAND and intent.brand:
-            official = next((
-                urlsplit(link).hostname for link in links if brand_evidence(intent.brand, url=link) >= 0.9
-            ), None)
+            official = next(
+                (urlsplit(link).hostname for link in links if brand_evidence(intent.brand, url=link) >= 0.9), None
+            )
             if official:
                 store_links = [link for link in links if urlsplit(link).hostname == official]
                 if all(not urlsplit(link).path.strip("/") for link in store_links):
@@ -312,15 +328,17 @@ class SerperShoppingConnector(BaseConnector):
                         scoped = await search_links(f"{terms} site:{official}")
                     except httpx.HTTPError:
                         scoped = []
-                    store_links = list(dict.fromkeys(
-                        [link for link in scoped if urlsplit(link).hostname == official] + store_links
-                    ))
+                    store_links = list(
+                        dict.fromkeys([link for link in scoped if urlsplit(link).hostname == official] + store_links)
+                    )
                 direct = [link for link in store_links if listing_source(link) == source]
                 if not direct:
                     pages = sorted(store_links, key=lambda url: not urlsplit(url).path.strip("/"))
                     found = await asyncio.gather(
-                        *(asyncio.wait_for(self._extractor.extract_store_product_links(link), timeout=2.5)
-                          for link in pages[:2]),
+                        *(
+                            asyncio.wait_for(self._extractor.extract_store_product_links(link), timeout=2.5)
+                            for link in pages[:2]
+                        ),
                         return_exceptions=True,
                     )
                     direct = [link for group in found if isinstance(group, list) for link in group]
@@ -358,9 +376,18 @@ class SerperShoppingConnector(BaseConnector):
                 and (intent.price_min is None or product.price >= intent.price_min)
                 and (intent.price_max is None or product.price <= intent.price_max)
                 and matches_garment_scope(intent.raw_query, product.title, product.category)
-                and (not intent.brand or bool(brand_evidence(
-                    intent.brand, brand=product.brand or "", title=product.title, shop=product.shop_name, url=product.url,
-                )))
+                and (
+                    not intent.brand
+                    or bool(
+                        brand_evidence(
+                            intent.brand,
+                            brand=product.brand or "",
+                            title=product.title,
+                            shop=product.shop_name,
+                            url=product.url,
+                        )
+                    )
+                )
             )
 
         async def lookup(source: ProductSource, client: httpx.AsyncClient) -> None:
@@ -392,7 +419,11 @@ class SerperShoppingConnector(BaseConnector):
         async def lookup_coolmate_shorts() -> None:
             rows = await self._coolmate_collection_rows()
             offers = self.normalize_shopping_results(
-                rows, intent.category, intent.gender, len(rows), target_source=ProductSource.LOCAL_BRAND,
+                rows,
+                intent.category,
+                intent.gender,
+                len(rows),
+                target_source=ProductSource.LOCAL_BRAND,
             )
             matched["coolmate_store"] = [product for product in offers if eligible(product)]
 

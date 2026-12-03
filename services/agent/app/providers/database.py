@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 normalize_vi = fold_text
 
+
 def _brand_filter_value(value: str) -> str | None:
     return value if re.fullmatch(r"[^%_*\\]{1,100}", value) else None
 
@@ -897,11 +898,13 @@ class SupabaseCatalogRepo(CatalogRepository):
                 if tokens:
                     patterns.add("%" + "%".join(tokens) + "%")
                 if patterns:
-                    q = q.or_(",".join(
-                        f"{field}.ilike.{pattern}"
-                        for field in ("brand", "title", "shop_name", "url")
-                        for pattern in sorted(patterns)
-                    ))
+                    q = q.or_(
+                        ",".join(
+                            f"{field}.ilike.{pattern}"
+                            for field in ("brand", "title", "shop_name", "url")
+                            for pattern in sorted(patterns)
+                        )
+                    )
             if category:
                 q = q.eq("category", category)
             if sources:
@@ -1051,7 +1054,8 @@ class SupabaseCatalogRepo(CatalogRepository):
                         p
                         for p in fallback_items
                         if any(
-                            tok in normalize_vi(f"{p.title} {p.brand or ''} {p.shop_name} {p.url} {p.category}") for tok in norm_tokens
+                            tok in normalize_vi(f"{p.title} {p.brand or ''} {p.shop_name} {p.url} {p.category}")
+                            for tok in norm_tokens
                         )
                     ]
                 elif category and norm_tokens:

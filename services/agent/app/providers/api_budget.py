@@ -154,7 +154,10 @@ class ApiBudgetGovernor:
         ledger = self._get_ledger(session_key)
         self._prune(now, ledger)
         if len(ledger.live_search_timestamps) >= self._session_live_limit:
-            return False, f"session_live_budget_reached({len(ledger.live_search_timestamps)}/{self._session_live_limit})"
+            return (
+                False,
+                f"session_live_budget_reached({len(ledger.live_search_timestamps)}/{self._session_live_limit})",
+            )
         if len(ledger.total_api_timestamps) >= self._session_total_limit:
             return False, f"session_api_budget_reached({len(ledger.total_api_timestamps)}/{self._session_total_limit})"
         if len(self._global_calls) >= self.effective_global_rpm_limit:

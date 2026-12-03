@@ -353,10 +353,33 @@ def _brand_candidate(message: str) -> tuple[str | None, bool]:
 
 
 _NON_BRAND_TERMS = {
-    "nam", "nu", "men", "women", "male", "female", "unisex", "tre em",
-    "do", "quan ao", "thoi trang", "fashion", "clothes", "hang moi",
-    "shopee", "tiki", "lazada", "tiktok", "tiktok shop", "local brand",
-    "tim kiem", "search", "review", "reviews", "price", "gia", "xin chao",
+    "nam",
+    "nu",
+    "men",
+    "women",
+    "male",
+    "female",
+    "unisex",
+    "tre em",
+    "do",
+    "quan ao",
+    "thoi trang",
+    "fashion",
+    "clothes",
+    "hang moi",
+    "shopee",
+    "tiki",
+    "lazada",
+    "tiktok",
+    "tiktok shop",
+    "local brand",
+    "tim kiem",
+    "search",
+    "review",
+    "reviews",
+    "price",
+    "gia",
+    "xin chao",
 }
 
 _ITEM_BRAND = re.compile(
@@ -374,26 +397,24 @@ def _brand_from_item_query(message: str) -> str | None:
     tail = re.split(
         r"(?:^|\s+)(?:dưới|duoi|trên|tren|under|over|tối đa|từ|from|tại|ở|on|nam|nữ|men|women|budget)\b|\s*[<>≤≥]|"
         r"\s+(?=\d[\d.,]*(?:k|tr|m|₫|đ)\b|\d{3,}\b)",
-        message[item.end():].strip(),
+        message[item.end() :].strip(),
         maxsplit=1,
         flags=re.I,
     )[0]
     explicit = re.match(r"(?:của|brand|thương hiệu)\s+", tail, re.I)
     if explicit:
-        return _brand_candidate(tail[explicit.end():])[0]
+        return _brand_candidate(tail[explicit.end() :])[0]
     norm_tail = normalize_vi(tail)
     # Treat residual descriptors as keywords, and keep plausible new names even when typed in lowercase.
     descriptors = r"\b(?:nam|nu|men|women|mau|dep|re|tot|gon|dai|ngan|ong|chat|cotton|linen|kaki|jeans?|"
     descriptors += r"the thao|cao cap|form|slim|oversize|size|de|ben|gia|budget|trang|den|do|xanh|kem|be|with|for|"
     descriptors += r"vai|chong|di|mac|kieu|dang|nhieu|mem|day|mong|nhe|thoang|hot|sang|cong so|basic)\b"
     garment_term = any(
-        re.search(rf"\b{re.escape(term)}\b", norm_tail)
-        for _, terms in CATEGORY_PATTERNS
-        for term in terms
+        re.search(rf"\b{re.escape(term)}\b", norm_tail) for _, terms in CATEGORY_PATTERNS for term in terms
     )
     if tail and not garment_term and not re.search(descriptors, norm_tail) and not infer_color(tail):
         return _brand_candidate(tail)[0]
-    head = message[:item.start()].strip()
+    head = message[: item.start()].strip()
     if head and head[0].isupper() and not any(hint in f" {normalize_vi(head)} " for hint in _SHOPPING_ACTION_HINTS):
         return _brand_candidate(head)[0]
     return None
@@ -1070,7 +1091,9 @@ class IntentParser:
             if cleaned:
                 keywords_vi.append(" ".join(cleaned[:5]))
             if has_shorts_phrase(message):
-                keywords_vi.extend(phrase for phrase in ("quần short", "quần đùi", "quần ngắn") if phrase not in keywords_vi)
+                keywords_vi.extend(
+                    phrase for phrase in ("quần short", "quần đùi", "quần ngắn") if phrase not in keywords_vi
+                )
             for tok in cleaned:
                 if len(tok) >= 3 and tok not in keywords_vi:
                     keywords_vi.append(tok)

@@ -145,7 +145,9 @@ def test_chat_search_filters_noise_colors_shorts_intimate_and_kids():
     shoes = [
         _make_item("shoe-ok", "Giày Sneaker Nam Trắng Basic", "shoes", 550_000, gender="male", color="white"),
         _make_item("shoe-kid", "Giày Thể Thao Trẻ Em Bé Trai Trắng", "shoes", 290_000, gender="male", color="white"),
-        _make_item("shoe-box", "COMBO 2 HỘP ĐỰNG GIÀY SNEAKER NHỰA CỨNG", "shoes", 215_000, gender="male", color="white"),
+        _make_item(
+            "shoe-box", "COMBO 2 HỘP ĐỰNG GIÀY SNEAKER NHỰA CỨNG", "shoes", 215_000, gender="male", color="white"
+        ),
     ]
     assert classify_fashion_title(shoes[2].title) is None
     assert [c.id for c in ranking.rank(shoes, intent_shoes)] == ["local_brand:shoe-ok"]
@@ -168,7 +170,9 @@ async def test_orchestrator_styles_around_previous_product_without_llm(tmp_path)
     anchor = _make_item("jeans-1", "UNDER FORM JEAN PANTS - BLACK", "bottoms", 1_050_000, gender="male", color="black")
     male_top = _make_item("top-m", "Áo Thun Nam Cotton Basic Trắng", "tops", 249_000, gender="male", color="white")
     female_top = _make_item("top-f", "Áo Kiểu Nữ Croptop Hồng", "tops", 220_000, gender="female", color="pink")
-    male_shoe = _make_item("shoe-m", "Giày Sneaker Nam Trắng Minimalist", "shoes", 590_000, gender="male", color="white")
+    male_shoe = _make_item(
+        "shoe-m", "Giày Sneaker Nam Trắng Minimalist", "shoes", 590_000, gender="male", color="white"
+    )
     kid_shoe = _make_item("shoe-k", "Dép Evaphun Trẻ Em Biti's", "shoes", 220_000, gender="male", color="white")
     await repo.upsert_products([anchor, male_top, female_top, male_shoe, kid_shoe])
 
@@ -233,9 +237,15 @@ async def test_orchestrator_styles_around_previous_product_without_llm(tmp_path)
 @pytest.mark.asyncio
 async def test_agent_runtime_compose_outfit_preserves_complementary_cards(tmp_path):
     repo = LocalSQLiteCatalogRepo(tmp_path / "runtime_outfit.db")
-    anchor = _make_item("jeans-1", "Quần Jeans Nam Aristino Đen", "bottoms", 945_000, gender="male", color="black", brand="Aristino")
-    male_top = _make_item("top-m", "Áo Sơ Mi Nam Trắng Basic", "tops", 350_000, gender="male", color="white", brand="Coolmate")
-    male_shoe = _make_item("shoe-m", "Giày Sneaker Nam Trắng", "shoes", 550_000, gender="male", color="white", brand="Biti's")
+    anchor = _make_item(
+        "jeans-1", "Quần Jeans Nam Aristino Đen", "bottoms", 945_000, gender="male", color="black", brand="Aristino"
+    )
+    male_top = _make_item(
+        "top-m", "Áo Sơ Mi Nam Trắng Basic", "tops", 350_000, gender="male", color="white", brand="Coolmate"
+    )
+    male_shoe = _make_item(
+        "shoe-m", "Giày Sneaker Nam Trắng", "shoes", 550_000, gender="male", color="white", brand="Biti's"
+    )
     await repo.upsert_products([anchor, male_top, male_shoe])
 
     class ScriptedStylingLLM(LLMProvider):

@@ -190,10 +190,15 @@ class BPipelineProductSearch:
         intent = self._to_b_request(q)
         scope = (
             StylingScope(
-                q.styling_theme, q.occasion or "casual", q.gender, q.price_max, q.allow_utility,
+                q.styling_theme,
+                q.occasion or "casual",
+                q.gender,
+                q.price_max,
+                q.allow_utility,
                 lookup_blueprint(q.styling_style),
             )
-            if q.styling_theme else None
+            if q.styling_theme
+            else None
         )
         slot = q.styling_slot or q.category
         threshold = 0.25 if (q.keyword and q.fast_mode) else (0.35 if q.keyword else 0.20)
@@ -214,19 +219,28 @@ class BPipelineProductSearch:
             should_sup = (
                 None
                 if q.fast_mode
-                else (lambda products: len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3)
+                else (
+                    lambda products: len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3
+                )
             )
             search_res = await self._search_engine.search(
                 intent,
                 limit_per_source=max(48 if q.fast_mode else 40, q.limit * 3),
                 should_supplement=should_sup,
-                **({"all_sources": True, "connector_timeout_cap_seconds": self._STYLING_CONNECTOR_TIMEOUT_S} if scope else {}),
+                **(
+                    {"all_sources": True, "connector_timeout_cap_seconds": self._STYLING_CONNECTOR_TIMEOUT_S}
+                    if scope
+                    else {}
+                ),
             )
             raw_products = search_res.products
 
         diagnostics: dict[str, object] = {}
         ranked_cards = self._ranking_engine.rank(
-            raw_products, intent, relevance_threshold=threshold, **({"diagnostics": diagnostics} if scope else {}),
+            raw_products,
+            intent,
+            relevance_threshold=threshold,
+            **({"diagnostics": diagnostics} if scope else {}),
         )
         relaxed_added = 0
         if scope and len(ranked_cards) < q.limit:
@@ -238,14 +252,17 @@ class BPipelineProductSearch:
             )
             seen = {card.id for card in ranked_cards}
             extra = [
-                card for card in self._ranking_engine.rank(raw_products, relaxed_intent, relevance_threshold=0.20)
+                card
+                for card in self._ranking_engine.rank(raw_products, relaxed_intent, relevance_threshold=0.20)
                 if card.id not in seen
             ]
             relaxed_added = len(extra)
             ranked_cards = [*ranked_cards, *extra]
         if not ranked_cards and q.fast_mode and q.keyword:
             # If the specific archetype keyword had no exact match in cache, fall back to general category pool
-            relaxed_intent = intent.model_copy(update={"keywords_vi": [], "raw_query": _CATEGORY_KEYWORDS_VI.get(q.category, q.category)})
+            relaxed_intent = intent.model_copy(
+                update={"keywords_vi": [], "raw_query": _CATEGORY_KEYWORDS_VI.get(q.category, q.category)}
+            )
             ranked_cards = self._ranking_engine.rank(raw_products, relaxed_intent, relevance_threshold=0.15)
 
         excluded = set(q.exclude_ids)
@@ -270,8 +287,14 @@ class BPipelineProductSearch:
         if scope:
             log.info(
                 "styling search slot=%s category=%s query=%r upstream=%d ranked=%d relaxed_added=%d accepted=%d dropped=%s",
-                slot, q.category, q.keyword, len(raw_products), len(ranked_cards) - relaxed_added, relaxed_added,
-                len(candidates), diagnostics.get("dropped"),
+                slot,
+                q.category,
+                q.keyword,
+                len(raw_products),
+                len(ranked_cards) - relaxed_added,
+                relaxed_added,
+                len(candidates),
+                diagnostics.get("dropped"),
             )
         if q.style or q.require_studio_ready:
             candidates.sort(

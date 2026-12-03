@@ -506,7 +506,9 @@ def _build_gemini_tool_declarations(turn_mode: TurnMode = "query_and_interact") 
             parameters=types.Schema(
                 type=types.Type.OBJECT,
                 properties={
-                    "product_ids": _arr_s("Optional subset of verified product IDs to evaluate (defaults to all collected)"),
+                    "product_ids": _arr_s(
+                        "Optional subset of verified product IDs to evaluate (defaults to all collected)"
+                    ),
                 },
             ),
         ),
@@ -569,9 +571,7 @@ def _build_gemini_tool_declarations(turn_mode: TurnMode = "query_and_interact") 
             parameters=types.Schema(
                 type=types.Type.OBJECT,
                 properties={
-                    "anchor_product_id": _s(
-                        "Optional exact product ID from previous results to lock and style around"
-                    ),
+                    "anchor_product_id": _s("Optional exact product ID from previous results to lock and style around"),
                     "slots": _arr_s(
                         "Optional complementary garment slots from: tops, bottoms, outerwear, dresses, shoes, bags"
                     ),
@@ -1137,20 +1137,27 @@ class MomoAgentRuntime:
                 only_shopee_tiktok = arg_source in {"shopee", "tiktok_shop"} or (
                     bool(include_sources) and all(s.value in {"shopee", "tiktok_shop"} for s in include_sources)
                 )
-                mp_gemini_only = (
-                    self._marketplace_search is not None
-                    and list(getattr(self._marketplace_search, "active_backends", [])) == ["gemini_grounding"]
-                )
+                mp_gemini_only = self._marketplace_search is not None and list(
+                    getattr(self._marketplace_search, "active_backends", [])
+                ) == ["gemini_grounding"]
 
                 web_tasks: list[tuple[str, Any]] = []
                 if self._marketplace_search is not None and self._marketplace_search.is_enabled:
                     if not mp_gemini_only or (
-                        allow_gemini_live and (only_shopee_tiktok or self._gemini_web is None or not self._gemini_web.is_enabled)
+                        allow_gemini_live
+                        and (only_shopee_tiktok or self._gemini_web is None or not self._gemini_web.is_enabled)
                     ):
                         if self._api_budget is not None and mp_gemini_only:
                             self._api_budget.record_api_call(env.session_key, kind="live_search")
-                        web_tasks.append(("shopee_tiktok_search", self._marketplace_search.search(web_intent, limit=limit)))
-                if self._gemini_web is not None and self._gemini_web.is_enabled and allow_gemini_live and not only_shopee_tiktok:
+                        web_tasks.append(
+                            ("shopee_tiktok_search", self._marketplace_search.search(web_intent, limit=limit))
+                        )
+                if (
+                    self._gemini_web is not None
+                    and self._gemini_web.is_enabled
+                    and allow_gemini_live
+                    and not only_shopee_tiktok
+                ):
                     if self._api_budget is not None:
                         self._api_budget.record_api_call(env.session_key, kind="live_search")
                     web_tasks.append(("gemini_web_search", self._gemini_web.search(web_intent, limit=limit)))
@@ -1296,11 +1303,7 @@ class MomoAgentRuntime:
 
                     valid_slots = {"tops", "bottoms", "outerwear", "dresses", "shoes", "bags"}
                     raw_slots = args.get("slots") or []
-                    slots = [
-                        str(s).strip().lower()
-                        for s in raw_slots
-                        if str(s).strip().lower() in valid_slots
-                    ]
+                    slots = [str(s).strip().lower() for s in raw_slots if str(s).strip().lower() in valid_slots]
                     if anchor_product is not None:
                         slots = [s for s in slots if s != anchor_product.category]
                         if not slots:
@@ -1855,11 +1858,12 @@ class MomoAgentRuntime:
 
         base_intent = env.search_intent or ParsedIntent(raw_query=env.request.message, locale=locale)
         chosen_cats = {p.category for p in chosen}
-        is_outfit_selection = (
-            bool(env.composed_outfit_ids)
-            or any(t.tool == "compose_outfit" for t in env.trace)
+        is_outfit_selection = bool(env.composed_outfit_ids) or any(t.tool == "compose_outfit" for t in env.trace)
+        rank_intent = (
+            base_intent.model_copy(update={"category": None})
+            if is_outfit_selection and len(chosen_cats) > 1
+            else base_intent
         )
-        rank_intent = base_intent.model_copy(update={"category": None}) if is_outfit_selection and len(chosen_cats) > 1 else base_intent
         real_chosen = [p for p in chosen if not is_placeholder_product(p)]
         if real_chosen or self._repo.name == "supabase":
             chosen = real_chosen
@@ -1975,10 +1979,9 @@ class MomoAgentRuntime:
 
             try:
                 if hasattr(self._gemini_provider, "call_native_fc"):
-                    response, model = await self._gemini_provider.call_native_fc(
-                        contents, config, timeout_seconds=12.0
-                    )
+                    response, model = await self._gemini_provider.call_native_fc(contents, config, timeout_seconds=12.0)
                 else:
+
                     def _call_model(curr_contents=contents, curr_config=config):
                         nonlocal model
                         try:
@@ -2250,8 +2253,10 @@ class MomoAgentRuntime:
                     async for status_ev in self._run_gemini_native_loop(env, t0=t0):
                         yield status_ev
                 except Exception as exc:
-                    is_rotatable_fail = ApiBudgetGovernor.is_rate_limit_error(exc) or isinstance(exc, TimeoutError) or (
-                        "TIMEOUT" in str(exc).upper() or "UNAVAILABLE" in str(exc).upper() or "503" in str(exc)
+                    is_rotatable_fail = (
+                        ApiBudgetGovernor.is_rate_limit_error(exc)
+                        or isinstance(exc, TimeoutError)
+                        or ("TIMEOUT" in str(exc).upper() or "UNAVAILABLE" in str(exc).upper() or "503" in str(exc))
                     )
                     if is_rotatable_fail and fallback_clouds:
                         logger.warning(
@@ -2324,7 +2329,9 @@ class MomoAgentRuntime:
             and env.search_matches
             and not has_explicit_count
             and not re.search(r"\b(?:so sanh|compare|comparison)\b", user_text)
-            and not is_previous_products_followup(req.message, intent, has_previous_products=bool(req.previous_products))
+            and not is_previous_products_followup(
+                req.message, intent, has_previous_products=bool(req.previous_products)
+            )
         ):
             matches = list(env.search_matches.values())
             real_matches = [product for product in matches if not is_placeholder_product(product)]
@@ -2334,7 +2341,7 @@ class MomoAgentRuntime:
             if ranked:
                 grouped, _ = group_and_compare_prices(dedupe_ranked_cards(ranked))
                 total_found = len(grouped)
-                cards = grouped[:req.limit] if intent.chips else cover_product_sources(grouped, req.limit)
+                cards = grouped[: req.limit] if intent.chips else cover_product_sources(grouped, req.limit)
 
         is_conversational = not env.trace and not cards
 

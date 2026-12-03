@@ -81,7 +81,15 @@ def listing_source(url: str) -> ProductSource | None:
         return None
     path = parsed.path.strip("/")
     if not path or path.split("/")[0].lower() in {
-        "search", "tim-kiem", "collection", "collections", "category", "danh-muc", "blogs", "blog", "pages",
+        "search",
+        "tim-kiem",
+        "collection",
+        "collections",
+        "category",
+        "danh-muc",
+        "blogs",
+        "blog",
+        "pages",
     }:
         # Shopify can expose a product under /collections/<name>/products/<handle>.
         if "/products/" not in parsed.path:

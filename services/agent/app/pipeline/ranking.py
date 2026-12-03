@@ -49,10 +49,13 @@ def dedupe_ranked_cards(cards: list[ProductCard]) -> list[ProductCard]:
         except ValueError:
             unique.append(card)
             continue
-        query = urlencode(sorted(
-            (key, value) for key, value in parse_qsl(parsed.query)
-            if not key.lower().startswith("utm_") and key.lower() not in {"spm", "fbclid", "gclid", "ref", "source"}
-        ))
+        query = urlencode(
+            sorted(
+                (key, value)
+                for key, value in parse_qsl(parsed.query)
+                if not key.lower().startswith("utm_") and key.lower() not in {"spm", "fbclid", "gclid", "ref", "source"}
+            )
+        )
         host = (parsed.hostname or "").removeprefix("www.")
         link = (host, parsed.path.rstrip("/"), query)
         title = " ".join(words(card.title))
@@ -102,6 +105,7 @@ def is_unrequested_childrenswear(title: str, query: str) -> bool:
         return False
     t_norm = _pad_tokens(title)
     return bool(_CHILDRENSWEAR_RE.search(t_norm))
+
 
 _COMPATIBLE_COLORS: dict[str, frozenset[str]] = {
     "blue": frozenset({"blue", "navy", "denim"}),
@@ -351,8 +355,11 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
 
     # Hard brand gate when explicitly requested
     brand_match = (
-        brand_evidence(intent.brand, brand=product.brand or "", title=product.title, shop=product.shop_name or "", url=product.url)
-        if intent.brand else 0.0
+        brand_evidence(
+            intent.brand, brand=product.brand or "", title=product.title, shop=product.shop_name or "", url=product.url
+        )
+        if intent.brand
+        else 0.0
     )
     if intent.brand and not brand_match:
         return 0.0
@@ -378,10 +385,25 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     if (
         product.category == "bottoms"
         and not has_shorts_phrase(query)
-        and (has_shorts_phrase(product.title) or bool(re.search(r"\bshort\s+jeans?\b|\bjorts?\b", _pad_tokens(product.title))))
+        and (
+            has_shorts_phrase(product.title)
+            or bool(re.search(r"\bshort\s+jeans?\b|\bjorts?\b", _pad_tokens(product.title)))
+        )
         and any(
             k in padded_query
-            for k in (" straight ", " slim ", " wide ", " tailored ", " trouser ", " trousers ", " quan tay ", " quan au ", " quan dai ", " jeans ", " jean ")
+            for k in (
+                " straight ",
+                " slim ",
+                " wide ",
+                " tailored ",
+                " trouser ",
+                " trousers ",
+                " quan tay ",
+                " quan au ",
+                " quan dai ",
+                " jeans ",
+                " jean ",
+            )
         )
     ):
         return 0.0
@@ -430,7 +452,9 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         generic |= set(_pad_tokens(intent.brand or "").split())
         if intent.category != "shoes":
             generic |= {"dep"}
-        specific_tokens = [t for t in token_set if t not in generic and (not intent.brand or brand_key(t) != brand_key(intent.brand))]
+        specific_tokens = [
+            t for t in token_set if t not in generic and (not intent.brand or brand_key(t) != brand_key(intent.brand))
+        ]
         if specific_tokens:
             matched_tokens = [
                 t
@@ -494,13 +518,10 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
             and any(tok in _pad_tokens(product.title) for tok in (" jean ", " jeans ", " denim "))
         )
         explicit_conflict = title_color is not None and title_color not in allowed
-        color_matches = (
-            not explicit_conflict
-            and (
-                (title_color in allowed if title_color else False)
-                or (attr_color in allowed if attr_color else False)
-                or any(f" {s} " in color_blob for s in syns)
-            )
+        color_matches = not explicit_conflict and (
+            (title_color in allowed if title_color else False)
+            or (attr_color in allowed if attr_color else False)
+            or any(f" {s} " in color_blob for s in syns)
         )
         if color_matches:
             score += 0.14

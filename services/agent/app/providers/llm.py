@@ -433,7 +433,9 @@ class GeminiProvider(LLMProvider):
         candidates = self._key_pool.iter_candidate_keys()
         if not candidates:
             rem = self._key_pool.soonest_recovery_seconds()
-            raise RuntimeError(f"429 RESOURCE_EXHAUSTED: all {self._key_pool.total_keys} Google API key(s) in cooldown ({rem}s)")
+            raise RuntimeError(
+                f"429 RESOURCE_EXHAUSTED: all {self._key_pool.total_keys} Google API key(s) in cooldown ({rem}s)"
+            )
         last_exc: Exception | None = None
         for key in candidates:
             client = self._client_for_key(key)
@@ -471,7 +473,9 @@ class GeminiProvider(LLMProvider):
         candidates = self._key_pool.iter_candidate_keys()
         if not candidates:
             rem = self._key_pool.soonest_recovery_seconds()
-            raise RuntimeError(f"429 RESOURCE_EXHAUSTED: all {self._key_pool.total_keys} Google API key(s) in cooldown ({rem}s)")
+            raise RuntimeError(
+                f"429 RESOURCE_EXHAUSTED: all {self._key_pool.total_keys} Google API key(s) in cooldown ({rem}s)"
+            )
         last_exc: Exception | None = None
         for key in candidates:
             client = self._client_for_key(key)

@@ -79,11 +79,7 @@ def evaluate_cross_platform_offers(
         "max_vnd": max(all_prices),
     }
 
-    rated_items = [
-        (p, _bayesian_rating(p.rating, p.rating_count) or 0.0)
-        for p in valid
-        if p.rating is not None
-    ]
+    rated_items = [(p, _bayesian_rating(p.rating, p.rating_count) or 0.0) for p in valid if p.rating is not None]
     best_rated = None
     if rated_items:
         top_p, top_bayes = max(rated_items, key=lambda x: (x[1], x[0].rating_count, x[0].sold_count))
@@ -185,10 +181,7 @@ def evaluate_cross_platform_offers(
             f"({cm['min_price']:,}đ–{cm['max_price']:,}đ, save up to {cm['savings_vnd']:,}đ)."
         )
     if review_highlights:
-        hl_lines = [
-            f"- [{h['id']}] ({h['source']}): " + " | ".join(h["highlights"])
-            for h in review_highlights[:4]
-        ]
+        hl_lines = [f"- [{h['id']}] ({h['source']}): " + " | ".join(h["highlights"]) for h in review_highlights[:4]]
         summary_lines.append("Observed review highlights:\n" + "\n".join(hl_lines))
 
     return {

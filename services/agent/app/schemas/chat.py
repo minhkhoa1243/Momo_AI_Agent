@@ -42,15 +42,20 @@ class PreviousProductContext(BaseModel):
         except ValueError:
             src = ProductSource.LOCAL_BRAND
         ext_id = self.id.split(":", 1)[1] if ":" in self.id else self.id
-        category = self.category if self.category in {
-            "tops",
-            "bottoms",
-            "outerwear",
-            "dresses",
-            "shoes",
-            "bags",
-            "accessories",
-        } else (classify_fashion_title(self.title) or "tops")
+        category = (
+            self.category
+            if self.category
+            in {
+                "tops",
+                "bottoms",
+                "outerwear",
+                "dresses",
+                "shoes",
+                "bags",
+                "accessories",
+            }
+            else (classify_fashion_title(self.title) or "tops")
+        )
         attrs = dict(self.attributes or {})
         if not attrs.get("color"):
             c = infer_color(self.title)
@@ -81,6 +86,7 @@ class PreviousProductContext(BaseModel):
             images=normalize_product_images(self.images),
             fetched_at=datetime.now(UTC),
         )
+
 
 Preference = Annotated[str, Field(min_length=1, max_length=30)]
 

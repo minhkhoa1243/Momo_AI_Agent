@@ -691,7 +691,11 @@ class ComposeService:
             fetched[key] = valid
             log.info(
                 "styling slot=%s tier_query=%r cap=%s upstream=%d accepted=%d",
-                category, keyword, cap, len(candidates), len(valid),
+                category,
+                keyword,
+                cap,
+                len(candidates),
+                len(valid),
             )
             return valid
 
@@ -747,7 +751,8 @@ class ComposeService:
                 allocation = {"tops": 0.30, "bottoms": 0.30, "shoes": 0.40}
                 balance = sum(
                     abs(item.product.price / combo.outfit_total - allocation[item.slot])
-                    for item in items if item.product and item.slot in allocation
+                    for item in items
+                    if item.product and item.slot in allocation
                 )
                 rating = sum((item.product.rating or 0) / 5 for item in items if item.product)
                 style = sum(scope.style_score(item.product, item.slot) for item in choice if item.product)
@@ -779,7 +784,12 @@ class ComposeService:
             step["blueprint"] = scope.bp.key
         log.info(
             "styling request style=%s gender=%s budget=%s pools=%s tiers=%s combos_in_budget=%d",
-            scope.bp.key, scope.gender, budget, step.get("sizes"), step.get("tiers"), len(available),
+            scope.bp.key,
+            scope.gender,
+            budget,
+            step.get("sizes"),
+            step.get("tiers"),
+            len(available),
         )
 
         combos = self._select(available, req.num_combos)

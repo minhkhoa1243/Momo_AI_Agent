@@ -302,7 +302,9 @@ def test_ranking_general_short_syllable_collision_guard_blocks_unrelated_items()
         price_max=1_000_000,
         keywords_vi=["ba beo", "beo"],
     )
-    tank_top = _prod("ss-1", "Áo Ba Lỗ Nam Under Armour Launch Singlet", category="tops", price=500_000, brand="Under Armour")
+    tank_top = _prod(
+        "ss-1", "Áo Ba Lỗ Nam Under Armour Launch Singlet", category="tops", price=500_000, brand="Under Armour"
+    )
     real_match = _prod("bb-1", "Áo Khoác Nam Ba Beo Streetwear", category="outerwear", price=690_000, brand="Local")
     ranked_1 = engine.rank([tank_top, real_match], intent_1)
     assert [c.id for c in ranked_1] == [real_match.id]
@@ -335,7 +337,10 @@ def test_turn_mode_classifier_and_gemini_tool_gating():
     assert classify_turn_mode(m_query, parser.parse_deterministic(m_query, "vi")) == "query_only"
 
     m_style = "phối đồ với món này giúp mình"
-    assert classify_turn_mode(m_style, parser.parse_deterministic(m_style, "vi"), has_previous_products=True) == "query_and_interact"
+    assert (
+        classify_turn_mode(m_style, parser.parse_deterministic(m_style, "vi"), has_previous_products=True)
+        == "query_and_interact"
+    )
 
     m_studio = "mở Style Studio giúp mình"
     assert classify_turn_mode(m_studio, parser.parse_deterministic(m_studio, "vi")) == "query_and_interact"
@@ -392,7 +397,9 @@ async def test_agent_runtime_blocks_interactive_tools_on_query_only_turn(tmp_pat
         search_engine=search,
         api_budget=ApiBudgetGovernor(),
     )
-    chunks = [c async for c in runtime.run_stream(ChatStreamRequest(message="tìm áo thun nam đen", locale="vi"), "tr-ro")]
+    chunks = [
+        c async for c in runtime.run_stream(ChatStreamRequest(message="tìm áo thun nam đen", locale="vi"), "tr-ro")
+    ]
     events = _parse_sse(chunks)
 
     assert not any(ev == "action" for ev, _ in events)
@@ -405,7 +412,9 @@ async def test_agent_runtime_blocks_interactive_tools_on_query_only_turn(tmp_pat
 @pytest.mark.asyncio
 async def test_agent_runtime_emits_web_action_and_connector_status_on_interact_turn(tmp_path):
     repo = LocalSQLiteCatalogRepo(tmp_path / "interact.db")
-    item = _prod("bomber-1", "Áo Khoác Bomber Nam Đen", category="outerwear", price=490_000, source=ProductSource.SHOPEE)
+    item = _prod(
+        "bomber-1", "Áo Khoác Bomber Nam Đen", category="outerwear", price=490_000, source=ProductSource.SHOPEE
+    )
     await repo.upsert_products([item])
     obs = ObservabilityService(Settings(_env_file=None), repo)
     cat_conn = IndexedCatalogConnector(repo=repo, llm=LocalHeuristicProvider())

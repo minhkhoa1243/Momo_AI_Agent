@@ -204,7 +204,9 @@ class MarketplacePublicSearchConnector(BaseConnector):
         self._gemini_clients_by_key: dict[str, Any] = {}
         self._gemini_model = gemini_model
         self._gemini_fallback_models = list(
-            gemini_fallback_models if gemini_fallback_models is not None else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+            gemini_fallback_models
+            if gemini_fallback_models is not None
+            else ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
         )
         self._serper_api_key = (serper_api_key or "").strip()
         self._serper_pool = (
@@ -353,9 +355,7 @@ class MarketplacePublicSearchConnector(BaseConnector):
             try:
                 async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 8.0)) as client:
                     # Prefer Serper /shopping (returns live Shopee/TikTok Shop prices, ratings, review counts & images!)
-                    shop_resp = await client.post(
-                        SerperShoppingConnector.ENDPOINT, json=shop_payload, headers=headers
-                    )
+                    shop_resp = await client.post(SerperShoppingConnector.ENDPOINT, json=shop_payload, headers=headers)
                     shop_resp.raise_for_status()
                     shop_body = shop_resp.json()
                     shop_items = SerperShoppingConnector(api_key=key).normalize_shopping_results(
@@ -378,7 +378,9 @@ class MarketplacePublicSearchConnector(BaseConnector):
                     resp.raise_for_status()
                     body = resp.json()
                 self._serper_pool.mark_success(key)
-                return self._normalize_serper_organic(body.get("organic") or [], intent=intent, target=target, limit=limit)
+                return self._normalize_serper_organic(
+                    body.get("organic") or [], intent=intent, target=target, limit=limit
+                )
             except Exception as exc:
                 last_exc = exc
                 rotated, _ = self._serper_pool.mark_failed(key, exc)

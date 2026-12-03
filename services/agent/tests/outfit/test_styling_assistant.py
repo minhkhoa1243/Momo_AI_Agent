@@ -10,7 +10,11 @@ from app.outfit.styling_scope import CORE_SLOTS, resolve_scope
 
 def product(id, category, title, price, **fields):
     return CandidateProduct(
-        id=id, category=category, title=title, price=price, source="local_brand",
+        id=id,
+        category=category,
+        title=title,
+        price=price,
+        source="local_brand",
         images=[f"https://shop.example/{id}.jpg"],
         **fields,
     )
@@ -104,8 +108,18 @@ async def test_styling_outfit_obeys_every_slot_and_total(products, audience, occ
         assert {item.slot for item in combo.items} == set(CORE_SLOTS)
         assert all(scope.accepts(item.product, item.slot) for item in combo.items)
         assert not {item.product.id for item in combo.items} & {
-            "raincoat", "wrong-top", "women", "metadata", "jeans", "sandal", "men-sandal", "child",
-            "male-shirt", "male-trousers", "kids-shoes", "wrong",
+            "raincoat",
+            "wrong-top",
+            "women",
+            "metadata",
+            "jeans",
+            "sandal",
+            "men-sandal",
+            "child",
+            "male-shirt",
+            "male-trousers",
+            "kids-shoes",
+            "wrong",
         }
         if budget:
             assert combo.within_budget and combo.outfit_total <= budget
@@ -218,7 +232,8 @@ class Marketplace:
         self.calls.append(query)
         words = {w for w in fold(query.keyword or "").split() if w not in _QUERY_NOISE and len(w) >= 3}
         return [
-            entry for entry in self.products
+            entry
+            for entry in self.products
             if entry.category == query.category and words & set(fold(entry.title).split())
         ]
 
@@ -377,10 +392,18 @@ async def test_men_sport_budget_still_strict_with_market_listings():
 )
 def test_gender_filter_blocks_opposite_and_kids_but_keeps_unisex(gender, title, kept):
     scope = StylingScope("casual", "casual", gender, None, False)
-    assert scope.accepts(product("x", "tops" if title.startswith(("Áo", "Ao")) else "bottoms"
-                                 if title.startswith("Quần") else "shoes", title, 100_000),
-                         "tops" if title.startswith(("Áo", "Ao")) else "bottoms"
-                         if title.startswith("Quần") else "shoes") is kept
+    assert (
+        scope.accepts(
+            product(
+                "x",
+                "tops" if title.startswith(("Áo", "Ao")) else "bottoms" if title.startswith("Quần") else "shoes",
+                title,
+                100_000,
+            ),
+            "tops" if title.startswith(("Áo", "Ao")) else "bottoms" if title.startswith("Quần") else "shoes",
+        )
+        is kept
+    )
 
 
 def test_hoodie_filed_as_outerwear_can_fill_the_top_slot():

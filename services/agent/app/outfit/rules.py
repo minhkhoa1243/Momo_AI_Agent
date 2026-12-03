@@ -73,9 +73,7 @@ def color_score(colors: Sequence[str | None], *, locale: str = "vi") -> tuple[fl
     if len(accents) == 2:
         d = abs(hue_deg(accents[0]) - hue_deg(accents[1]))
         d = min(d, 360 - d)
-        names = " & ".join(
-            (COLOR_EN.get(a, a) if is_en else COLOR_VI.get(a, a)) for a in accents
-        )
+        names = " & ".join((COLOR_EN.get(a, a) if is_en else COLOR_VI.get(a, a)) for a in accents)
         if d <= ANALOGOUS_MAX_DEG:
             return 0.8, (f"harmonious {names} tones" if is_en else f"tông {names} hài hòa")
         if COMPLEMENT_RANGE[0] <= d <= COMPLEMENT_RANGE[1]:
