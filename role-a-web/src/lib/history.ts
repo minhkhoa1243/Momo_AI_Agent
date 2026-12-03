@@ -42,3 +42,26 @@ export function deriveTitle(text: string, max = 48): string {
   const lastSpace = cut.lastIndexOf(" ");
   return `${cut.slice(0, lastSpace > 20 ? lastSpace : max)}…`;
 }
+
+interface ShownProduct {
+  title: string;
+  price?: number | null;
+}
+
+/**
+ * Nội dung tin nhắn gửi kèm lịch sử cho agent. Tin trợ lý có thẻ sản phẩm được gắn thêm danh sách rút gọn
+ * (#số · tên · giá), để agent hiểu "cái 1 và cái 3" của một danh sách cũ, không chỉ danh sách vừa hiện.
+ */
+export function historyContent(
+  message: { role: string; content: string; parts?: ReadonlyArray<{ type: string; items?: ReadonlyArray<ShownProduct> }> },
+  maxLength = 4000,
+): string {
+  const items = message.role === "assistant" ? message.parts?.find((p) => p.type === "products" && p.items?.length)?.items : undefined;
+  if (!items?.length) return message.content.slice(0, maxLength);
+  const list = items
+    .slice(0, 8)
+    .map((p, i) => `#${i + 1} ${p.title.replace(/\s+/g, " ").trim().slice(0, 60)}${p.price ? ` — ${p.price.toLocaleString("vi-VN")}đ` : ""}`)
+    .join("; ");
+  const suffix = `\n[Sản phẩm đã hiện: ${list}]`;
+  return (message.content.slice(0, Math.max(0, maxLength - suffix.length)) + suffix).trim();
+}

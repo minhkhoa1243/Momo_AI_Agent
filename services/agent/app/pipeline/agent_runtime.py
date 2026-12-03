@@ -157,6 +157,9 @@ CRITICAL RULES:
    - When the user asks to open Style Studio, save an outfit, open filtered Search, update their profile, or apply ranking chips, call `trigger_web_action(...)` with verified parameters.
 6. Grounding: NEVER invent prices, ratings, reviews, shops, or URLs. Every number or review highlight must come directly from tool observations.
 7. Clarification: Only call `ask_clarification` for genuinely broad requests (e.g. "đồ đi tiệc") missing item type, gender, and budget — NEVER when styling or asking about reviews/ratings/comparisons of `[Previously shown products]`, and NEVER when searching a specific product/brand. When `[Previously shown products]` are present and the user asks "reviews?", "ratings?", "compare", or "which is best?", call `evaluate_offers_and_reviews` directly (and optionally `search_live_platforms` if ratings/reviews are missing) without asking clarifying questions.
+8. Product references: "#N" / "cái thứ N" means item N of `[Previously shown products]`. If the user names a number that list does not have, or clearly means an earlier list, use the `[Sản phẩm đã hiện: ...]` lists in the conversation history (search that title if you need details). If it is still ambiguous, say which items you are comparing instead of guessing.
+9. Answer the question asked: for questions about specs, battery, warranty, materials, or comparisons, reply in text with what the tool observations say (say plainly when a detail is not listed). Do not just announce "found N options".
+10. Never show internal product IDs (like `shopee:serper-123...`) to the user; refer to items by their number and name.
 """
 
 AGENT_STRUCTURED_PROMPT = """You are ViseShoper AI Fashion Agent — an autonomous shopping, review-evaluation & styling agent operating inside a tool environment.
@@ -186,7 +189,44 @@ RULES:
 - Match the user's language (Vietnamese for Vietnamese, English for English).
 - NEVER present unrelated products or invent prices/ratings/reviews/URLs. Evaluate cross-platform prices, ratings, and reviews from tool observations.
 - On `query_only` turns, NEVER call interactive/mutating tools.
+- Never show internal product IDs (like `shopee:serper-123...`) in `reply`; refer to items by their number and name.
 """
+
+
+_SHOWN_PRODUCTS_MARKER = "[Sản phẩm đã hiện:"
+_INTERNAL_ID_RE = re.compile(
+    r"\s*\(?`?\b(?:shopee|lazada|tiki|tiktok|tiktok_shop|local_brand|shopify|woocommerce|sendo|web|serper)"
+    r":[A-Za-z0-9_\-]{4,}`?\)?"
+)
+
+
+def _history_snippet(content: str, limit: int) -> str:
+    """Trim a history message but keep the web's shown-products list, so ordinal follow-ups can be resolved."""
+    idx = content.find(_SHOWN_PRODUCTS_MARKER)
+    if idx < 0:
+        return content[:limit]
+    return (content[: min(idx, limit)].rstrip() + "\n" + content[idx : idx + 900]).strip()
+
+
+def _response_text(response: Any) -> str:
+    """Text of a Gemini response; reads text parts directly so a stray function-call part can't hide it."""
+    try:
+        text = str(getattr(response, "text", "") or "")
+    except Exception:
+        text = ""
+    if not text:
+        for cand in getattr(response, "candidates", None) or []:
+            parts = getattr(getattr(cand, "content", None), "parts", None) or []
+            text = "".join(str(getattr(p, "text", "") or "") for p in parts)
+            if text:
+                break
+    return text.strip()
+
+
+def strip_internal_product_ids(text: str) -> str:
+    """Remove internal ids such as `lazada:serper-1148...` that the model sometimes echoes into its reply."""
+    cleaned = _INTERNAL_ID_RE.sub("", text or "")
+    return re.sub(r"[ \t]+([,.;:)])", r"\1", cleaned)
 
 
 class ToolCallRequest(BaseModel):
@@ -1797,7 +1837,7 @@ class MomoAgentRuntime:
 
     def _build_step_prompt(self, env: AgentEnvironment, step_num: int) -> str:
         req = env.request
-        history_lines = [f"{m.role.upper()}: {m.content[:300]}" for m in req.history[-6:]]
+        history_lines = [f"{m.role.upper()}: {_history_snippet(m.content, 300)}" for m in req.history[-6:]]
         history_block = "\n".join(history_lines) if history_lines else "(empty)"
 
         trace_blocks: list[str] = []
@@ -1934,7 +1974,9 @@ class MomoAgentRuntime:
         contents: list[Any] = []
         for msg in req.history[-6:]:
             role = "model" if msg.role == "assistant" else "user"
-            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg.content[:400])]))
+            contents.append(
+                types.Content(role=role, parts=[types.Part.from_text(text=_history_snippet(msg.content, 400))])
+            )
         contents.append(
             types.Content(
                 role="user",
@@ -1943,13 +1985,25 @@ class MomoAgentRuntime:
         )
 
         final_reply = ""
+        answer_only_attempted = False
         for step_num in range(1, self._max_steps + 1):
             elapsed = time.perf_counter() - t0
-            if elapsed >= self._total_timeout:
-                logger.warning("Gemini native agent loop reached timeout (%.1fs) at step %d", elapsed, step_num)
-                break
+            over_budget = elapsed >= self._total_timeout
+            if over_budget:
+                # Out of time: instead of breaking with an empty reply (which surfaces a canned
+                # "found N options" message and unrelated cards), give the model ONE tool-less turn
+                # to answer from what the tools already gathered.
+                if answer_only_attempted or not env.trace:
+                    logger.warning("Gemini native agent loop reached timeout (%.1fs) at step %d", elapsed, step_num)
+                    break
+                logger.warning(
+                    "Gemini native agent loop over budget (%.1fs) at step %d; forcing answer-only turn",
+                    elapsed,
+                    step_num,
+                )
+                answer_only_attempted = True
 
-            allow_tools = step_num < self._max_steps and env.turn_mode != "conversational"
+            allow_tools = step_num < self._max_steps and env.turn_mode != "conversational" and not over_budget
             thinking_cfg = None
             if hasattr(types, "ThinkingConfig"):
                 try:
@@ -1968,9 +2022,16 @@ class MomoAgentRuntime:
                         thinking_cfg = types.ThinkingConfig(thinking_budget=0)
                 except Exception:
                     thinking_cfg = None
+            # Answer-only turns after tool use: Gemini may still emit function calls when the tools are
+            # simply omitted (earlier turns hold function-call parts), so declare them with mode=NONE.
+            answer_only = not allow_tools and bool(env.trace) and env.turn_mode != "conversational"
+            tool_config = None
+            if answer_only and hasattr(types, "ToolConfig") and hasattr(types, "FunctionCallingConfig"):
+                tool_config = types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="NONE"))
             config = types.GenerateContentConfig(
                 system_instruction=GEMINI_NATIVE_AGENT_PROMPT + (req.profile.prompt_context() if req.profile else ""),
-                tools=[tool_bundle] if allow_tools else None,
+                tools=[tool_bundle] if (allow_tools or tool_config is not None) else None,
+                tool_config=tool_config,
                 thinking_config=thinking_cfg,
                 temperature=0.2,
             )
@@ -2025,8 +2086,9 @@ class MomoAgentRuntime:
             )
 
             fn_calls = list(getattr(response, "function_calls", None) or [])
-            if not fn_calls:
-                final_reply = str(getattr(response, "text", "") or "").strip()
+            if not fn_calls or not allow_tools:
+                # On a tool-less turn, never run more tools: keep whatever text the model wrote.
+                final_reply = _response_text(response)
                 break
 
             # Preserve the model's function-call turn in contents
@@ -2358,15 +2420,21 @@ class MomoAgentRuntime:
             ranked = self._ranking.rank(matches, intent)
             if ranked:
                 grouped, _ = group_and_compare_prices(dedupe_ranked_cards(ranked))
-                total_found = len(grouped)
-                cards = grouped[: req.limit] if intent.chips else cover_product_sources(grouped, req.limit)
+                browse = grouped[: req.limit] if intent.chips else cover_product_sources(grouped, req.limit)
+                # Items the model presented (and describes in its reply) lead; ranked matches fill the rest.
+                presented = cards if env.selected_product_ids else []
+                presented_ids = {c.id for c in presented}
+                cards = [*presented, *(c for c in browse if c.id not in presented_ids)][
+                    : max(req.limit, len(presented))
+                ]
+                total_found = len(presented_ids | {c.id for c in grouped})
 
         is_conversational = not env.trace and not cards
 
         if env.discovered_web_products:
             self._schedule_background_persist(env.discovered_web_products)
 
-        reply_text = str(getattr(env, "_final_reply", "") or "").strip()
+        reply_text = strip_internal_product_ids(str(getattr(env, "_final_reply", "") or "")).strip()
         inferred_cat = cards[0].category if cards and len({c.category for c in cards}) == 1 else None
         intent_out = intent.model_copy(
             update={

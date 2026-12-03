@@ -12,7 +12,7 @@
 import type { UiEvent } from "@/lib/contracts/events";
 import type { Intent, ProductCard } from "@/lib/contracts/product";
 import type { AgentClient, ChatRequest, ChatTurn, ViewerProfile } from "@/lib/agent/types";
-import { deriveTitle } from "@/lib/history";
+import { deriveTitle, historyContent } from "@/lib/history";
 import type { MessagePart, Store, StoredMessage } from "@/lib/store/types";
 import { encodeSse } from "@/lib/sse";
 import type { Tracer } from "@/lib/trace";
@@ -69,7 +69,7 @@ export async function loadContext(input: ChatInput, ctx: ChatContext) {
   const [messages, profile] = await Promise.all([ctx.store.listMessages(uid, conv.id), ctx.store.getProfile(uid)]);
   return {
     conversationId: conv.id,
-    history: messages.slice(-HISTORY_TURNS).map((m) => ({ role: m.role, content: m.content })),
+    history: messages.slice(-HISTORY_TURNS).map((m) => ({ role: m.role, content: historyContent(m) })),
     previousIntent: conv.lastIntent,
     previousProducts: extractRecentProducts(messages),
     profile,

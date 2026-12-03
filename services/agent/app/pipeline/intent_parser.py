@@ -341,6 +341,43 @@ GENDER_REPLY = r"\b(nam|nu|men|women|male|female|unisex)\b"
 BRAND_PREFIX = re.compile(r"^(?:local brand|brand|thuong hieu)\s+", re.I)
 
 
+# English filler words in the keyword stopword list. They only apply to unaccented tokens, so accented
+# Vietnamese words that fold to the same ASCII (e.g. "ồn" -> "on") stay in the search keywords.
+_EN_FILLER_STOPWORDS = frozenset(
+    {
+        "for",
+        "with",
+        "and",
+        "the",
+        "to",
+        "a",
+        "an",
+        "of",
+        "in",
+        "on",
+        "at",
+        "or",
+        "by",
+        "from",
+        "about",
+        "my",
+        "your",
+        "our",
+        "their",
+        "me",
+        "i",
+        "you",
+        "it",
+        "this",
+        "that",
+        "is",
+        "are",
+        "one",
+        "hi",
+    }
+)
+
+
 def _brand_candidate(message: str) -> tuple[str | None, bool]:
     """Extract short standalone brand queries without assuming every word is a brand."""
     cleaned = message.strip()
@@ -1120,7 +1157,12 @@ class IntentParser:
                 t
                 for t in raw_tokens
                 if re.search(r"[a-z0-9]", normalize_vi(t))
-                and normalize_vi(t).strip("'’-") not in stopwords
+                and (
+                    normalize_vi(t).strip("'’-") not in stopwords
+                    # English filler ("on", "in", "to", "an", "it", "my"...) must not swallow accented
+                    # Vietnamese words that fold to the same ASCII: "ồn", "in", "tô", "ăn", "ít", "mỹ".
+                    or (not t.isascii() and normalize_vi(t).strip("'’-") in _EN_FILLER_STOPWORDS)
+                )
                 and (t.lower() != "vay" or category in {"dresses", "bottoms"})
                 and not re.fullmatch(r"\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)(?:\d{1,2})?|\d+", normalize_vi(t))
             ]

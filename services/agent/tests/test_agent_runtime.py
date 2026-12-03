@@ -388,6 +388,59 @@ async def test_gemini_native_function_calling_loop(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_gemini_native_loop_answers_after_time_budget_runs_out(tmp_path):
+    """When the time budget runs out after tool calls, the model still gets one tool-less turn to answer
+    instead of the loop ending with an empty reply (which surfaced a canned 'found N options' message)."""
+    import time as _time
+
+    repo = LocalSQLiteCatalogRepo(tmp_path / "gemini_budget.db")
+    await repo.upsert_products([_make_product("trouser-1", "Quần tây dài nam ống côn", "bottoms", 159999, "MayBaeby")])
+    obs = ObservabilityService(Settings(_env_file=None), repo)
+    calls_seen: list[dict] = []
+
+    class SlowGeminiModels:
+        def generate_content(self, **kwargs):
+            calls_seen.append(kwargs)
+            if len(calls_seen) == 1:
+                _time.sleep(0.2)  # burn the whole time budget on the first step
+                fc = SimpleNamespace(name="search_catalog_db", args={"query": "quần tây", "category": "bottoms"})
+                return SimpleNamespace(
+                    function_calls=[fc],
+                    text="",
+                    candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[]))],
+                    usage_metadata=SimpleNamespace(prompt_token_count=100, candidates_token_count=30),
+                )
+            # Even if the model still asks for a tool on the answer-only turn, its text must be used.
+            return SimpleNamespace(
+                function_calls=[SimpleNamespace(name="search_live_web", args={"query": "quần tây chống nhăn"})],
+                text="Mẫu quần tây ống côn này không có thông tin chống nhăn trên trang bán.",
+                candidates=[],
+                usage_metadata=SimpleNamespace(prompt_token_count=120, candidates_token_count=20),
+            )
+
+    runtime = MomoAgentRuntime(
+        llm=ScriptedAgentLLM([]),
+        repo=repo,
+        ranking_engine=RankingEngine(),
+        observability=obs,
+        gemini_provider=SimpleNamespace(  # type: ignore[arg-type]
+            name="gemini", _client=SimpleNamespace(models=SlowGeminiModels()), _model="gemini-3.5-flash-lite"
+        ),
+        max_steps=4,
+        total_timeout_seconds=0.1,
+    )
+    req = ChatStreamRequest(message="quần tây nam có chống nhăn không", locale="vi")
+    events = _parse_sse_events([chunk async for chunk in runtime.run_stream(req, trace_id="trace-budget")])
+
+    assert len(calls_seen) == 2
+    # The answer-only turn forbids function calls (tools declared with mode=NONE).
+    assert calls_seen[1]["config"].tool_config.function_calling_config.mode.value == "NONE"
+    tokens = "".join(data["text"] for name, data in events if name == "token")
+    assert "chống nhăn" in tokens
+    assert "Mình đã tìm được" not in tokens
+
+
+@pytest.mark.asyncio
 async def test_agent_runtime_clarify_action(tmp_path):
     repo = LocalSQLiteCatalogRepo(tmp_path / "agent_clarify.db")
     obs = ObservabilityService(Settings(_env_file=None), repo)

@@ -12,7 +12,7 @@ import { ApiCallError } from "@/lib/api-client";
 import { isUiEvent, type UiEvent } from "@/lib/contracts/events";
 import type { Chip, Intent } from "@/lib/contracts/product";
 import { guestStore } from "@/lib/guest-store";
-import { deriveTitle } from "@/lib/history";
+import { deriveTitle, historyContent } from "@/lib/history";
 import { parseJson, readSse } from "@/lib/sse";
 import type { MessagePart, StoredMessage } from "@/lib/store/types";
 import { newId } from "@/lib/utils";
@@ -68,7 +68,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated, onAction }
       const userMsg: ChatMessage = { id: newId(), role: "user", content: message, parts: [], createdAt: new Date().toISOString() };
       const asstId = newId();
       const asst: ChatMessage = { id: asstId, role: "assistant", content: "", parts: [], createdAt: new Date().toISOString(), pending: true };
-      const history = messages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
+      const history = messages.filter((m) => !m.pending).map((m) => ({ role: m.role, content: historyContent(m) }));
       const recentProductsPart = [...messages]
         .reverse()
         .find((m) => m.role === "assistant" && !m.pending && m.parts.some((p) => p.type === "products" && p.items.length > 0))
