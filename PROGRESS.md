@@ -36,6 +36,25 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · Khôi + Claude Code · Sửa chất lượng chat (từ khoá, id, hỏi tiếp theo số thứ tự, thẻ lạc đề)
+- **Đã làm:** (1) Stopword tiếng Anh không còn nuốt chữ có dấu ("ồn"→"on"). (2) Serper: đọc rating "4,7"/"1,2K" — Serper vốn không có rating/đã bán cho phần lớn Shopee/Lazada. (3) Prompt cấm lộ id + lọc `lazada:serper-…` khỏi câu trả lời. (4) Web gắn `[Sản phẩm đã hiện: #1 …]` vào lịch sử, agent giữ đoạn này khi cắt lịch sử. (5) Lượt cuối hết giờ dùng `mode=NONE` (Gemini vẫn gọi tool khi chỉ bỏ tools). (6) Thẻ do model `present_products` lên đầu; `cover_product_sources` không đẩy sàn mới khi độ liên quan < 60% top.
+- **File:** `services/agent/app/pipeline/{agent_runtime,intent_parser,ranking}.py`, `services/agent/app/connectors/serper_shopping.py`, `role-a-web/src/lib/{history,chat-pipeline}.ts`, `role-a-web/src/hooks/use-agent-chat.ts`, test mới `tests/test_chat_followup_fixes.py`
+- **Test:** agent `pytest -q`: 9 failed (đều có từ trước), 344 passed; web `vitest`: 120 passed, `tsc`/`eslint` sạch. Chạy agent local + 5 lượt chat: lượt hỏi ANC/pin, so sánh #1–#3, bảo hành đều trả lời đúng, 2–16s, không lộ id.
+- **Còn dở / tiếp theo:** Chưa commit/deploy. Thẻ phụ vẫn có thể lẫn món lạc đề trùng 1 từ ("găng tay chống nắng" cho "tai nghe chống ồn").
+
+### 2026-12-03 · Khôi + Claude Code · Test chat production + sửa hết giờ agent
+- **Đã làm:** Test 5 lượt chat guest trên momo-web (tai nghe chống ồn → hỏi ANC/pin → so sánh → bảo hành → keo 502). LLM chạy lại. Lượt hỏi chi tiết/so sánh mất ~24.6s > `agent_timeout` 22s → vòng native FC `break` trước bước trả lời → bot chỉ nói "Mình đã tìm được N lựa chọn" kèm sản phẩm lạc đề (đồ bơi, giày, vớ). Sửa: hết giờ thì cho model 1 lượt cuối không tool để trả lời.
+- **File:** `services/agent/app/pipeline/agent_runtime.py`, `services/agent/tests/test_agent_runtime.py`
+- **Test:** `pytest -q`: 9 failed (đều có từ trước), 338 passed; test mới fail khi bỏ bản sửa.
+- **Còn dở / tiếp theo:** Chưa deploy, chưa test lại trên production. Còn: kết quả lượt 1 kém liên quan (keyword bị cắt mất "ồn"), card serper thiếu rating/sold, câu trả lời lộ id nội bộ `lazada:serper-…`.
+
+### 2026-12-03 · Khôi + Claude Code · Gemini key / LLM down
+- **Đã làm:** Chẩn đoán LLM rơi về `deterministic_fallback`: cả 2 key Gemini (key cũ + key mới) cùng project MOMO AI AGENT đều trả 402 "prepayment credits are depleted" (AI Studio) và 403 trên Vertex; OpenRouter free tier đã dùng hết 50/50 request/ngày. Sửa `classify_error` để 402 được xếp `billing_or_gone` (600s) thay vì `rate_limit` (90s). Thêm key mới vào `.env` local.
+- **File:** `services/agent/app/providers/api_keys.py`
+- **Test:** `uv run pytest -q`: 9 failed, 337 passed — 9 fail này giống hệt khi chưa sửa (đã kiểm bằng git stash).
+- **Còn dở / tiếp theo:** Đã cấp role Agent Platform User cho service account của key → key mới gọi Vertex OK (`gemini-3.5-flash-lite`, `gemini-embedding-001`), dùng $300 GCP credits. Cần cập nhật `GEMINI_API_KEYS` trên Render + redeploy.
+- **Ghi chú:** `GEMINI_FALLBACK_MODELS` (`gemini-2.5-*`) trả 404 trên Vertex region asia-southeast1 → fallback model hiện không dùng được.
+
 ### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Merge `origin/main` vào `main` local
 - **Đã làm:** Giải quyết xung đột merge 4 commit của `origin/main` (f409552…7f432aa) bằng cách nhận phía incoming cho mọi đoạn xung đột, giữ phần git tự ghép. PROGRESS.md giữ entry của cả hai phía.
 - **File:** `app/outfit/{adapters/product_search,compose,styling_scope}.py`, `app/pipeline/{agent_runtime,intent_parser}.py`, `tests/test_api_key_rotation_and_reviews.py` (agent).

@@ -25,13 +25,21 @@ BAYESIAN_M = 4.5
 RELEVANCE_THRESHOLD = 0.35
 
 
-def cover_product_sources(cards: list[ProductCard], limit: int) -> list[ProductCard]:
-    """Give each source with a relevant offer a chance in the first page."""
+def cover_product_sources(
+    cards: list[ProductCard], limit: int, *, min_relative_relevance: float = 0.6
+) -> list[ProductCard]:
+    """Give each source with a relevant offer a chance in the first page.
+
+    Only cards within `min_relative_relevance` of the best relevance score are promoted, so a weak
+    match (a belt for a headphone query) is not pulled to the top just because its shop is new.
+    """
+    top = max((card.relevance_score for card in cards), default=0.0)
+    floor = top * min_relative_relevance if top > 0 else 0.0
     seen = set()
     first, remaining = [], []
     for card in cards:
         sources = {card.source, *(offer.source for offer in card.other_offers or [])}
-        if sources - seen:
+        if sources - seen and card.relevance_score >= floor:
             first.append(card)
             seen.update(sources)
         else:

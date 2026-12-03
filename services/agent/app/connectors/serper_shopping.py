@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import time
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
@@ -31,6 +32,34 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from app.connectors.agentic_extractor import AgenticWebExtractor
+
+
+def _parse_rating(value: Any) -> float | None:
+    """Google Shopping ratings come as 4.7, "4.7" or Vietnamese "4,7". Out-of-range values are dropped."""
+    if value is None:
+        return None
+    try:
+        rating = float(str(value).strip().replace(",", "."))
+    except ValueError:
+        return None
+    return rating if 0 <= rating <= 5 else None
+
+
+def _parse_count(value: Any) -> int:
+    """Rating counts come as 52, "1,234", "1.2K" or "3,4 N" (nghìn); anything unreadable is 0."""
+    text = str(value or "").strip().lower().replace("\u00a0", " ")
+    match = re.fullmatch(r"([\d.,]+)\s*(k|n|nghìn|m|tr)?\+?", text)
+    if not match:
+        return 0
+    number, suffix = match.groups()
+    if suffix:
+        try:
+            base = float(number.replace(",", "."))
+        except ValueError:
+            return 0
+        return max(0, int(base * (1_000_000 if suffix in {"m", "tr"} else 1_000)))
+    digits = re.sub(r"[.,]", "", number)
+    return int(digits) if digits.isdigit() else 0
 
 
 def _is_google_shopping_offer_link(link: str) -> bool:
@@ -169,15 +198,8 @@ class SerperShoppingConnector(BaseConnector):
             brand = raw.get("brand")
             if isinstance(brand, dict):
                 brand = brand.get("name")
-            try:
-                rating_val = float(raw.get("rating"))
-                rating = rating_val if 0 <= rating_val <= 5 else None
-            except (TypeError, ValueError):
-                rating = None
-            try:
-                rating_count = max(0, int(str(raw.get("ratingCount") or 0).replace(",", "")))
-            except ValueError:
-                rating_count = 0
+            rating = _parse_rating(raw.get("rating"))
+            rating_count = _parse_count(raw.get("ratingCount"))
 
             out.append(
                 Product(

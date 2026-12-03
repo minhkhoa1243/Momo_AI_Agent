@@ -242,12 +242,10 @@ class ApiKeyPool:
             for tok in ("TIMEOUT", "TIMED OUT", "DEADLINE_EXCEEDED", "READTIMEOUT", "CONNECTTIMEOUT")
         ):
             return True, self._timeout_cd, "timeout"
-        if any(
-            tok in msg
-            for tok in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "RATE_LIMIT", "RATE LIMIT", "TOO MANY REQUESTS")
-        ):
-            return True, self._rate_limit_cd, "rate_limit"
-        if any(
+        # Billing must be checked before rate limits: Google returns 402 with status
+        # RESOURCE_EXHAUSTED when prepaid credits run out, which is not a transient limit.
+        # A 429 ("check your plan and billing details") stays a rate limit.
+        if "429" not in msg and any(
             tok in msg
             for tok in (
                 "402",
@@ -263,6 +261,11 @@ class ApiKeyPool:
             )
         ):
             return True, self._auth_cd, "billing_or_gone"
+        if any(
+            tok in msg
+            for tok in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "RATE_LIMIT", "RATE LIMIT", "TOO MANY REQUESTS")
+        ):
+            return True, self._rate_limit_cd, "rate_limit"
         if any(
             tok in msg
             for tok in (

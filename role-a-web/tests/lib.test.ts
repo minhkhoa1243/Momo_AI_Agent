@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { describeConfig, readConfig } from "@/lib/config";
 import { resolveOutfitEndpoint } from "@/lib/contracts/outfit";
 import { toggleChip } from "@/lib/contracts/product";
-import { deriveTitle, groupHistory } from "@/lib/history";
+import { deriveTitle, groupHistory, historyContent } from "@/lib/history";
 import { MemoryQuota, checkQuota, type QuotaStore } from "@/lib/quota";
 import { PRESETS, contrastRatio, parseChatPalette, readableTextOn, textForGradient, themeVars } from "@/lib/theme";
 import en from "@/messages/en.json";
@@ -140,5 +140,22 @@ describe("i18n (A10)", () => {
       : [prefix];
   it("vi.json và en.json có cùng bộ khóa", () => {
     expect(keys(en).sort()).toEqual(keys(vi).sort());
+  });
+});
+
+describe("historyContent", () => {
+  it("gắn danh sách sản phẩm đã hiện vào tin trợ lý để agent hiểu 'cái 1 và cái 3'", () => {
+    const content = historyContent({
+      role: "assistant",
+      content: "Mình đã tìm được 2 lựa chọn.",
+      parts: [{ type: "products", items: [{ title: "Tai nghe A", price: 69000 }, { title: "Tai nghe B", price: null }] }],
+    });
+    expect(content).toContain("Mình đã tìm được 2 lựa chọn.");
+    expect(content).toContain("[Sản phẩm đã hiện: #1 Tai nghe A — 69.000đ; #2 Tai nghe B]");
+  });
+
+  it("giữ nguyên tin người dùng và tin không có sản phẩm", () => {
+    expect(historyContent({ role: "user", content: "cái 1 và cái 3", parts: [] })).toBe("cái 1 và cái 3");
+    expect(historyContent({ role: "assistant", content: "Chào bạn", parts: [{ type: "text" }] })).toBe("Chào bạn");
   });
 });
