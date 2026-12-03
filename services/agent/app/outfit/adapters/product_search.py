@@ -15,10 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from ..schemas import CandidateProduct, CandidateQuery, Category, Gender
-from ..style_blueprints import lookup_blueprint
-from ..styling_scope import StylingScope
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "products_sample.json"
 
@@ -67,8 +65,6 @@ class BPipelineProductSearch:
 
     name = "b_pipeline"
     _FAST_POOL_TTL_S = 120.0
-    # Up to three shopping rounds must fit inside the BFF compose request deadline.
-    _STYLING_CONNECTOR_TIMEOUT_S = 10.0
 
     def __init__(self, search_engine: Any = None, ranking_engine: Any = None, repo: Any = None) -> None:
         if search_engine is not None and ranking_engine is not None:
@@ -182,20 +178,89 @@ class BPipelineProductSearch:
             attributes=attrs,
         )
 
+    async def _search_styling(self, q: CandidateQuery) -> list[CandidateProduct]:
+        # Keep catalog selection fast while preserving differently worded and unisex products.
+        # Broader live retrieval is independent of the catalog's Gemini query planner.
+        broad = q.styling_tier == 3
+        indexed: list[Any] = []
+        live: list[Any] = []
+        failed_sources: list[str] = []
+
+        async def catalog() -> list[Any]:
+            if self._repo is None:
+                return []
+            keyword = (q.keyword or "").removesuffix(" nam").removesuffix(" nữ")
+            if broad:
+                return await self._get_fast_category_pool(q.category)
+            return await self._repo.search_products(
+                query_terms=[keyword] if keyword else [],
+                category=q.category,
+                price_max=q.price_max,
+                limit=100,
+            )
+
+        async def connect() -> list[Any]:
+            intent = self._to_b_request(q).model_copy(
+                update={
+                    "gender": None,
+                    "occasion": None,
+                    "style": None,
+                    "climate": None,
+                    "forbid_multipack": False,
+                    "require_studio_ready": False,
+                }
+            )
+            result = await self._search_engine.search(
+                intent,
+                use_cache=False,
+                limit_per_source=24,
+                all_sources=broad,
+                strategy="auto" if broad else "db_connectors",
+                connector_timeout_cap_seconds=12.0 if broad else 3.0,
+            )
+            failed_sources.extend(result.failed_sources)
+            return result.products
+
+        async def bounded(fetch, seconds: float, label: str) -> list[Any]:
+            try:
+                return await asyncio.wait_for(fetch(), timeout=seconds)
+            except Exception as exc:
+                failed_sources.append(f"{label}:{type(exc).__name__}")
+                return []
+
+        if broad:
+            indexed, live = await asyncio.gather(bounded(catalog, 3, "catalog"), bounded(connect, 15, "live"))
+        elif self._repo is None:
+            live = await bounded(connect, 6, "connectors")
+        else:
+            indexed = await bounded(catalog, 3, "catalog")
+
+        products = {product.id: product for product in [*indexed, *live]}
+        logger.info(
+            "Styling retrieval rid=%s slot=%s tier=%d indexed=%d live=%d failed=%s",
+            q.styling_trace_id,
+            q.category,
+            q.styling_tier,
+            len(indexed),
+            len(live),
+            failed_sources,
+        )
+        excluded = set(q.exclude_ids)
+        return [
+            self._from_b_card(product)
+            for product in products.values()
+            if product.price > 0 and product.currency.upper() == "VND" and product.id not in excluded
+        ]
+
     async def search(self, q: CandidateQuery) -> list[CandidateProduct]:
+        if q.styling_theme:
+            return await self._search_styling(q)
+
         from app.connectors.gemini_db import is_placeholder_product, is_unrequested_intimate_or_swim
 
         from ..product_cutout import is_current_cutout_url
 
         intent = self._to_b_request(q)
-        scope = (
-            StylingScope(
-                q.styling_theme, q.occasion or "casual", q.gender, q.price_max, q.allow_utility,
-                lookup_blueprint(q.styling_style),
-            )
-            if q.styling_theme else None
-        )
-        slot = q.styling_slot or q.category
         threshold = 0.25 if (q.keyword and q.fast_mode) else (0.35 if q.keyword else 0.20)
 
         raw_products: list[Any] = []
@@ -214,38 +279,23 @@ class BPipelineProductSearch:
             should_sup = (
                 None
                 if q.fast_mode
-                else (lambda products: len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3)
+                else (
+                    lambda products: len(self._ranking_engine.rank(products, intent, relevance_threshold=threshold)) < 3
+                )
             )
             search_res = await self._search_engine.search(
                 intent,
                 limit_per_source=max(48 if q.fast_mode else 40, q.limit * 3),
                 should_supplement=should_sup,
-                **({"all_sources": True, "connector_timeout_cap_seconds": self._STYLING_CONNECTOR_TIMEOUT_S} if scope else {}),
             )
             raw_products = search_res.products
 
-        diagnostics: dict[str, object] = {}
-        ranked_cards = self._ranking_engine.rank(
-            raw_products, intent, relevance_threshold=threshold, **({"diagnostics": diagnostics} if scope else {}),
-        )
-        relaxed_added = 0
-        if scope and len(ranked_cards) < q.limit:
-            # Styling: sellers title by garment, not by aesthetic. Keep category-relevant results the strict
-            # keyword gate dropped (e.g. "Quần túi hộp" for "quần cargo"); StylingScope still enforces every
-            # hard guard and compose ranks style cues first.
+        ranked_cards = self._ranking_engine.rank(raw_products, intent, relevance_threshold=threshold)
+        if not ranked_cards and q.fast_mode and q.keyword:
+            # If the specific archetype keyword had no exact match in cache, fall back to general category pool
             relaxed_intent = intent.model_copy(
                 update={"keywords_vi": [], "raw_query": _CATEGORY_KEYWORDS_VI.get(q.category, q.category)}
             )
-            seen = {card.id for card in ranked_cards}
-            extra = [
-                card for card in self._ranking_engine.rank(raw_products, relaxed_intent, relevance_threshold=0.20)
-                if card.id not in seen
-            ]
-            relaxed_added = len(extra)
-            ranked_cards = [*ranked_cards, *extra]
-        if not ranked_cards and q.fast_mode and q.keyword:
-            # If the specific archetype keyword had no exact match in cache, fall back to general category pool
-            relaxed_intent = intent.model_copy(update={"keywords_vi": [], "raw_query": _CATEGORY_KEYWORDS_VI.get(q.category, q.category)})
             ranked_cards = self._ranking_engine.rank(raw_products, relaxed_intent, relevance_threshold=0.15)
 
         excluded = set(q.exclude_ids)
@@ -256,23 +306,14 @@ class BPipelineProductSearch:
             cand = self._from_b_card(card)
             if cand.category != q.category:
                 continue
-            if scope and not scope.accepts(cand, slot):
-                continue
             if q.require_studio_ready and cand.attributes.get("studio_ready") is False:
                 continue
-            # The styling scope applies a blocklist that keeps unisex titles; plain search keeps metadata gating.
-            if not scope and q.gender and q.gender != "unisex" and cand.gender not in (q.gender, "unisex", None):
+            if q.gender and q.gender != "unisex" and cand.gender not in (q.gender, "unisex", None):
                 continue
             if q.price_max is not None and cand.price > q.price_max:
                 continue
             candidates.append(cand)
 
-        if scope:
-            log.info(
-                "styling search slot=%s category=%s query=%r upstream=%d ranked=%d relaxed_added=%d accepted=%d dropped=%s",
-                slot, q.category, q.keyword, len(raw_products), len(ranked_cards) - relaxed_added, relaxed_added,
-                len(candidates), diagnostics.get("dropped"),
-            )
         if q.style or q.require_studio_ready:
             candidates.sort(
                 key=lambda p: (

@@ -495,7 +495,7 @@ function Studio({ params }: { params: UrlParams }) {
 
   // ---------- Background pre-warm next 2 Shuffle decks on mount/filter change so first Shuffle click is 0ms instant! ----------
   useEffect(() => {
-    if (pickedProduct || styleKeyword) return;
+    if (pickedProduct || styleKeyword || busy || activeStyling) return;
     const timer = setTimeout(() => {
       const next1 = OUTFIT_STYLES[(styleIndex + 1) % OUTFIT_STYLES.length];
       const next2 = OUTFIT_STYLES[(styleIndex + 2) % OUTFIT_STYLES.length];
@@ -512,7 +512,7 @@ function Studio({ params }: { params: UrlParams }) {
     }, 150);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- background warm when entering studio or switching audience/budget
-  }, [audience, budget, lockedSig]);
+  }, [audience, budget, lockedSig, styleKeyword, busy, activeStyling]);
 
   // ---------- Gợi ý cả bộ từ hàng thật (C: /api/outfit/compose, sản phẩm lấy từ kho của B) ----------
   const effectiveAudienceForSlots = useCallback((currentSlots: OutfitSlot[]): StylingAudience | null => {
@@ -529,7 +529,9 @@ function Studio({ params }: { params: UrlParams }) {
     const resolved = applyCachedCutoutsToSlots(option.slots);
     if (option.stylingTheme) {
       setSlots(resolved);
-      setLocked(new Set(option.combo.items.filter((item) => item.locked && item.source_item).map((item) => item.source_item!.id)));
+      setLocked(new Set(option.combo.items.flatMap((item) =>
+        item.locked && item.source_item ? [item.slot === "outerwear" ? "top" : item.source_item.id] : [],
+      )));
     } else {
       setSlots((current) => resolved.map((slot) =>
         locked.has(slot.slotId) ? current.find((existing) => existing.slotId === slot.slotId) ?? slot : slot,
@@ -552,7 +554,8 @@ function Studio({ params }: { params: UrlParams }) {
     stylingAssistant?: boolean;
   } = {}) {
     const b = over.budget !== undefined ? over.budget : budget;
-    const o = over.occasion ?? occasion ?? STYLE_OCCASION[style.id];
+    const selectedOccasion = over.occasion === undefined ? occasion : over.occasion;
+    const o = over.stylingAssistant ? selectedOccasion : selectedOccasion ?? STYLE_OCCASION[style.id];
     const key = deckKey(o, audience, b, over.styleQuery);
 
     if (over.silentPrefetch) {
@@ -622,7 +625,7 @@ function Studio({ params }: { params: UrlParams }) {
       if (res.assistant_style) {
         setBudget(res.assistant_budget ?? null);
         // A labelled style (Y2K, "đi Đà Lạt") is not an occasion chip, even if it maps to one internally.
-        setOccasion(res.assistant_style_label ? null : OCCASIONS.find((choice) => choice === res.assistant_style) ?? null);
+        setOccasion(res.assistant_style_label ? selectedOccasion : OCCASIONS.find((choice) => choice === res.assistant_style) ?? selectedOccasion);
         if (res.assistant_gender === "male" || res.assistant_gender === "female") setAudience(res.assistant_gender);
       }
       // Image cutout quality ranks legacy options only. Scoped results retain the solver's order.
@@ -649,7 +652,10 @@ function Studio({ params }: { params: UrlParams }) {
         } else if (res.reference_status === "used") {
           setNote({ kind: "info", text: t("noStyleProducts"), references: res.references, referencePhoto: res.reference_photo });
         } else {
-          setNote({ kind: "info", text: t(res.assistant_style ? "noScopedOutfit" : "noCombo") });
+          const text = res.assistant_style && res.assistant_budget != null
+            ? t("noScopedBudget", { budget: formatVnd(res.assistant_budget) })
+            : t(res.assistant_style ? "noScopedOutfit" : "noCombo");
+          setNote({ kind: "info", text });
         }
         return;
       }

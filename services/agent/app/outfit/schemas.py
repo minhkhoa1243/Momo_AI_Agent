@@ -110,7 +110,8 @@ class CandidateQuery(BaseModel):
     styling_theme: StylingTheme | None = None
     styling_style: str | None = None  # style blueprint key (Styling Assistant)
     styling_slot: Category | None = None  # outfit slot being filled; a hoodie (outerwear) can fill "tops"
-    allow_utility: bool = False
+    styling_tier: int = 1
+    styling_trace_id: str | None = None
     price_max: int | None = None
     exclude_ids: list[str] = Field(default_factory=list)
     limit: int = 12

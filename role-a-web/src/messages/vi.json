@@ -484,6 +484,7 @@
     "overBudget": "vượt ngân sách",
     "relaxed": "đã nới điều kiện để có kết quả",
     "noCombo": "Chưa tìm được bộ hợp — thử nới ngân sách hoặc đổi dịp mặc.",
+    "noScopedBudget": "Chưa tìm được bộ đủ ba món trong ngân sách {budget}.",
     "noScopedOutfit": "Hiện chưa có đủ món phù hợp với đối tượng và phong cách đã chọn.",
     "allLocked": "Bạn đang giữ mọi món — bỏ giữ ít nhất 1 món.",
     "promptHelp": "Mình hiểu dịp mặc và ngân sách, ví dụ: \"đi làm, dưới 1 triệu\", \"hẹn hò 800k\", \"bỏ ngân sách\".",

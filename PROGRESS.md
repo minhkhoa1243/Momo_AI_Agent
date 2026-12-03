@@ -11,6 +11,8 @@
 | Việc (spec/task) | Người / agent | Nhánh | Bắt đầu | Ghi chú |
 |---|---|---|---|---|
 | Studio 3D local | Codex | main | 2026-12-02 | Đã thử local. Chờ key Google có quyền tạo ảnh và `MESHY_API_KEY` |
+| Nâng cấp tìm sản phẩm bằng ảnh | Codex | local | 2026-12-03 | Hoàn tất code và kiểm thử tự động. Chờ Gemini xác thực để kiểm tra nhận diện ảnh thật. |
+| Styling Assistant theo phong cách tự do | Codex | local | 2026-12-03 | Code và kiểm thử với dữ liệu kiểm soát đã đạt. Preview nguồn thật thiếu áo/quần đủ điều kiện. |
 
 ## Việc tiếp theo
 
@@ -34,6 +36,22 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · Codex · Ghép tìm bằng ảnh và Styling Assistant lên main
+- **Đã làm:** Giải quyết xung đột trên nền `7f432aa`. Dùng chung `style_blueprints.py` của main, giữ nhãn phong cách và nút lưu outfit. Ghép lại tìm bằng ảnh, truy vấn đa nguồn khi thiếu vị trí và giới hạn tổng tiền theo ngân sách.
+- **Test:** 331 pytest, 118 Vitest, Next.js production build (gồm TypeScript), Ruff cho các file đã kiểm tra và `git diff --check` đều đạt.
+- **Còn dở / tiếp theo:** Các lượt kiểm chứng với Vision và nguồn hàng thật được ghi ở hai mục bên dưới.
+
+### 2026-12-03 · Codex · Phối đồ từ từ khóa tự do trong Styling Assistant
+- **Đã làm:** Tạo bộ truy vấn tiếng Việt theo phong cách và theo từng món, có planner JSON và dự phòng theo ngữ cảnh. Giữ món unisex, chặn sai đối tượng, đồ bảo hộ và áo mưa. Tìm tuần tự theo từng vị trí, chạy đa nguồn khi thiếu món và loại toàn bộ bộ vượt tổng ngân sách.
+- **File:** `app/outfit/styling_blueprints.py`, `styling_scope.py`, `compose.py`, `schemas.py`, `adapters/product_search.py` trong agent. Web cập nhật `style-studio-view.tsx`, `layers.ts`, contract và bản dịch. Hai bộ kiểm thử ở `tests/outfit/test_styling_assistant.py` và `role-a-web/tests/studio.test.ts`.
+- **Test:** 312 pytest, gồm 14 kiểm thử Styling Assistant. 113 Vitest, Ruff và Next.js production build đạt. Năm kịch bản HTTP với dữ liệu kiểm soát trả đủ ba món. Trình duyệt xác nhận Streetwear cập nhật ảnh và Shopping list đủ ba món, tổng 970.000 ₫.
+- **Còn dở / tiếp theo:** Preview thật 3016 trả HTTP 200 cho Streetwear. Lượt đa sàn thu về 63 ứng viên giày, còn 53 sau lọc và không có áo/quần hợp lệ. Danh mục SQLite local chủ yếu dùng ảnh placeholder. Một số nguồn live timeout.
+
+### 2026-12-03 · Codex · Tìm sản phẩm theo ảnh và thuộc tính trang phục
+- **Đã làm:** Nhận JPEG, PNG và WebP, chuẩn hóa đầu vào Vision và kiểm tra JSON theo schema. Tách loại, cổ, tay, độ dài, họa tiết, màu và phom. Lọc sai loại trước khi xếp hạng, ưu tiên thương hiệu thấy rõ và mở rộng truy vấn tiếng Việt khi ít ứng viên phù hợp.
+- **File:** `services/agent/app/pipeline/image_search.py`, `services/agent/app/pipeline/orchestrator.py`, `services/agent/app/providers/llm.py`, `services/agent/tests/test_chat_image_search.py`, `role-a-web/src/app/api/chat/route.ts`, `role-a-web/src/lib/contracts/chat-image.ts`, `role-a-web/src/lib/agent/http.ts`, `contracts/openapi.yaml`.
+- **Test:** pytest 306 ca, gồm 22 ca tìm bằng ảnh. Vitest 112 ca, typecheck, Next.js production build và Ruff đều đạt. Preview local 3015 nhận ảnh và trả 8 sản phẩm local brand khi bổ sung mô tả “giày sneaker trắng”.
+- **Còn dở / tiếp theo:** Lượt thử bằng ảnh đôi giày chưa xác minh được bước nhận diện thật. Gemini trả 401 và OpenRouter hết thời gian chờ trong lượt thử. Với mô tả chung, UI yêu cầu thêm loại và màu thay vì trả kết quả suy đoán.
 ### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Style Studio: nút "Lưu outfit" ở thanh dưới
 - **Đã làm:** Thêm nút "Lưu outfit" vào thanh dưới Studio (giữa nút xoay và "Styling assistant"), gọi lại `save()` có sẵn: đăng nhập → `POST /api/outfits`, khách → `guestOutfits` (localStorage); set hiện ở Cart → Saved outfit sets. Lưu xong nút thành "Đã lưu ✓", là link tới `/saved#saved-sets-heading`; đổi món bất kỳ thì nút trở lại "Lưu outfit" (qua `changed()` sẵn có). Thêm chuỗi `styleStudio.viewSavedSets`.
 - **File:** `role-a-web/src/components/style-studio/outfit-ui/{StudioDock,OutfitStage}.tsx`, `role-a-web/src/components/style-studio/outfit-ui/types.ts`, `role-a-web/src/components/style-studio/style-studio-view.tsx`, `role-a-web/src/messages/{vi,en}.json`.

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { getAgent } from "@/lib/agent";
 import { clientIp, getViewer } from "@/lib/auth/viewer";
 import { chatStream, loadContext } from "@/lib/chat-pipeline";
-import { CHAT_IMAGE_MAX_LENGTH, CHAT_IMAGE_PREFIX } from "@/lib/contracts/chat-image";
+import { CHAT_IMAGE_HEADER, CHAT_IMAGE_MAX_LENGTH } from "@/lib/contracts/chat-image";
 import { CHIPS, IntentSchema, ProductCardSchema, SOURCES } from "@/lib/contracts/product";
 import { apiError, readBody } from "@/lib/http";
 import { UserPreferencesSchema } from "@/lib/contracts/profile";
@@ -18,7 +18,7 @@ export const maxDuration = 120;
 const Body = z.object({
   conversationId: z.uuid().nullish(),
   message: z.string().trim().min(1).max(2000),
-  imageData: z.string().max(CHAT_IMAGE_MAX_LENGTH).startsWith(CHAT_IMAGE_PREFIX).optional(),
+  imageData: z.string().max(CHAT_IMAGE_MAX_LENGTH).regex(CHAT_IMAGE_HEADER).optional(),
   chips: z.array(z.enum(CHIPS)).max(4).default([]),
   filters: z
     .object({
