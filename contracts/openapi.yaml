@@ -200,7 +200,7 @@ paths:
 
   /v1/outfit/studio-ai:
     post:
-      summary: Tạo ảnh mannequin mặt trước và mặt sau, sau đó dựng mô hình GLB đa góc
+      summary: Tạo ảnh mannequin mặc outfit, hoặc tạo ảnh trước sau và mô hình GLB ở chế độ multiview
       requestBody:
         required: true
         content:
@@ -209,10 +209,14 @@ paths:
               type: object
               required: [references]
               properties:
+                mode: { type: string, enum: [multiview, try_on], default: multiview }
+                variation: { type: string, pattern: "^[a-f0-9]{32}$", description: Tuỳ chọn cho lượt tạo lại ảnh try_on }
+                mannequin_gender: { type: string, enum: [male, female], description: Tuỳ chọn hình dáng mannequin cho try_on }
                 references:
                   type: array
                   minItems: 1
-                  maxItems: 7
+                  maxItems: 9
+                  description: Tối đa 7 ảnh ở chế độ multiview.
                   items:
                     type: object
                     required: [slot, title, image_data]

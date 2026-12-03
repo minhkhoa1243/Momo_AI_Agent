@@ -4,7 +4,7 @@ import { resolveOutfitEndpoint } from "@/lib/contracts/outfit";
 import { toggleChip } from "@/lib/contracts/product";
 import { deriveTitle, groupHistory } from "@/lib/history";
 import { MemoryQuota, checkQuota, type QuotaStore } from "@/lib/quota";
-import { PRESETS, contrastRatio, readableTextOn, textForGradient } from "@/lib/theme";
+import { PRESETS, contrastRatio, parseChatPalette, readableTextOn, textForGradient, themeVars } from "@/lib/theme";
 import en from "@/messages/en.json";
 import vi from "@/messages/vi.json";
 
@@ -50,6 +50,15 @@ describe("theme Messenger (A13)", () => {
     expect(contrastRatio("#ffffff", "#000000")).toBeCloseTo(21, 0);
     expect(readableTextOn("#facc15")).toBe("#111111");
     expect(readableTextOn("#1e2855")).toBe("#ffffff");
+  });
+
+  it("restores scoped chat tokens from a persisted palette, including a custom color", () => {
+    const palette = parseChatPalette('{"preset":"custom","bubble":"facc15"}');
+    const tokens = themeVars(palette);
+    expect(tokens["--chat-bg"]).toContain("#facc15");
+    expect(Object.keys(tokens)).toHaveLength(7);
+    expect(contrastRatio(tokens["--chat-user-pill-bg"], tokens["--chat-user-pill-text"])).toBeGreaterThanOrEqual(4.5);
+    expect(themeVars(parseChatPalette('{"preset":"invalid"}'))).toEqual({});
   });
 
   it("mọi preset: chữ trên bong bóng đạt ≥ 4.5:1 ở CẢ 2 đầu gradient", () => {

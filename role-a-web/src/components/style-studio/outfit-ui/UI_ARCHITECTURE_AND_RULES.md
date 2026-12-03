@@ -17,7 +17,7 @@ Core intentions:
    - **Whole-outfit controls**:
      - Click the side arrows (`EdgeShuffleControls`) to cycle `OUTFIT_STYLES` and call `POST /api/outfit/compose` with the corresponding `STYLE_OCCASION`, budget and slot locks.
      - Single outer circular podium ring (`PodiumTurnRing`) with a soft rounded arrow that moves and points 1:1 in the exact direction of mouse drag, allows continuous dragging past `±180°` (back view) without locking, and runs a damped `requestAnimationFrame` spring-return animation on release so both arrow and outfit smoothly bounce back to `0°`.
-     - Single-line `BaseTurntable` bar underneath the podium for `360° OUTFIT` drag/step rotation, `Trước / Sau` flip, `+ Ảnh trước/sau` upload, and inline `3D Cả Outfit` toggle.
+     - Single-line `BaseTurntable` bar underneath the podium for `360° OUTFIT` drag/step rotation, front reference upload, and `Try on mannequin` photo preview.
 6. **Embedded 60fps WebGL2 3D Volumetric Stage (Zero External Downloads)**: Clicking 3D composites the active front + back cutouts via the built-in SSRF-guarded Next.js `/api/img-proxy` route (`net-guard.ts`) and renders a lightweight `128×170` textured WebGL2 volumetric front+back shell directly inline on the main stage (`< 50ms`, 100% sharp original garment photography).
 
 ---
@@ -37,7 +37,7 @@ Integrated location in unified web app: `role-a-web/src/components/style-studio/
 | `outfit-ui/InsertGapLine.tsx` | Hoverable inter-layer insertion zones (`34px` tall at `#gap-top` for Hat/Eyewear, `20px` between layers). |
 | `outfit-ui/EdgeShuffleControls.tsx` | Keyboard-accessible Lucide arrows that request another occasion from the agent. |
 | `outfit-ui/PodiumTurnRing.tsx` | Single outer elliptical podium ring with mouse-direction 1:1 arrow, continuous drag past `±180°`, and damped spring-back to `0°` on release. |
-| `outfit-ui/BaseTurntable.tsx` | Single-line bottom bar: `360° OUTFIT` drag/step rotation, `Trước / Sau` segmented switch, `+ Ảnh trước/sau` uploader, and `3D Cả Outfit` toggle. |
+| `outfit-ui/BaseTurntable.tsx` | Single-line bottom bar: `360° OUTFIT` drag/step rotation, front reference upload, and `Try on mannequin` action. |
 | `outfit-ui/NativeSplatStage.tsx` | Zero-dependency embedded WebGL2 textured volumetric front+back 3D mesh renderer preserving 100% sharp garment photography at 60fps. |
 | `outfit-ui/outfitCompositor.ts` | Offscreen `960×1280` transparent RGBA compositor using built-in `/api/img-proxy` to combine all active slots (front or back) for 3D rendering. |
 | `outfit-ui/ports.ts` & `types.ts` | Strongly typed Extension Port (`ChatBotTabPort`, `ProductInfoPort`, `Splat3DProviderPort`) and data (`OutfitSlot`, `OutfitItemData`) contracts. |

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useRef, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import { useTranslations } from "next-intl";
 import { SectionHeading } from "@/components/ui/design";
 import { clipboardImage } from "@/lib/clipboard-image";
@@ -12,7 +12,6 @@ import { InsertGapLine } from "./InsertGapLine";
 import { NativeSplatStage } from "./NativeSplatStage";
 import { composeFullOutfitDataUrl } from "./outfitCompositor";
 import { PodiumTurnRing } from "./PodiumTurnRing";
-import { SharpFullViewModal, type SharpEngineStatus } from "./SharpFullViewModal";
 import type { OutfitItemData, OutfitSlot, OutfitStageProps } from "./types";
 
 type LayerGroup = {
@@ -50,6 +49,7 @@ export function OutfitStage({
   onScrambleOutfit,
   onRemoteSearch,
   shufflePulse = false,
+  mannequinGender,
   sharpLocalUrl,
   ports
 }: OutfitStageProps) {
@@ -57,80 +57,48 @@ export function OutfitStage({
   const [pasteError, setPasteError] = useState(false);
   const [outfitYaw, setOutfitYaw] = useState(0);
   const [isTurningPodium, setIsTurningPodium] = useState(false);
-  const [viewSide, setViewSide] = useState<"front" | "back">("front");
-  const [appendedViews, setAppendedViews] = useState<{ front?: string; back?: string }>({});
+  const [referenceImage, setReferenceImage] = useState<string>();
   const [stageMode, setStageMode] = useState<"2d" | "3d">("2d");
-  const [active3D, setActive3D] = useState<"item" | "studio-ai">("item");
-  const [aiOutfit, setAiOutfit] = useState<{ key: string; slots: OutfitSlot[]; referenceImage?: string } | null>(null);
-  const [aiModelVisible, setAiModelVisible] = useState(false);
+  const [tryOn, setTryOn] = useState<{ slots: OutfitSlot[]; referenceImage?: string; gender?: OutfitStageProps["mannequinGender"] } | null>(null);
+  const [tryOnPending, setTryOnPending] = useState(false);
   const [inspectedProduct, setInspectedProduct] = useState<{ item: OutfitItemData; slot?: OutfitSlot } | null>(null);
+  const [isComposingOutfit, setIsComposingOutfit] = useState(false);
 
-  // Native WebGL2 3D volumetric stage state
   const [nativeSplat, setNativeSplat] = useState<{
     frontPlyUrl: string | null;
     backPlyUrl: string | null;
     label: string;
   }>({ frontPlyUrl: null, backPlyUrl: null, label: "" });
 
-  // Browser ml-sharp-web fallback state
-  const [fullViewItem] = useState<OutfitItemData | null>(null);
-  const [isComposingOutfit, setIsComposingOutfit] = useState(false);
-  const [sharpStatus, setSharpStatus] = useState<SharpEngineStatus>({
-    modelLoadState: "idle",
-    modelLoaded: false,
-    isBusy: false,
-    statusText: "",
-    errorText: null,
-    hasResult: false,
-    generationKey: 0
-  });
-  const awaitingRevealRef = useRef(false);
-  // Bản state của awaitingRevealRef để đọc lúc render (React 19: không đọc ref.current trong render).
-  // Lưu ý: hiện chưa có chỗ nào đặt cờ này thành true → 2 dòng trạng thái SHARP bên dưới chưa bao giờ hiện.
-  const [awaitingReveal, setAwaitingReveal] = useState(false);
-
-  const handleSharpStatus = useCallback((next: SharpEngineStatus) => {
-    setSharpStatus(next);
-    if (awaitingRevealRef.current && next.hasResult && !next.isBusy && !next.errorText) {
-      awaitingRevealRef.current = false;
-      setAwaitingReveal(false);
-      setStageMode("3d");
-    }
-  }, []);
-
   const handleYawChange = useCallback((deg: number) => {
-    setOutfitYaw(deg);
-    const normalized = ((deg % 360) + 360) % 360;
-    if (normalized > 90 && normalized < 270) {
-      setViewSide("back");
-    } else {
-      setViewSide("front");
+    setOutfitYaw(stageMode === "2d" ? Math.max(-50, Math.min(50, deg)) : deg);
+  }, [stageMode]);
+
+  function handleSpringReturn() {
+    setIsTurningPodium(false);
+    setOutfitYaw(0);
+  }
+
+  function appendReference(file: File) {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 12 * 1024 * 1024) {
+      setPasteError(true);
+      return;
     }
-  }, []);
-
-  const handleSpringReturn = useCallback(() => {
-    setIsTurningPodium(false);
-    setViewSide("front");
-    setOutfitYaw(0);
-    setStageMode("2d");
-  }, []);
-
-  const handleToggleSide = useCallback((side: "front" | "back") => {
-    setIsTurningPodium(false);
-    setViewSide(side);
-    setOutfitYaw(side === "back" ? 180 : 0);
-    if (active3D !== "studio-ai") setStageMode("2d");
-  }, [active3D]);
-
-  const handleAppendViewImage = useCallback((side: "front" | "back", dataUrl: string) => {
-    setAppendedViews((prev) => ({ ...prev, [side]: dataUrl }));
-    setViewSide(side);
-    setOutfitYaw(0);
-    setStageMode("2d");
-  }, []);
+    const reader = new FileReader();
+    reader.onerror = () => setPasteError(true);
+    reader.onload = () => {
+      if (typeof reader.result !== "string") return;
+      setPasteError(false);
+      setReferenceImage(reader.result);
+      setOutfitYaw(0);
+      setStageMode("2d");
+    };
+    reader.readAsDataURL(file);
+  }
 
   const handleTriggerItem3D = useCallback(
     async (item: OutfitItemData) => {
+      if (isComposingOutfit) return;
       setIsComposingOutfit(true);
       try {
         const frontImg = await composeFullOutfitDataUrl(
@@ -150,26 +118,20 @@ export function OutfitStage({
           backPlyUrl: backImg,
           label: item.name
         });
-        setActive3D("item");
+        setOutfitYaw(0);
         setStageMode("3d");
       } finally {
         setIsComposingOutfit(false);
       }
     },
-    [sharpLocalUrl]
+    [isComposingOutfit, sharpLocalUrl]
   );
 
-  const handleOpenFullOutfit3D = useCallback(() => {
-    const referenceImage = appendedViews.front || appendedViews.back;
-    if (isComposingOutfit || (!slots.length && !referenceImage)) return;
-    setIsTurningPodium(false);
-    setOutfitYaw(0);
-    setViewSide("front");
-    const key = JSON.stringify([referenceImage, slots.map(({ slotId, item }) => [slotId, item.id, item.originalImage || item.image, item.imageFilter])]);
-    setAiOutfit((previous) => previous?.key === key ? previous : { key, slots, referenceImage });
-    setActive3D("studio-ai");
-    setStageMode("3d");
-  }, [appendedViews, isComposingOutfit, slots]);
+  function openTryOn() {
+    if ((!slots.length && !referenceImage) || tryOn || isComposingOutfit) return;
+    setTryOnPending(true);
+    setTryOn({ slots, referenceImage, gender: mannequinGender });
+  }
 
   const centerSlots = slots.filter((s) => s.placement !== "side-left");
   const sideLeftSlots = slots
@@ -178,40 +140,13 @@ export function OutfitStage({
 
   const rows = groupSlotsByLayer(centerSlots);
   const firstLayer = rows[0]?.layer ?? 30;
-  const activeCustomPhoto = appendedViews[viewSide];
-  const hasNativePly = Boolean(nativeSplat.frontPlyUrl);
-  const aiVisible = stageMode === "3d" && active3D === "studio-ai";
-
-  const isGenerating3D =
-    isComposingOutfit ||
-    (awaitingReveal && (sharpStatus.isBusy || sharpStatus.modelLoadState === "loading"));
-  const sharpStatusNote = sharpStatus.errorText
-    ? `SHARP lỗi: ${sharpStatus.errorText.slice(0, 68)}`
-    : awaitingReveal && sharpStatus.modelLoadState === "loading"
-      ? "Đang nạp model SHARP vào SSD (lần đầu)…"
-      : awaitingReveal && sharpStatus.isBusy
-        ? "Đang dựng 3D Gaussian Splat ngay trên sân khấu…"
-        : undefined;
-
   return (
     <section className="look-card" tabIndex={0} aria-label={t("outfitBoard")}
       onPaste={(event) => {
         const file = clipboardImage(event.clipboardData);
         if (!file) return;
         event.preventDefault();
-        const side = viewSide;
-        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 12 * 1024 * 1024) {
-          setPasteError(true);
-          return;
-        }
-        const reader = new FileReader();
-        reader.onerror = () => setPasteError(true);
-        reader.onload = () => {
-          if (typeof reader.result !== "string") return;
-          setPasteError(false);
-          handleAppendViewImage(side, reader.result);
-        };
-        reader.readAsDataURL(file);
+        appendReference(file);
       }}>
       {pasteError && <p className="studio-paste-error" role="alert">{t("pasteError")}</p>}
       <div className="studio-canvas-scroll scroll-thin">
@@ -222,47 +157,20 @@ export function OutfitStage({
             onScramble={(dir) => {
               setIsTurningPodium(false);
               setOutfitYaw(0);
-              setViewSide("front");
               setStageMode("2d");
               onScrambleOutfit(dir);
             }}
           />
 
           <div className="stage-frame">
-            {aiOutfit && (
-              <div hidden={!aiVisible}>
-                <AiOutfitPreview
-                  key={aiOutfit.key}
-                  slots={aiOutfit.slots}
-                  referenceImage={aiOutfit.referenceImage}
-                  yaw={outfitYaw}
-                  onYawChange={handleYawChange}
-                  onModelView={setAiModelVisible}
-                />
-              </div>
-            )}
-            {/* Photorealistic WebGL2 3D Volumetric Outfit Stage (100% exact garment textures, 60fps 360° Front+Back) */}
             <NativeSplatStage
               frontImageUrl={nativeSplat.frontPlyUrl}
               backImageUrl={nativeSplat.backPlyUrl}
-              visible={stageMode === "3d" && active3D === "item" && hasNativePly}
+              visible={stageMode === "3d" && Boolean(nativeSplat.frontPlyUrl)}
               label={nativeSplat.label}
               yawDeg={outfitYaw}
               onYawChange={handleYawChange}
-              onClose={() => setStageMode("2d")}
-            />
-
-            {/* Persistent inline ml-sharp-web fallback (only shown if no native .ply is active) */}
-            <SharpFullViewModal
-              item={fullViewItem}
-              visible={stageMode === "3d" && active3D === "item" && !hasNativePly && sharpStatus.hasResult}
-              localSharpUrl={sharpLocalUrl}
-              onStatusChange={handleSharpStatus}
-              onClose={() => {
-                awaitingRevealRef.current = false;
-                setAwaitingReveal(false);
-                setStageMode("2d");
-              }}
+              onClose={() => { handleSpringReturn(); setStageMode("2d"); }}
             />
 
             <div
@@ -274,29 +182,22 @@ export function OutfitStage({
                 .filter(Boolean)
                 .join(" ")}
               style={{
-                transform: activeCustomPhoto
-                  ? `rotateY(${Math.max(-45, Math.min(45, outfitYaw))}deg)`
-                  : `rotateY(${outfitYaw}deg)`
+                transform: `rotateY(${outfitYaw}deg)`
               }}
             >
-              {activeCustomPhoto ? (
+              {referenceImage ? (
                 <div className="appended-outfit-view">
                   <img
-                    src={activeCustomPhoto}
-                    alt={`Outfit ${viewSide === "front" ? "mặt trước" : "mặt sau"}`}
+                    src={referenceImage}
+                    alt={t("addFrontPhoto")}
                     className="appended-outfit-img"
                   />
                   <div className="appended-outfit-tag">
-                    <span>Ảnh {viewSide === "front" ? "mặt trước" : "mặt sau"} đã gắn</span>
+                    <span>{t("addFrontPhoto")}</span>
                     <button
                       type="button"
-                      aria-label="Gỡ ảnh đã gắn"
-                      onClick={() =>
-                        setAppendedViews((prev) => ({
-                          ...prev,
-                          [viewSide]: undefined
-                        }))
-                      }
+                      aria-label={t("clearReference")}
+                      onClick={() => setReferenceImage(undefined)}
                     >
                       ×
                     </button>
@@ -311,7 +212,6 @@ export function OutfitStage({
                           key={slot.slotId}
                           slot={slot}
                           sideLeft
-                          viewSide={viewSide}
                           productInfoPort={ports?.productInfo}
                           getRecommendations={getSlotRecommendations}
                           onRemoteSearch={onRemoteSearch}
@@ -354,7 +254,6 @@ export function OutfitStage({
                                   key={slot.slotId}
                                   slot={slot}
                                   compact
-                                  viewSide={viewSide}
                                   productInfoPort={ports?.productInfo}
                                   getRecommendations={getSlotRecommendations}
                                   onRemoteSearch={onRemoteSearch}
@@ -369,7 +268,6 @@ export function OutfitStage({
                           ) : (
                             <GarmentBackdropSlot
                               slot={row.slots[0]}
-                              viewSide={viewSide}
                               productInfoPort={ports?.productInfo}
                               getRecommendations={getSlotRecommendations}
                               onRemoteSearch={onRemoteSearch}
@@ -415,37 +313,26 @@ export function OutfitStage({
 
       <BaseTurntable
         angle={outfitYaw}
-        viewSide={viewSide}
-        hasAppendedFront={Boolean(appendedViews.front)}
-        hasAppendedBack={Boolean(appendedViews.back)}
-        onClearReference={() => setAppendedViews((prev) => ({ ...prev, [viewSide]: undefined }))}
-        stageMode={stageMode}
-        isGenerating3D={isGenerating3D}
-        canOpenOutfit3D={Boolean(slots.length || appendedViews.front || appendedViews.back)}
-        sharpModelReady={aiVisible ? aiModelVisible : hasNativePly || sharpStatus.modelLoaded}
-        showRotation={!aiVisible || aiModelVisible}
-        showReferenceUpload={!aiVisible}
-        sharpStatusNote={sharpStatusNote}
+        hasReference={Boolean(referenceImage)}
+        canTryOn={Boolean(slots.length || referenceImage) && !isComposingOutfit}
+        tryOnPending={tryOnPending}
+        onClearReference={() => setReferenceImage(undefined)}
         onChange={handleYawChange}
-        onToggleSide={handleToggleSide}
-        onAppendViewImage={handleAppendViewImage}
-        onOpenFullOutfit3D={handleOpenFullOutfit3D}
-        onToggleStageMode={(mode) => {
-          if (mode === "2d" && active3D === "studio-ai") handleSpringReturn();
-          else setStageMode(mode);
-        }}
+        onSelectReference={appendReference}
+        onTryOn={openTryOn}
       >
         {ports?.chatBot?.renderTab?.({
-          eyebrow, title, slots, viewSide, stageMode,
+          eyebrow, title, slots, stageMode,
           activeProduct: inspectedProduct?.item ?? null,
           selectSlotItem: onSelectSlotItem,
           rotateSlot: onRotateSlot,
           removeSlot: onRemoveSlot,
           scrambleOutfit: onScrambleOutfit,
-          setViewSide: handleToggleSide,
-          triggerFullOutfit3D: async () => handleOpenFullOutfit3D(),
+          tryOnMannequin: openTryOn,
         })}
       </BaseTurntable>
+      {tryOn && <AiOutfitPreview slots={tryOn.slots} referenceImage={tryOn.referenceImage} gender={tryOn.gender}
+        onClose={() => setTryOn(null)} onBusyChange={setTryOnPending} />}
 
       {/* Extension Port Mount: Product Info & Pricing Detail Panel (unbuilt by default) */}
       {ports?.productInfo?.renderDetailPanel && inspectedProduct ? (
@@ -454,7 +341,7 @@ export function OutfitStage({
             item: inspectedProduct.item,
             slot: inspectedProduct.slot,
             isHovered: false,
-            viewSide,
+            viewSide: "front",
             onClose: () => setInspectedProduct(null)
           })}
         </div>

@@ -141,6 +141,12 @@ export interface StudioReference {
   title: string;
   image_data: string;
 }
+export interface StudioImageRequest {
+  references: StudioReference[];
+  mode?: "multiview" | "try_on";
+  variation?: string;
+  mannequin_gender?: "male" | "female";
+}
 export interface StudioJob {
   id: string;
   stage: "image" | "model" | "done" | "failed";

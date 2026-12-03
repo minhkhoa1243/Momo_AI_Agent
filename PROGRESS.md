@@ -32,6 +32,13 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · Codex · Sửa chuyển món, bảng màu Chat và thử đồ
+- **Đã làm** Thay đúng vị trí áo, quần hoặc giày khi chuyển từ Chat. Lưu bảng màu trong trình duyệt. Đổi thanh công cụ Studio và thêm ảnh thử đồ Gemini từ các ảnh trang phục của bộ hiện tại.
+- **File** `role-a-web/src/components/{chat,style-studio}/`, `role-a-web/src/lib/{theme,style-studio}/`, `services/agent/app/outfit/studio_generation.py`, `contracts/openapi.yaml`.
+- **Test** 110 Vitest, 23 pytest, Ruff, TypeScript và production build đạt. Browser với catalog mẫu kiểm chứng đủ áo khoác, quần, giày. Preview thực tế lưu màu Ocean sau khi reload và không chồng thanh công cụ ở 375 px.
+- **Còn dở / tiếp theo** Preview ở cổng 3013. Lượt gọi Gemini thật đến Google nhưng không nhận ảnh do xác thực và tín dụng của các khóa hiện tại.
+- **Ghi chú** Đối chiếu bản phát hành với main 980fd66, không có xung đột. Kiểm thử lại đạt 110 Vitest và 23 pytest.
+
 ### 2026-12-03 · Codex · Khôi phục UI MOMO và tích hợp Styling Assistant
 - **Đã làm** Khôi phục giao diện MOMO trên Chat, Style Studio và Saved, cùng luồng giỏ đồ trên thẻ sản phẩm và trang Saved. Tích hợp bộ lọc theo phong cách, độ tuổi, giới tính và tổng ngân sách của Styling Assistant.
 - **File** Backend và giao diện Styling Assistant, OpenAPI, giao diện và nhận diện MOMO.

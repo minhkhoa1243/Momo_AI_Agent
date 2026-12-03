@@ -295,6 +295,28 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
   };
 }
 
+/** Search cards keep their catalog category, but an incoming jacket occupies the main top slot. */
+export function chatSeedSlot(product: ProductCard): OutfitSlot {
+  let item = productToUi(product);
+  if (!productSlot(product)) {
+    const terms = foldStudioText([product.category, product.title, product.attributes?.tags].join(" "));
+    const category = /\b(?:giay|dep|sneakers?|loafers?|boots?|sandals?|footwear|shoes?)\b/.test(terms) ? "shoes"
+      : /\b(?:chan vay|skirts?|vay)\b/.test(terms) ? "dresses"
+      : /\b(?:quan|pants|trousers?|shorts?|jeans?|bottoms?)\b/.test(terms) ? "bottoms"
+      : /\b(?:ao khoac|jackets?|hoodies?|cardigans?|blazers?|vests?|outerwear)\b/.test(terms) ? "outerwear"
+      : undefined;
+    if (category) {
+      const title = category === "dresses" && !/\b(?:chan vay|skirts?)\b/.test(foldStudioText(product.title))
+        ? { ...product, slot: "bottom" as const, category: "bottoms" }
+        : { ...product, category };
+      item = productToUi(title);
+    }
+  }
+  const slot = toSlot(item);
+  const placement = slot.slotId === "outerwear" ? { ...toSlot(item, "top"), label: slot.label } : slot;
+  return { ...placement, preserveProductOnCutoutFailure: true };
+}
+
 export function candidateToUi(p: CandidateProduct, fallbackSlot?: string): OutfitItemData {
   return productToUi({ ...p, url: p.url ?? "", brand: p.brand ?? undefined, category: p.category }, fallbackSlot);
 }
@@ -371,7 +393,8 @@ export function upsertSlot(slots: OutfitSlot[], next: OutfitSlot): OutfitSlot[] 
   const target = getSlot(next);
   const kept = slots.filter((slot) => {
     const current = getSlot(slot);
-    if (current === target) return false;
+    if (slot.slotId === next.slotId || current === target) return false;
+    if ((current === "top" || current === "outerwear") && (target === "top" || target === "outerwear")) return false;
     if (target === "full_body") return current !== "top" && current !== "bottom";
     if (current === "full_body") return target !== "top" && target !== "bottom";
     return true;

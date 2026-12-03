@@ -10,7 +10,7 @@ import { ArrowRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { HistorySidebar } from "@/components/history/sidebar";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -34,7 +34,7 @@ import { useLocaleSetting } from "@/lib/i18n";
 import type { Conversation, MessagePart, Profile, SavedOutfit, StoredMessage } from "@/lib/store/types";
 import { SEARCH_CTX_KEY, STUDIO_SEED_KEY } from "@/lib/session-keys";
 import { newId } from "@/lib/utils";
-import { themeVars, type ThemeSetting } from "@/lib/theme";
+import { parseChatPalette, persistChatPalette, readChatPalette, subscribeChatPalette, themeVars, type ThemeSetting } from "@/lib/theme";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
 import { ThemePicker } from "./theme-picker";
@@ -57,6 +57,9 @@ export function ChatApp() {
 
   const [chips, setChips] = useState<Chip[]>([]);
   const [chatTheme, setChatTheme] = useState<ThemeSetting | null>(null);
+  const savedPalette = useSyncExternalStore(subscribeChatPalette, readChatPalette, () => "");
+  const activeTheme = chatTheme ?? parseChatPalette(savedPalette);
+  const chatPalette = themeVars(activeTheme);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [serverItems, setServerItems] = useState<Conversation[]>([]);
@@ -207,7 +210,7 @@ export function ChatApp() {
                 : [];
             sessionStorage.setItem(STUDIO_SEED_KEY, JSON.stringify({ ...prod, images: imgs }));
           }
-          if (navigate) router.push(prod ? "/studio?seed=1" : "/studio");
+          if (navigate) router.push(typeof prod?.id === "string" ? `/studio?seed=${encodeURIComponent(prod.id)}` : "/studio");
           return;
         }
         case "open_search_page": {
@@ -406,6 +409,7 @@ export function ChatApp() {
 
   function onTheme(v: ThemeSetting) {
     setChatTheme(v);
+    persistChatPalette(v);
     if (chat.conversationId) void mutate(chat.conversationId, { theme: v });
   }
 
@@ -446,7 +450,7 @@ export function ChatApp() {
           : t("statusHintChecking");
 
   return (
-    <div className="chat-workspace flex h-full min-h-0 overflow-hidden" style={themeVars(chatTheme) as CSSProperties}>
+    <div className="chat-workspace flex h-full min-h-0 overflow-hidden" data-chat-palette={chatPalette["--chat-bg"] ? "" : undefined} style={chatPalette as CSSProperties}>
       <HistorySidebar
         items={historyItems}
         activeId={chat.conversationId}
@@ -485,7 +489,7 @@ export function ChatApp() {
                 <MessageSquarePlus />
               </Button>
             )}
-            <ThemePicker value={chatTheme} onChange={onTheme} />
+            <ThemePicker value={activeTheme} onChange={onTheme} />
           </div>
         </div>
         <main ref={messagesViewport} className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain"

@@ -72,6 +72,39 @@ async def test_photo_is_visible_while_model_is_building_and_jobs_are_deduplicate
 
 
 @pytest.mark.asyncio
+async def test_try_on_uses_all_garments_once_and_regenerate_bypasses_cache(tmp_path, monkeypatch):
+    service = studio(tmp_path, "test-meshy")
+    photo, original = outfit()
+    request = StudioRequest(references=original.references, mode="try_on", mannequin_gender="male")
+    generate = AsyncMock(return_value=photo)
+    create = AsyncMock()
+    monkeypatch.setattr(service.gemini, "generate_image", generate)
+    monkeypatch.setattr(service.meshy, "create", create)
+    first = await service.start(request)
+    await asyncio.gather(*service.tasks)
+
+    complete = await service.get(first.id)
+    assert complete.stage == "done" and complete.provider == "gemini" and complete.error is None
+    assert complete.photo_url and not complete.back_photo_url and not complete.model_url
+    prompt, context, *reference_parts = generate.await_args.args[0]
+    assert "wooden wardrobes" in prompt and "head to soles" in prompt
+    assert "masculine" in context
+    assert len(reference_parts) == 6
+    assert all(part.inline_data.data == photo for part in reference_parts[1::2])
+    assert all(f'"slot": "{slot}"' in label for slot, label in zip(
+        ("bottom", "shoes", "top"), reference_parts[::2], strict=True,
+    ))
+    assert (await service.start(request)).id == first.id
+    generate.assert_awaited_once()
+    create.assert_not_called()
+
+    second = await service.start(request.model_copy(update={"variation": "b" * 32}))
+    await asyncio.gather(*service.tasks)
+    assert second.id != first.id and (await service.get(second.id)).photo_url != complete.photo_url
+    assert generate.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_photo_only_keeps_both_views_without_meshy(tmp_path, monkeypatch):
     service = studio(tmp_path)
     photo, request = outfit()

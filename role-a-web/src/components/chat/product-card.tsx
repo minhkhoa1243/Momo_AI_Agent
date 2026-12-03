@@ -30,7 +30,7 @@ export function ProductCard({ p, className }: { p: Card; className?: string }) {
 
   function styleWith() {
     sessionStorage.setItem(STUDIO_SEED_KEY, JSON.stringify(p));
-    router.push("/studio?seed=1");
+    router.push(`/studio?seed=${encodeURIComponent(p.id)}`);
   }
 
   return (

@@ -13,14 +13,14 @@ function toAbsoluteUrl(src: string): string {
   return `${window.location.origin}${src.startsWith("/") ? src : `/${src}`}`;
 }
 
-export async function loadImageCorsSafe(src: string, localSharpUrl: string, signal?: AbortSignal): Promise<HTMLImageElement> {
+export async function loadImageCorsSafe(src: string, localSharpUrl: string | null, signal?: AbortSignal): Promise<HTMLImageElement> {
   const abs = toAbsoluteUrl(src);
   const candidates: string[] = [];
 
   if (abs.startsWith("data:")) {
     candidates.push(abs);
   } else {
-    const isSameOrigin = typeof window !== "undefined" && abs.startsWith(window.location.origin);
+    const isSameOrigin = typeof window !== "undefined" && new URL(abs).origin === window.location.origin;
     if (isSameOrigin) {
       candidates.push(abs);
     }
@@ -29,7 +29,7 @@ export async function loadImageCorsSafe(src: string, localSharpUrl: string, sign
     // Optional secondary proxy on 360° Pipeline Server (:8766) — chỉ khi đã cấu hình
     if (OUTFIT_360_PROXY_BASE) candidates.push(`${OUTFIT_360_PROXY_BASE.replace(/\/$/, "")}/img-proxy?url=${encodeURIComponent(abs)}`);
     // Optional fallback proxy on ml-sharp-web (:5173) — chỉ khi chạy trên máy dev
-    if (isLocalDev()) candidates.push(`${localSharpUrl.replace(/\/$/, "")}/__momo_img_proxy?url=${encodeURIComponent(abs)}`);
+    if (localSharpUrl && isLocalDev()) candidates.push(`${localSharpUrl.replace(/\/$/, "")}/__momo_img_proxy?url=${encodeURIComponent(abs)}`);
     if (!isSameOrigin) {
       candidates.push(abs);
     }

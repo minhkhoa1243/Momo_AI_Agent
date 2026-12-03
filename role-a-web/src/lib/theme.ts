@@ -71,13 +71,58 @@ export function textForGradient(from: string, to: string): "#ffffff" | "#111111"
   return minWith("#ffffff") >= minWith("#111111") ? "#ffffff" : "#111111";
 }
 
-/** Màu phẳng của bong bóng chat và màu chữ có độ tương phản cao nhất. */
+/** The palette tints the current light/dark surfaces within Chat. */
 export function themeVars(setting: ThemeSetting | null | undefined): Record<string, string> {
-  const preset = PRESETS.find((p) => p.id === setting?.preset) ?? PRESETS[0];
-  if (preset.id === "default" || preset.id === "momo") return {};
-  const from = setting?.preset === "custom" && setting.bubble && parseHex(setting.bubble) ? setting.bubble : preset.from;
+  const preset = PRESETS.find((entry) => entry.id === setting?.preset);
+  const custom = setting?.preset === "custom" && setting.bubble && parseHex(setting.bubble)
+    ? `#${setting.bubble.trim().replace(/^#/, "")}` : null;
+  const color = custom ?? (preset && !["default", "momo"].includes(preset.id) ? preset.from : null);
+  if (!color) return {};
+  const tint = (amount: number, base: string) => `color-mix(in srgb, ${color} ${amount}%, var(${base}))`;
   return {
-    "--bubble-user-bg": from,
-    "--bubble-user-fg": readableTextOn(from),
+    "--chat-bg": tint(9, "--background"),
+    "--chat-surface": tint(6, "--chat-base-card"),
+    "--chat-card-bg": tint(4, "--chat-base-card"),
+    "--chat-border": tint(17, "--chat-base-border"),
+    "--chat-accent": tint(16, "--foreground"),
+    "--chat-user-pill-bg": color,
+    "--chat-user-pill-text": readableTextOn(color),
+  };
+}
+
+const PALETTE_KEY = "momo.chat-palette";
+const PALETTE_CHANGED = "momo:chat-palette";
+
+export function readChatPalette(): string {
+  try { return localStorage.getItem(PALETTE_KEY) ?? ""; } catch { return ""; }
+}
+
+export function parseChatPalette(raw: string): ThemeSetting | null {
+  try {
+    const value = JSON.parse(raw) as Partial<ThemeSetting> | null;
+    if (value?.preset === "custom" && typeof value.bubble === "string" && parseHex(value.bubble)) {
+      return { preset: value.preset, bubble: value.bubble };
+    }
+    const preset = PRESETS.find((entry) => entry.id === value?.preset);
+    return preset ? { preset: preset.id } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function persistChatPalette({ preset, bubble }: ThemeSetting): void {
+  try {
+    localStorage.setItem(PALETTE_KEY, JSON.stringify({ preset, bubble }));
+    window.dispatchEvent(new Event(PALETTE_CHANGED));
+  } catch { /* An unavailable browser store leaves the current theme intact. */ }
+}
+
+export function subscribeChatPalette(notify: () => void): () => void {
+  const onStorage = (event: StorageEvent) => { if (event.key === PALETTE_KEY || event.key === null) notify(); };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(PALETTE_CHANGED, notify);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(PALETTE_CHANGED, notify);
   };
 }

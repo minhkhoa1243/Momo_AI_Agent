@@ -28,6 +28,7 @@ MESHY_MODEL = "meshy-7.1"
 MAX_GLB_BYTES = 45 * 1024 * 1024
 IMAGE_VERSION = "studio-front-back-v1"
 MODEL_VERSION = "multiview-v1"
+TRY_ON_VERSION = "boutique-try-on-v1"
 STUDIO_ID = r"^[a-f0-9]{32}$"
 JPEG_PREFIX = "data:image/jpeg;base64,"
 
@@ -44,6 +45,19 @@ Ignore listing banners, frames,
 backgrounds, models and color swatches in the product photos. Do not add other visible
 garments or accessories except minimal neutral layers necessary to cover the mannequin
 where no reference was supplied. No captions, stickers, rendered overlays or watermarks."""
+
+TRY_ON_PROMPT = """Generate one realistic editorial fashion photograph of a single adult
+tailor/display mannequin wearing the exact outfit in the labeled reference images.
+Show an elegant, matte ivory, faceless, human-proportioned mannequin standing naturally
+in a straight-on, eye-level portrait. Include the full body from head to soles with
+clear margins and both shoes visible. Preserve each referenced garment's colors,
+patterns, fabric texture, prints or logos, seams, cut and silhouette, with natural drape
+and folds. Individual garment images take priority over any assembled outfit reference.
+Ignore shop banners, photoshoot models and backgrounds in the input. Add no unrelated
+garments or accessories. Use neutral coverage only where necessary for display.
+Set the scene in a luxurious boutique fitting room, with warm-toned wooden wardrobes
+and cabinetry, clean interior styling, soft daylight, warm ambient light and subtle
+depth of field. No overlaid text, added branding, watermarks or distorted logos."""
 
 BACK_PROMPT = """Generate a single full-length back view of the exact mannequin in the front
 studio photograph supplied as the first image. Rotate the mannequin 180 degrees around its vertical axis.
@@ -86,10 +100,15 @@ class StudioReference(BaseModel):
 
 
 class StudioRequest(BaseModel):
-    references: list[StudioReference] = Field(min_length=1, max_length=7)
+    references: list[StudioReference] = Field(min_length=1, max_length=9)
+    mode: Literal["multiview", "try_on"] = "multiview"
+    variation: str | None = Field(default=None, pattern=STUDIO_ID)
+    mannequin_gender: Literal["male", "female"] | None = None
 
     @model_validator(mode="after")
     def distinct_slots(self):
+        if self.mode == "multiview" and (len(self.references) > 7 or self.variation or self.mannequin_gender):
+            raise ValueError("Multiview supports up to seven references.")
         slots = {ref.slot for ref in self.references}
         if len(slots) != len(self.references):
             raise ValueError("An outfit may have only one reference per slot.")
@@ -266,10 +285,11 @@ class StudioGeneration:
     async def start(self, request: StudioRequest) -> StudioJob:
         references = sorted(request.references, key=lambda ref: ref.slot)
         pictures = [ref.jpeg() for ref in references]
+        try_on = request.mode == "try_on"
         digest = hashlib.sha256(
             json.dumps(
                 [
-                    IMAGE_VERSION,
+                    ([TRY_ON_VERSION, request.mannequin_gender, request.variation] if try_on else IMAGE_VERSION),
                     self.settings.effective_image_model,
                     [
                         (ref.slot, ref.title, hashlib.sha256(data).hexdigest())
@@ -279,10 +299,11 @@ class StudioGeneration:
                 ensure_ascii=False,
             ).encode("utf-8")
         ).hexdigest()
+        use_meshy = bool(self.meshy) and not try_on
         job_id = hashlib.sha256(
-            f"{digest}:{MODEL_VERSION}:{MESHY_MODEL}:{bool(self.meshy)}:{self.image_enabled}".encode()
+            f"{digest}:{MODEL_VERSION}:{MESHY_MODEL}:{use_meshy}:{self.image_enabled}".encode()
         ).hexdigest()[:32]
-        provider = ("gemini_meshy" if self.meshy else "gemini") if self.image_enabled else None
+        provider = ("gemini_meshy" if use_meshy else "gemini") if self.image_enabled else None
         job = StudioJob(id=job_id, provider=provider)
         current = await self.get(job_id)
         if current and not current.can_retry:
@@ -299,13 +320,17 @@ class StudioGeneration:
         except Exception:
             await self.store.release(lock)
             raise
-        task = asyncio.create_task(self._run(job, f"studio-ai/{digest}", references, pictures, lock))
+        task = asyncio.create_task(self._run(
+            job, f"studio-ai/{digest}", references, pictures, lock,
+            try_on=try_on, mannequin_gender=request.mannequin_gender,
+        ))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
         return job
 
     async def _photo(
-        self, references: list[StudioReference], pictures: list[bytes], *, front: bytes | None = None
+        self, references: list[StudioReference], pictures: list[bytes], *, front: bytes | None = None,
+        try_on: bool = False, mannequin_gender: Literal["male", "female"] | None = None,
     ) -> bytes:
         from google.genai import types
 
@@ -314,6 +339,11 @@ class StudioGeneration:
             if front is None
             else [BACK_PROMPT, types.Part.from_bytes(data=front, mime_type="image/jpeg")]
         )
+        if try_on:
+            contents[0] = TRY_ON_PROMPT
+            if mannequin_gender:
+                proportions = "masculine" if mannequin_gender == "male" else "feminine"
+                contents.append(f"Use standard adult {proportions} display mannequin proportions.")
         for ref, data in zip(references, pictures, strict=True):
             label = json.dumps({"slot": ref.slot, "product_title": ref.title}, ensure_ascii=False)
             contents.extend(
@@ -331,6 +361,9 @@ class StudioGeneration:
         references: list[StudioReference],
         pictures: list[bytes],
         lock: str,
+        *,
+        try_on: bool = False,
+        mannequin_gender: Literal["male", "female"] | None = None,
     ) -> None:
         t0 = time.perf_counter()
         photo_path = f"{directory}/photo.jpg"
@@ -343,10 +376,19 @@ class StudioGeneration:
                 if await self.storage.exists(photo_path):
                     job.photo_url = self.storage.public_url(photo_path)
                 elif self.image_enabled:
-                    photo = await self._photo(references, pictures)
+                    if try_on:
+                        photo = await self._photo(references, pictures, try_on=True, mannequin_gender=mannequin_gender)
+                    else:
+                        photo = await self._photo(references, pictures)
                     job.photo_url = await self.storage.put(photo_path, photo, "image/jpeg")
                 else:
                     job.stage, job.error = "failed", "image_configuration"
+                    await self._save(job)
+                    self._record_trace(job, int((time.perf_counter() - t0) * 1000))
+                    return
+
+                if try_on:
+                    job.stage = "done"
                     await self._save(job)
                     self._record_trace(job, int((time.perf_counter() - t0) * 1000))
                     return

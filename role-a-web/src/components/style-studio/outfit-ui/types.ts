@@ -52,6 +52,7 @@ export type OutfitStageProps = {
   /** Optional async Database RAG + Live AI Agent search hook for unseen brands/items or pasted URLs. */
   onRemoteSearch?: (query: string, slotOrZone: string) => Promise<OutfitItemData[]>;
   shufflePulse?: boolean;
+  mannequinGender?: "male" | "female";
   /** Optional local ml-sharp-web dev URL fallback (default: http://localhost:5173) */
   sharpLocalUrl?: string;
   /** Optional native Apple Silicon MPS SHARP API URL (default: http://localhost:8765) */

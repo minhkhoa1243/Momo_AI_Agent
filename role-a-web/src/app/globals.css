@@ -33,6 +33,8 @@
   --sidebar-accent: var(--accent);
   --canvas: var(--background);
   --paper: var(--grouped);
+  --chat-base-card: var(--card);
+  --chat-base-border: var(--hairline);
   --bubble-user-bg: var(--primary);
   --bubble-user-fg: var(--primary-foreground);
   --badge-bg: var(--primary);
@@ -285,6 +287,21 @@ body {
 @media (min-width: 64rem) { .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 .chat-workspace { position: relative; }
+.chat-workspace[data-chat-palette] {
+  --card: var(--chat-card-bg);
+  --card-foreground: var(--foreground);
+  --grouped: var(--chat-surface);
+  --sidebar: var(--chat-surface);
+  --popover: var(--chat-card-bg);
+  --frost: var(--chat-surface);
+  --hairline: var(--chat-border);
+  --border: var(--chat-border);
+  --primary: var(--chat-accent);
+  --primary-foreground: var(--background);
+  --ring: var(--chat-accent);
+  background: var(--chat-bg);
+}
+.chat-workspace[data-chat-palette] .chat-subbar { background: var(--chat-surface); }
 .chat-subbar { z-index: 6; border-bottom: 1px solid var(--hairline); }
 .chat-content { width: 100%; max-width: var(--content-width); margin-inline: auto; padding: var(--space-6) var(--gutter) var(--space-8); }
 .chat-query { border-radius: var(--radius-lg); overflow-wrap: anywhere; }

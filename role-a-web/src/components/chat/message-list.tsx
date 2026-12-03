@@ -100,7 +100,7 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
           <div key={m.id} data-chat-query className="flex justify-end">
             <div
               className="chat-query animate-surface-rise max-w-[85%] whitespace-pre-wrap break-words px-4 py-2.5 text-sm font-medium"
-              style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}
+              style={{ background: "var(--chat-user-pill-bg, var(--bubble-user-bg))", color: "var(--chat-user-pill-text, var(--bubble-user-fg))" }}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {m.imageData && <img src={m.imageData} alt={t("imagePreview")} className="mb-2 max-h-56 max-w-full rounded-xl object-contain" />}

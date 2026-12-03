@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, scopedStudioSuggestions, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot, upsertSlot } from "@/lib/style-studio/layers";
+import { buildDemoSlots, chatSeedSlot, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, scopedStudioSuggestions, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot, upsertSlot } from "@/lib/style-studio/layers";
 import { resolveOutfitEndpoint, type Combo } from "@/lib/contracts/outfit";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { toSavedItem } from "@/lib/contracts/cart";
@@ -94,6 +94,27 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     const bag = place("Túi tote", "bags");
     const cap = place("Mũ lưỡi trai", "accessories");
     expect(upsertSlot([bag], cap)).toEqual([cap]);
+  });
+
+  it.each([
+    ["Áo khoác bomber", "outerwear", [], "top"],
+    ["Quần đùi", "bottoms", [], "bottom"],
+    ["Giày chạy bộ", "shoes", [], "shoes"],
+    ["Runner 01", null, ["sneaker"], "shoes"],
+    ["Váy xếp ly", null, [], "bottom"],
+  ] as const)("places %s into exactly one canonical flat-lay slot", (title, category, tags, slotId) => {
+    const base = buildDemoSlots(0);
+    const picked = chatSeedSlot({
+      id: "chat-item", title, category, attributes: { tags },
+      images: ["https://shop.example/item.jpg"], source: "tiki", price: 250_000,
+      currency: "VND", url: "https://shop.example/item",
+    });
+    const stages = upsertSlot(base, picked);
+
+    expect(picked).toMatchObject({ slotId, preserveProductOnCutoutFailure: true });
+    expect(stages.map((slot) => slot.slotId)).toEqual(["top", "bottom", "shoes"]);
+    expect(stages.find((slot) => slot.slotId === slotId)?.item.id).toBe("chat-item");
+    expect(outfitTotal(stages)).toBe(outfitTotal(base.filter((slot) => slot.slotId !== slotId)) + 250_000);
   });
 
   it("chặn khăn lau sneaker, đồ chơi mini và combo/set bộ trên sân khấu Studio", () => {

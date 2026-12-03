@@ -41,7 +41,7 @@ import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
 import {
-  buildDemoSlots, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
+  buildDemoSlots, catalogToUi, chatSeedSlot, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
   isStudioGarment, isUsableProductImage, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToCategory, slotToComboItem,
   scopedStudioSuggestions, studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
 } from "@/lib/style-studio/layers";
@@ -96,10 +96,11 @@ function initialStyleIndex(params: UrlParams): number {
 }
 
 function readSeedProduct(params: UrlParams): ProductCard | null {
-  if (!params.has("seed")) return null;
+  const seed = params.get("seed");
+  if (!seed) return null;
   try {
     const p = JSON.parse(sessionStorage.getItem(STUDIO_SEED_KEY) ?? "null") as ProductCard | null;
-    return p?.title && isStudioGarment(p.title, p.category) ? p : null;
+    return p?.title && (seed === "1" || seed === p.id) && isStudioGarment(p.title, p.category) ? p : null;
   } catch {
     return null;
   }
@@ -134,10 +135,11 @@ function Studio({ params }: { params: UrlParams }) {
   const [cartOpen, setCartOpen] = useState(() => params.has("cart"));
   const [styleIndex, setStyleIndex] = useState(() => initialStyleIndex(params));
   const [pickedProduct] = useState(() => readSeedProduct(params));
-  const pickedSlotId = pickedProduct ? toSlot(productToUi(pickedProduct)).slotId : null;
+  const [pickedSlot] = useState(() => pickedProduct ? chatSeedSlot(pickedProduct) : null);
+  const pickedSlotId = pickedSlot?.slotId;
   const [slots, setSlots] = useState<OutfitSlot[]>(() => {
     const base = params.has("cart") ? [] : buildDemoSlots(initialStyleIndex(params));
-    return pickedProduct ? upsertSlot(base, toSlot(productToUi(pickedProduct))) : base;
+    return pickedSlot ? upsertSlot(base, pickedSlot) : base;
   });
   const pickedImage = pickedProduct?.images?.[0];
   const [cutoutState, setCutoutState] = useState<"working" | "unavailable" | null>(() =>
@@ -581,15 +583,6 @@ function Studio({ params }: { params: UrlParams }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ mở 1 lần khi biết là user
   }, [info]);
 
-  // ---------- Tự phối ngay các món thật quanh món vừa gửi từ Chat (/studio?seed=1) ----------
-  const autoSeedComposedRef = useRef(false);
-  useEffect(() => {
-    if (!pickedProduct || autoSeedComposedRef.current) return;
-    autoSeedComposedRef.current = true;
-    void compose({});
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ tự phối 1 lần khi mới mở từ nút "Phối đồ với món này"
-  }, [pickedProduct]);
-
   // ---------- Background pre-warm next 2 Shuffle decks on mount/filter change so first Shuffle click is 0ms instant! ----------
   useEffect(() => {
     if (pickedProduct || styleKeyword) return;
@@ -784,6 +777,7 @@ function Studio({ params }: { params: UrlParams }) {
     const target = slots.find((s) => s.slotId === slotId);
     if (!target || rotatingRef.current.has(slotId)) return;
     const sub = subkindOf(target.item);
+    const placement = target.slotId === "top" && sub === "outerwear" ? "top" : sub;
     const activeOcc = occasion ?? STYLE_OCCASION[style.id];
     const pKey = poolKey(activeOcc, sub);
     const otherSlots = slots.filter((s) => s.slotId !== slotId);
@@ -793,7 +787,7 @@ function Studio({ params }: { params: UrlParams }) {
       const demoPool = getItemsBySubkind(FALLBACK_CATALOG, sub).map(catalogToUi);
       const nextItem = rotatePoolItem(demoPool, target.item.id, direction);
       if (!nextItem) return;
-      setSlots((prev) => prev.map((s) => (s.slotId === slotId ? toSlot(nextItem, sub) : s)));
+      setSlots((prev) => prev.map((s) => (s.slotId === slotId ? toSlot(nextItem, placement) : s)));
       changed();
     };
 
@@ -801,7 +795,7 @@ function Studio({ params }: { params: UrlParams }) {
     if (cachedRaw.length > 0) {
       const nextItem = rotatePoolItem(cachedRaw, target.item.id, direction);
       if (nextItem) {
-        const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, sub)])[0];
+        const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, placement)])[0];
         setSlots((prev) => prev.map((s) => (s.slotId === slotId ? nextSlot : s)));
         changed();
         prewarmSlotItems(cachedRaw, sub);
@@ -836,7 +830,7 @@ function Studio({ params }: { params: UrlParams }) {
         prewarmSlotItems(rankedItems, sub);
         const nextItem = rotatePoolItem(rankedItems, target.item.id, direction);
         if (nextItem) {
-          const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, sub)])[0];
+          const nextSlot = applyCachedCutoutsToSlots([toSlot(nextItem, placement)])[0];
           setSlots((prev) => prev.map((s) => (s.slotId === slotId ? nextSlot : s)));
           changed();
           return;
@@ -997,6 +991,7 @@ function Studio({ params }: { params: UrlParams }) {
           title={title ?? (activeStyling ? t(`stylingThemes.${activeStyling}.title`) : style.title)}
           slots={slots}
           shufflePulse={pulse}
+          mannequinGender={audience ?? undefined}
           ports={{ splat3D: momoSplat3DProvider, productInfo, chatBot }}
           onRemoteSearch={remoteSearch}
           getSlotRecommendations={(slot, query) => {
@@ -1011,8 +1006,9 @@ function Studio({ params }: { params: UrlParams }) {
           onSelectSlotItem={(slotId, item) => {
             const sub = findCatalog(item.id)?.subkind ?? subkindOf(item);
             const existing = slots.find((slot) => slot.slotId === slotId);
-            if (!existing || toSlot(item, sub).slotId !== slotId) return;
-            setSlots((prev) => upsertSlot(prev, toSlot(item, sub)));
+            const replacement = toSlot(item, slotId === "top" && sub === "outerwear" ? "top" : sub);
+            if (!existing || replacement.slotId !== slotId) return;
+            setSlots((prev) => upsertSlot(prev, replacement));
             changed();
           }}
           onRotateSlot={(slotId, direction) => {

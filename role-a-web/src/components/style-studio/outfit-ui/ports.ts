@@ -38,15 +38,13 @@ export type ChatBotTabPortContext = {
   eyebrow: string;
   title: string;
   slots: OutfitSlot[];
-  viewSide: "front" | "back";
   stageMode: "2d" | "3d";
   activeProduct: OutfitItemData | null;
   selectSlotItem: (slotId: string, item: OutfitItemData) => void;
   rotateSlot: (slotId: string, direction: -1 | 1) => void;
   removeSlot: (slotId: string) => void;
   scrambleOutfit: (direction: -1 | 1) => void;
-  setViewSide: (side: "front" | "back") => void;
-  triggerFullOutfit3D: () => Promise<void>;
+  tryOnMannequin: () => void;
 };
 
 /**
