@@ -360,3 +360,75 @@ def test_deduplicates_tracked_and_repeated_offers():
     )
     assert len(cards) == 4
     assert len(dedupe_ranked_cards(cards)) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "expected_include", "expected_exclude", "expected_live_query"),
+    [
+        ("áo ren tiktokshop", [ProductSource.TIKTOK_SHOP], [], "áo ren"),
+        ("áo thun shopee", [ProductSource.SHOPEE], [], "áo thun"),
+        ("quần jean lazada", [ProductSource.LAZADA], [], "quần jean"),
+        ("áo thun lzd", [ProductSource.LAZADA], [], "áo thun"),
+        ("giày tiki", [ProductSource.TIKI], [], "giày"),
+        ("áo khoác local brand", [ProductSource.LOCAL_BRAND], [], "áo khoác"),
+        ("áo sơ mi tts", [ProductSource.TIKTOK_SHOP], [], "áo sơ mi"),
+        ("áo thun trên shopee và tiktokshop", [ProductSource.SHOPEE, ProductSource.TIKTOK_SHOP], [], "áo thun"),
+        ("áo thun không lấy shopee", [], [ProductSource.SHOPEE], "áo thun"),
+        ("quần jean trừ lazada", [], [ProductSource.LAZADA], "quần jean"),
+        ("áo thun shopee không lấy lazada", [ProductSource.SHOPEE], [ProductSource.LAZADA], "áo thun"),
+    ],
+)
+async def test_platform_specific_search_extracts_sources_and_strips_keywords(
+    query, expected_include, expected_exclude, expected_live_query
+):
+    intent, _ = await IntentParser(LocalHeuristicProvider()).parse(query)
+    assert intent.include_sources == expected_include
+    assert intent.exclude_sources == expected_exclude
+    assert build_live_product_query(intent).lower() == expected_live_query
+    for kw in intent.keywords_vi:
+        low = kw.lower()
+        assert not any(tok in low for tok in ("tiktok", "shopee", "lazada", "tiki", "localbrand", "lzd"))
+
+
+@pytest.mark.asyncio
+async def test_parallel_search_promotes_platform_connectors_when_user_targets_platform():
+    called: list[str] = []
+
+    class _StubConnector(BaseConnector):
+        def __init__(self, name: str, source: ProductSource | None):
+            self.name = name
+            self.source = source
+
+        async def search(self, intent, limit: int = 20):
+            called.append(self.name)
+            return [
+                product(
+                    f"{self.name}-1",
+                    "Áo thun basic",
+                    source=self.source or ProductSource.SHOPEE,
+                    category="tops",
+                )
+            ]
+
+    primary = [_StubConnector("gemini_db", None)]
+    fallbacks = [
+        _StubConnector("tiki_live", ProductSource.TIKI),
+        _StubConnector("shopee_tiktok_search", None),
+        _StubConnector("shopify_storefront", ProductSource.LOCAL_BRAND),
+    ]
+    engine = ParallelSearchEngine(primary, InMemoryTTLCache(), fallback_connectors=fallbacks)
+
+    tiki_intent, _ = await IntentParser(LocalHeuristicProvider()).parse("áo thun tiki")
+    await engine.search(tiki_intent, use_cache=False, strategy="db_connectors")
+    assert "tiki_live" in called
+
+    called.clear()
+    tts_intent, _ = await IntentParser(LocalHeuristicProvider()).parse("áo ren tiktokshop")
+    await engine.search(tts_intent, use_cache=False, strategy="db_connectors")
+    assert "shopee_tiktok_search" in called
+
+    called.clear()
+    lb_intent, _ = await IntentParser(LocalHeuristicProvider()).parse("áo khoác local brand")
+    await engine.search(lb_intent, use_cache=False, strategy="db_connectors")
+    assert "shopify_storefront" in called

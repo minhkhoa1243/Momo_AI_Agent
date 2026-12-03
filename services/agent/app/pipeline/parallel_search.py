@@ -267,11 +267,26 @@ class ParallelSearchEngine:
                 active = [
                     c for c in active if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
                 ]
-            elif only_shopee_tiktok:
-                promoted = [c for c in extra if c.name == "shopee_tiktok_search"]
+
+        # When the user explicitly targets specific platform(s), promote matching live connectors from
+        # `extra` into `active` so the first search wave hits dedicated platform APIs immediately.
+        if intent.include_sources and not intent.require_studio_ready:
+            requested_vals = {s.value for s in intent.include_sources}
+            promote_names: set[str] = set()
+            if requested_vals & {"shopee", "tiktok_shop"}:
+                promote_names.add("shopee_tiktok_search")
+            if "tiki" in requested_vals:
+                promote_names.add("tiki_live")
+            if "local_brand" in requested_vals:
+                promote_names.add("shopify_storefront")
+            if promote_names:
+                promoted = [c for c in extra if c.name in promote_names]
                 if promoted:
                     active.extend(promoted)
-                    extra = [c for c in extra if c.name not in {"shopee_tiktok_search", "gemini_web_search"}]
+                    drop_extra = set(promote_names)
+                    if requested_vals <= {"shopee", "tiktok_shop"}:
+                        drop_extra.add("gemini_web_search")
+                    extra = [c for c in extra if c.name not in drop_extra]
 
         if all_sources:
             active.extend(extra)

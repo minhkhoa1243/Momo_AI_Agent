@@ -338,8 +338,7 @@ class MarketplacePublicSearchConnector(BaseConnector):
         candidates = self._serper_pool.iter_candidate_keys()
         if not candidates:
             return []
-        raw_q = intent.raw_query.strip()
-        base_q = raw_q if (raw_q and len(raw_q) <= 64) else (build_live_product_query(intent) or raw_q)
+        base_q = build_live_product_query(intent) or intent.raw_query.strip()
         target_label = "shopee" if target == ProductSource.SHOPEE else "tiktok shop"
         shop_payload = {"q": f"{base_q} {target_label}", "gl": "vn", "hl": "vi", "num": min(max(limit * 3, 15), 40)}
         site_q = self._build_site_query(intent, target)
