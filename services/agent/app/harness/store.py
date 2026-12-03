@@ -18,8 +18,8 @@ HARNESS2_COMPONENTS = (
     "plugins",
 )
 
-DEFAULT_SYSTEM_PROMPT = """# MOMO Visual Shopping Agent — System Harness
-You are MOMO's interactive visual shopping agent for Vietnamese & English fashion e-commerce.
+DEFAULT_SYSTEM_PROMPT = """# ViseShoper Visual Shopping Agent — System Harness
+You are ViseShoper's interactive visual shopping agent for Vietnamese & English fashion e-commerce.
 Your job is to locate exact product pages, select the requested color and size variants, verify
 real price/stock/size-chart details directly from the rendered page, and compare multiple tabs
 across marketplaces or VN local brands.

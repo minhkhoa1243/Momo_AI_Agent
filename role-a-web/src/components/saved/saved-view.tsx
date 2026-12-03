@@ -1,6 +1,7 @@
 "use client";
 /**
- * Tab "Đã lưu" — tủ đồ các outfit đã lưu từ Style Studio (GET/DELETE /api/outfits, Supabase).
+ * Tab "Cart" (trước đây "Saved") — giỏ hàng và các outfit đã lưu từ Style Studio (GET/DELETE /api/outfits, Supabase).
+ * Mỗi thẻ sản phẩm trong giỏ bấm được trên toàn bộ ô để mở trang sản phẩm.
  * Mở lại: /studio?outfit=<id> (Studio tự nạp outfit). Khách: mời đăng nhập rồi quay lại đây.
  */
 import { ArrowUpRight, Plus, ShoppingBag, Trash2 } from "lucide-react";
@@ -67,14 +68,16 @@ export function SavedView() {
         <ul className="wardrobe-grid mt-3">
           {cart.items.map((item) => {
             const slot = productSlot(item);
+            // Link tiêu đề được kéo giãn (::after) phủ cả thẻ → bấm bất kỳ đâu trên ô cũng mở trang sản phẩm.
             return <li key={item.id} className="wardrobe-cart__item flex min-w-0 items-center gap-3 bg-card text-sm">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <div className="wardrobe-cart__thumb">{item.images[0] && <img className="size-full object-cover" src={item.images[0]} alt="" />}</div>
               <div className="min-w-0 flex-1">
-                <a className="line-clamp-2 font-semibold hover:underline" href={item.affiliate_url || item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
+                <a className="wardrobe-cart__link line-clamp-2 font-semibold" href={item.affiliate_url || item.url} target="_blank"
+                  rel="noopener noreferrer sponsored" aria-label={tc("openProduct", { name: item.title })} title={tc("openProduct", { name: item.title })}>{item.title}</a>
                 <p className="text-muted-foreground">{[formatVnd(item.price), slot && tc(`slots.${slot}`)].filter(Boolean).join(" · ")}</p>
               </div>
-              <Button variant="ghost" size="icon" className="delete-control" onClick={() => void cart.toggle(item)}
+              <Button variant="ghost" size="icon" className="delete-control wardrobe-cart__delete" onClick={() => void cart.toggle(item)}
                 disabled={cart.pending.has(item.id)} aria-label={tc("removeItem", { name: item.title })}><Trash2 /></Button>
             </li>;
           })}

@@ -428,6 +428,7 @@ components:
             query: { type: string }
         style_summary: { type: string, nullable: true }
         assistant_style: { type: string, enum: [casual, work, date, party, sport, old_money, streetwear, minimalist], nullable: true }
+        assistant_style_label: { type: string, nullable: true, description: "Display header for styles beyond the base themes, e.g. Y2K or a free-text prompt" }
         assistant_gender: { type: string, enum: [male, female, unisex], nullable: true }
         assistant_budget: { type: integer, minimum: 0, nullable: true }
         references:

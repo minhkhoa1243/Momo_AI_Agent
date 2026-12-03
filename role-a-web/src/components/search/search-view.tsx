@@ -9,6 +9,7 @@ import { ProductCard } from "@/components/chat/product-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/misc";
 import { api } from "@/lib/api-client";
+import { useLastChatPath } from "@/lib/chat-route";
 import { SEARCH_CTX_KEY } from "@/lib/session-keys";
 import { SORTS, SOURCES, type Chip, type Filters, type Intent, type ProductCard as Card, type SearchResponse, type Sort } from "@/lib/contracts/product";
 
@@ -25,6 +26,7 @@ function readCtx(query: string): { intent: Intent | null; chips: Chip[] } {
 
 export function SearchView() {
   const t = useTranslations("search");
+  const chatPath = useLastChatPath();
   const ts = useTranslations("sources");
   const ta = useTranslations("app");
   const query = useSearchParams().get("q")?.trim() ?? "";
@@ -202,7 +204,7 @@ export function SearchView() {
           {!query && (
             <p className="py-10 text-center text-sm text-muted-foreground">
               {t("noQuery")}{" "}
-              <Link href="/" className="text-primary hover:underline">
+              <Link href={chatPath} className="text-primary hover:underline">
                 {ta("back")}
               </Link>
             </p>

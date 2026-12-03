@@ -1,11 +1,4 @@
-import { Suspense } from "react";
-import { ChatApp } from "@/components/chat/chat-app";
-
-// Không đọc params ở server — ChatApp lấy id bằng useParams() và tự nạp hội thoại (user: API, khách: localStorage).
+// Chat được render bởi <ChatHost /> trong layout; ChatApp lấy id bằng useParams() và tự nạp hội thoại.
 export default function ConversationPage() {
-  return (
-    <Suspense>
-      <ChatApp />
-    </Suspense>
-  );
+  return null;
 }

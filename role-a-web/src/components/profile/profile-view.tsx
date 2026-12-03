@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Chip, Input, Skeleton } from "@/components/ui/misc";
 import { useViewer } from "@/hooks/use-viewer";
 import { api } from "@/lib/api-client";
+import { useLastChatPath } from "@/lib/chat-route";
 import { SOURCES } from "@/lib/contracts/product";
 import { guestStore } from "@/lib/guest-store";
 import { UserPreferencesSchema } from "@/lib/contracts/profile";
@@ -33,6 +34,7 @@ export function ProfileView() {
 
 function ProfileForm({ isUser }: { isUser: boolean }) {
   const t = useTranslations("profile");
+  const chatPath = useLastChatPath();
   const ts = useTranslations("sources");
   const router = useRouter();
   const [p, setP] = useState<Profile>(() => ({ ...EMPTY_PROFILE, ...(isUser ? {} : guestStore.getProfile()) }));
@@ -74,7 +76,7 @@ function ProfileForm({ isUser }: { isUser: boolean }) {
       if (isUser) setP(await api<Profile>("/api/profile", { method: "PUT", json: next }));
       else guestStore.saveProfile(next);
       setSaved(true);
-      setTimeout(() => router.push("/"), 600);
+      setTimeout(() => router.push(chatPath), 600);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -166,7 +168,7 @@ function ProfileForm({ isUser }: { isUser: boolean }) {
       <div className="flex gap-2">
         <Button disabled={loading || saved} onClick={() => void save(true)}>{saved ? <Check /> : null}{saved ? t("saved") : t("save")}</Button>
         {!p.onboarded && (
-          <Button variant="ghost" onClick={() => router.push("/")}>
+          <Button variant="ghost" onClick={() => router.push(chatPath)}>
             {t("skip")}
           </Button>
         )}

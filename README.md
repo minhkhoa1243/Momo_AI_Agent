@@ -1,105 +1,119 @@
-# MOMO AI Agent
+# ViseShoper
 
-Trợ lý mua sắm thời trang dạng chat: tìm đồ bằng chữ hoặc ảnh, trả về sản phẩm kèm giá và link mua, phối đồ trong Style Studio, xem outfit ở dạng 3D và lưu lại thành tủ đồ.
+A chat-based fashion shopping assistant: find items by text or photo, get products with prices and buy links, build outfits in Style Studio with a floating Styling assistant, and keep single items in the Cart and full looks as saved outfit sets.
 
-## 1. Cách chạy
+> The codebase and internal identifiers still use the project's former name, MOMO (for example `momo-*` CSS classes, storage keys and the `momo-web` deployment). The product name shown to users is ViseShoper.
 
-### Dùng trực tuyến (khuyến nghị)
+## 1. How to run
+
+### Use it online (recommended)
 
 **👉 [https://momo-web.onrender.com](https://momo-web.onrender.com)**
 
-- Mở link là dùng được ngay, không cần cài đặt.
-- **Đăng nhập** (Google hoặc email) để **lưu lịch sử trò chuyện** và dùng **nhiều hơn 10 lượt hỏi mỗi ngày** (khách chưa đăng nhập bị giới hạn 10 lượt).
-- Máy chủ dùng gói miễn phí nên tự ngủ sau 15 phút không có người dùng. Lần mở đầu tiên có thể chờ khoảng 1 phút.
+- Open the link and start right away; nothing to install.
+- **Sign in** (Google or email) to **keep your chat history, Cart and outfits on every device** and to ask **more than 10 questions a day** (guests are limited to 10 a day and their data stays in the current browser).
+- The server runs on a free plan and sleeps after 15 minutes without traffic, so the first visit can take about 1 minute.
 
-### Chạy từ mã nguồn
+### Run from source
 
-Cần Node.js ≥ 22 và [uv](https://docs.astral.sh/uv/).
+Requires Node.js ≥ 22 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-./run-local.sh          # agent (:8000) + web (:3000) → mở http://localhost:3000
-./run-local.sh --mock   # chỉ chạy web với agent giả, không cần Python
+./run-local.sh          # agent (:8000) + web (:3000) → open http://localhost:3000
+./run-local.sh --mock   # web only, with a mock agent (no Python needed)
 docker compose up --build
 ```
 
-Không có API key thì hệ thống vẫn chạy: dùng dữ liệu mẫu và bộ phân tích câu hỏi dạng luật. Thêm key vào `services/agent/.env` (xem `.env.example`) để bật AI và tìm kiếm trực tuyến.
+Without API keys the system still runs: it uses sample data and a rule-based query parser. Add keys to `services/agent/.env` (see `.env.example`) to enable AI and live web search.
 
-## 2. Công nghệ sử dụng
+User guide (one page, English): [document/03-Hướng dẫn sử dụng ViseShoper.pdf](document/03-Hướng%20dẫn%20sử%20dụng%20ViseShoper.pdf).
 
-| Công nghệ | Dùng để |
+## 2. Main features
+
+| Feature | Where |
 |---|---|
-| **Next.js 16 + React 19 + TypeScript** (`role-a-web/`) | Giao diện web và BFF (API trung gian giữa trình duyệt và agent) |
-| **Tailwind CSS 4** | Giao diện, chế độ sáng/tối, màu nền tuỳ chỉnh |
-| **Three.js** | Hiển thị outfit dạng 3D (file `.glb`) trong Style Studio |
-| **Python 3.12 + FastAPI** (`services/agent/`) | Agent: hiểu câu hỏi, tìm kiếm, xếp hạng, so giá, phối đồ, tạo ảnh/3D |
-| **Server-Sent Events (SSE)** | Trả lời chat dạng stream theo thời gian thực |
-| **Supabase** (Postgres + pgvector, Auth, Storage) | Đăng nhập, lưu lịch sử chat và outfit, kho sản phẩm, tìm kiếm theo vector |
-| **SQLite** | Kho sản phẩm khi chạy local không có Supabase |
-| **Upstash Redis** | Giới hạn lượt hỏi của khách, cache kết quả tìm kiếm |
-| **Langfuse** | Theo dõi chi phí và độ trễ của các lần gọi AI |
-| **Docker, Render, GitHub Actions** | Đóng gói, triển khai, CI và job định kỳ (đồng bộ catalog, xử lý ảnh) |
+| Search by natural-language question or by photo; results show name, price, store and buy link | **Chat** tab |
+| Conversations stay open when you switch to Style Studio or Cart and come back, even mid-answer | **Chat** tab |
+| Click a garment once to open (or close) its replacement search; arrows swap items or the whole look | **Style studio** tab |
+| Compact cart icon on every garment adds it to the Cart | **Style studio** tab |
+| Styling assistant in a draggable floating window that always stays on screen | **Style studio** tab |
+| Cart (formerly "Saved"): click anywhere on a product card to open the product page; saved outfit sets below | **Cart** tab |
+| Light/dark mode toggle on every screen size, custom chat colours, assistant nickname, Vietnamese/English | Top bar / Chat |
 
-## 3. Thư viện mã nguồn mở
+## 3. Technology
+
+| Technology | Used for |
+|---|---|
+| **Next.js 16 + React 19 + TypeScript** (`role-a-web/`) | Web UI and BFF (API layer between the browser and the agent) |
+| **Tailwind CSS 4** | Styling, light/dark mode, custom chat colours |
+| **Python 3.12 + FastAPI** (`services/agent/`) | Agent: understands questions, searches, ranks, compares prices, composes outfits |
+| **Server-Sent Events (SSE)** | Streaming chat replies in real time |
+| **Supabase** (Postgres + pgvector, Auth, Storage) | Sign-in, chat history, Cart and outfits, product catalogue, vector search |
+| **SQLite** | Product catalogue when running locally without Supabase |
+| **Upstash Redis** | Guest rate limits, search result cache |
+| **Langfuse** | Cost and latency tracing for AI calls |
+| **Docker, Render, GitHub Actions** | Packaging, deployment, CI and scheduled jobs (catalogue sync, image processing) |
+
+## 4. Open-source libraries
 
 **Web** (`role-a-web/package.json`)
 
-| Thư viện | Dùng để |
+| Library | Used for |
 |---|---|
-| `next`, `react`, `react-dom` | Framework web |
-| `tailwindcss`, `class-variance-authority`, `clsx`, `tailwind-merge` | Style và biến thể component |
-| `next-intl` | Song ngữ Việt/Anh |
-| `next-themes` | Chuyển chế độ sáng/tối |
-| `@supabase/supabase-js`, `@supabase/ssr` | Đăng nhập và đọc/ghi dữ liệu Supabase |
-| `@upstash/ratelimit`, `@upstash/redis` | Giới hạn lượt dùng |
-| `zod` | Kiểm tra dữ liệu API |
-| `three` | Dựng cảnh 3D |
-| `lucide-react` | Bộ icon |
-| `vitest`, `eslint`, `typescript` | Test, lint, kiểm tra kiểu |
+| `next`, `react`, `react-dom` | Web framework |
+| `tailwindcss`, `class-variance-authority`, `clsx`, `tailwind-merge` | Styles and component variants |
+| `next-intl` | Vietnamese/English UI |
+| `next-themes` | Light/dark mode |
+| `@supabase/supabase-js`, `@supabase/ssr` | Sign-in and Supabase data access |
+| `@upstash/ratelimit`, `@upstash/redis` | Usage limits |
+| `zod` | API data validation |
+| `lucide-react` | Icons |
+| `vitest`, `eslint`, `typescript` | Tests, linting, type checking |
 
 **Agent** (`services/agent/pyproject.toml`)
 
-| Thư viện | Dùng để |
+| Library | Used for |
 |---|---|
-| `fastapi`, `uvicorn`, `pydantic`, `pydantic-settings` | API server, schema, cấu hình |
-| `httpx` | Gọi API các sàn và dịch vụ AI |
-| `beautifulsoup4`, `html2text` | Đọc trang sản phẩm, trích giá/ảnh/tên |
-| `pillow` | Xử lý ảnh, ghép ảnh outfit |
-| `google-genai` | Gọi Gemini |
-| `supabase`, `upstash-redis`, `langfuse` | Kết nối dịch vụ cloud |
-| `rembg`, `open_clip_torch`, `torch` | Job offline: tách nền ảnh sản phẩm, tạo embedding ảnh |
-| `crawl4ai` | Job offline: thu thập catalog |
-| `playwright` | Chế độ agent duyệt web cục bộ (tuỳ chọn) |
-| `pytest`, `ruff` | Test và lint |
+| `fastapi`, `uvicorn`, `pydantic`, `pydantic-settings` | API server, schemas, configuration |
+| `httpx` | Calling marketplace and AI APIs |
+| `beautifulsoup4`, `html2text` | Reading product pages, extracting price/image/name |
+| `pillow` | Image processing |
+| `google-genai` | Gemini |
+| `supabase`, `upstash-redis`, `langfuse` | Cloud service clients |
+| `rembg`, `open_clip_torch`, `torch` | Offline jobs: product background removal, image embeddings |
+| `crawl4ai` | Offline job: catalogue crawling |
+| `playwright` | Optional local web-browsing agent mode |
+| `pytest`, `ruff` | Tests and linting |
 
-## 4. Tài sản có sẵn (Assets)
+## 5. Bundled assets
 
-| Đường dẫn | Nội dung |
+| Path | Contents |
 |---|---|
-| `role-a-web/public/blender-icons/` | Icon và nền 3D kiểu "Liquid Glass" dựng bằng Blender (script: `tools/blender_boutique_backdrops.py`), có bản sáng/tối |
-| `role-a-web/public/garment-backs/` | Ảnh mặt sau của trang phục và phụ kiện dùng trong Style Studio |
-| `role-a-web/public/studio/mannequin.glb` | Mô hình hình nhân 3D |
-| `services/agent/app/outfit/fixtures/` | Sản phẩm mẫu và kịch bản outfit demo (JSON) |
-| `services/agent/app/jobs/seed_demo.py` | Dữ liệu sản phẩm demo nạp sẵn khi chạy local |
-| `eval/` | 30 câu hỏi kiểm thử (Việt/Anh) và ảnh outfit mẫu để đánh giá |
-| `contracts/` | Hợp đồng API (`openapi.yaml`) và dữ liệu mock cho web |
+| `role-a-web/src/app/icon.svg`, `role-a-web/src/components/shell/brand-mark.tsx` | ViseShoper logo (favicon and in-app logo) |
+| `role-a-web/public/blender-icons/` | "Liquid Glass" icons and backdrops rendered in Blender (script: `tools/blender_boutique_backdrops.py`), light and dark |
+| `role-a-web/public/garment-backs/` | Back-view images of garments and accessories used in Style Studio |
+| `services/agent/app/outfit/fixtures/` | Sample products and demo outfit scenarios (JSON) |
+| `services/agent/app/jobs/seed_demo.py` | Demo product data loaded when running locally |
+| `eval/` | 30 test questions (Vietnamese/English) and sample outfit images for evaluation |
+| `contracts/` | API contract (`openapi.yaml`) and mock data for the web app |
 
-## 5. Công cụ AI đã dùng
+## 6. AI tools
 
-**Tích hợp trong sản phẩm** (bật/tắt bằng biến môi trường)
+**Built into the product** (switched on by environment variables)
 
-| Công cụ | Dùng để |
+| Tool | Used for |
 |---|---|
-| **Google Gemini** (`gemini-3.5-flash-lite`) | Hiểu câu hỏi, nhận diện đồ trong ảnh, viết câu trả lời tóm tắt |
-| **Gemini + Google Search Grounding** | Tìm sản phẩm trực tuyến trên các website thời trang |
-| **Gemini Embedding** (`gemini-embedding-001`) | Tìm kiếm theo ngữ nghĩa (vector) |
-| **Gemini Image (Nano Banana)** | Tạo ảnh outfit trong Style Studio |
-| **Meshy** (image-to-3D) | Chuyển ảnh outfit thành mô hình 3D |
-| **OpenCLIP**, **rembg** | Embedding ảnh để tìm món tương tự; tách nền ảnh sản phẩm |
-| **Serper** (Google Shopping API) | Nguồn kết quả mua sắm bổ sung |
-| OpenAI (`gpt-4o-mini`), Ollama (`gemma3:4b`), FASHN | Nhà cung cấp thay thế, tuỳ chọn |
+| **Google Gemini** (`gemini-3.5-flash-lite`) | Understanding questions, recognising items in photos, writing short answers |
+| **Gemini + Google Search Grounding** | Finding products on fashion websites |
+| **Gemini Embedding** (`gemini-embedding-001`) | Semantic (vector) search |
+| **OpenCLIP**, **rembg** | Image embeddings for similar items; product background removal |
+| **Serper** (Google Shopping API) | Additional shopping results |
+| OpenAI (`gpt-4o-mini`), Ollama (`gemma3:4b`) | Optional alternative providers |
 
-**Hỗ trợ phát triển:** Claude Code (viết code, rà soát, tài liệu), graphify (sơ đồ tri thức của codebase, thư mục `graphify-out/`).
+The agent still contains studio image and 3D generation endpoints (Gemini Image, Meshy), but the web app no longer exposes them: 3D/360° view and mannequin try-on were removed from Style Studio.
+
+**Development tools:** Claude Code (coding, review, documentation), graphify (codebase knowledge graph, `graphify-out/`).
 
 ---
 
-Tài liệu chi tiết cho đội phát triển: [ARCHITECTURE.md](ARCHITECTURE.md), [docs-word/](docs-word/), [services/agent/README.md](services/agent/README.md), [role-a-web/README.md](role-a-web/README.md). Quy tắc cho AI agent: [AGENTS.md](AGENTS.md), tiến độ: [PROGRESS.md](PROGRESS.md).
+Detailed documentation for the development team (mostly in Vietnamese): [ARCHITECTURE.md](ARCHITECTURE.md), [docs-word/](docs-word/), [services/agent/README.md](services/agent/README.md), [role-a-web/README.md](role-a-web/README.md). Rules for AI agents: [AGENTS.md](AGENTS.md), progress log: [PROGRESS.md](PROGRESS.md).

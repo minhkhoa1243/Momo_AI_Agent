@@ -7,9 +7,28 @@ export type PodiumTurnRingProps = {
   angle: number;
   onLiveYaw: (deg: number) => void;
   onSpringReturn: () => void;
+  /** Nhãn cho trình đọc màn hình (đã dịch). */
+  label: string;
+  /** Góc xoay tối đa mỗi bên (độ). */
+  maxAngle?: number;
 };
 
 const CX = 380;
+/**
+ * Vùng kéo xoay = khung bao TOÀN BỘ món đồ (+ rail phụ kiện + vòng sàn), nới thêm ZONE_PAD px mỗi phía.
+ * - Chỗ trống trong vùng: nhấn là bắt đầu kéo ngay.
+ * - Trên món đồ / nút (INTERACTIVE): nhấn-thả tại chỗ vẫn là BẤM như cũ; chỉ khi kéo NGANG quá DRAG_SLOP px
+ *   mới thành xoay (và cú click sau đó bị nuốt để không mở nhầm ô tìm). Kéo dọc → để trang cuộn.
+ * - NEVER_DRAG (ô nhập, ô tìm, danh sách gợi ý…): không bao giờ xoay, để gõ/cuộn/chọn chữ bình thường.
+ */
+const ZONE_PAD = 40;
+const DRAG_SLOP = 8;
+const NEVER_DRAG = [
+  "input", "textarea", "select", "[contenteditable]",
+  ".garment-drawer", ".insert-popover", ".search-line", ".edge-shuffle",
+].join(",");
+const INTERACTIVE = ["button", "a", "label", "[role=button]", ".garment-center", ".insert-zone", ".side-left-rail"].join(",");
+const OUTFIT_PARTS = ".garment-snap-tile, .side-left-rail";
 const CY = 102;
 const OUTER_RX = 336;
 const OUTER_RY = 72;
@@ -59,17 +78,21 @@ function buildEllipticalArrow(
 }
 
 /**
- * Single outer podium ring with a soft rounded arrow that moves in the exact
- * same direction as the user's mouse drag, allows continuous dragging past the
- * back of the outfit, and springs both the arrow and outfit smoothly back to 0°
- * on release.
+ * Vòng sàn quanh chân bộ đồ: mũi tên chạy theo hướng kéo chuột, thả ra thì bộ đồ (và mũi tên) bật về 0°.
+ * Bản thân vòng không nhận chuột (pointer-events: none); việc kéo bắt từ `.look-stage` qua ZONE_PAD.
  */
-export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnRingProps) {
-  const dragRef = useRef<{ id: number; startX: number; startPos: number; started: boolean; samples: { x: number; time: number }[] } | null>(null);
+export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn, label, maxAngle = 50 }: PodiumTurnRingProps) {
+  const minAngle = -maxAngle;
+  const dragRef = useRef<{
+    id: number; startX: number; startPos: number; started: boolean; samples: { x: number; time: number }[];
+    /** Kéo bắt đầu trên món đồ/nút → nuốt cú click ngay sau khi thả. */
+    swallowClick?: boolean;
+  } | null>(null);
   const springRafRef = useRef<number | null>(null);
   const dragDxRef = useRef(0);
   const [dragDx, setDragDx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const ringRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     return () => {
@@ -99,17 +122,101 @@ export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnR
     }
   };
 
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current || event.button !== 0) return;
-    const interrupted = springRafRef.current !== null;
-    cancelSpring();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = {
-      id: event.pointerId, startX: event.clientX, startPos: interrupted ? dragDxRef.current : angle / .9,
-      started: interrupted, samples: [{ x: event.clientX, time: event.timeStamp }],
+  // Bắt kéo ở `.look-stage` (xem chú thích ZONE_PAD). Ref để listener gắn một lần vẫn đọc được góc hiện tại.
+  const angleRef = useRef(angle);
+  useEffect(() => { angleRef.current = angle; }, [angle]);
+
+  useEffect(() => {
+    const ring = ringRef.current;
+    const zone = ring?.closest<HTMLElement>(".look-stage") ?? ring?.parentElement;
+    if (!ring || !zone) return;
+
+    /** Khung bao toàn bộ món đồ + vòng sàn, nới ZONE_PAD. Tính lại mỗi lần vì bộ đồ đổi/xoay. */
+    const outfitBox = () => {
+      // Lấy đúng hình elip của vòng (khung div của vòng rộng hơn hình vẽ nhiều).
+      const ringShape = ring.querySelector<SVGGraphicsElement>(".podium-track-outer") ?? ring;
+      const rects = [ringShape, ...zone.querySelectorAll<HTMLElement>(OUTFIT_PARTS)]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0);
+      return {
+        left: Math.min(...rects.map((r) => r.left)) - ZONE_PAD,
+        right: Math.max(...rects.map((r) => r.right)) + ZONE_PAD,
+        top: Math.min(...rects.map((r) => r.top)) - ZONE_PAD,
+        bottom: Math.max(...rects.map((r) => r.bottom)) + ZONE_PAD,
+      };
     };
-    setIsDragging(true);
-  };
+    const inBox = (x: number, y: number) => {
+      const b = outfitBox();
+      return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+    };
+
+    const begin = (pointerId: number, startX: number, timeStamp: number, fromItem: boolean) => {
+      const interrupted = springRafRef.current !== null;
+      if (springRafRef.current !== null) {
+        cancelAnimationFrame(springRafRef.current);
+        springRafRef.current = null;
+      }
+      try { ring.setPointerCapture(pointerId); } catch { return; } // move/up sau đó về handler của vòng
+      dragRef.current = {
+        id: pointerId, startX, startPos: interrupted ? dragDxRef.current : angleRef.current / .9,
+        started: interrupted || fromItem, samples: [{ x: startX, time: timeStamp }], swallowClick: fromItem,
+      };
+      zone.classList.add("turn-zone--dragging");
+      zone.classList.remove("turn-zone--hover");
+      setIsDragging(true);
+    };
+
+    // Nhấn trên món đồ/nút: chờ xem là bấm hay kéo ngang.
+    let pending: { id: number; x: number; y: number } | null = null;
+
+    const onDown = (event: PointerEvent) => {
+      if (dragRef.current || event.button !== 0) return;
+      const target = event.target as Element | null;
+      if (!target || target.closest(NEVER_DRAG) || !inBox(event.clientX, event.clientY)) return;
+      if (target.closest(INTERACTIVE)) {
+        pending = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        return;
+      }
+      event.preventDefault(); // chỗ trống: kéo ngay, không bôi đen chữ
+      begin(event.pointerId, event.clientX, event.timeStamp, false);
+    };
+    const onMove = (event: PointerEvent) => {
+      if (pending && event.pointerId === pending.id) {
+        const dx = event.clientX - pending.x;
+        const dy = event.clientY - pending.y;
+        if (Math.abs(dy) > DRAG_SLOP && Math.abs(dy) > Math.abs(dx)) pending = null; // kéo dọc: để cuộn
+        else if (Math.abs(dx) > DRAG_SLOP) {
+          const startX = pending.x;
+          pending = null;
+          begin(event.pointerId, startX, event.timeStamp, true);
+        }
+        return;
+      }
+      if (event.pointerType === "mouse" && !dragRef.current) {
+        const target = event.target as Element | null;
+        const free = !!target && !target.closest(NEVER_DRAG) && !target.closest(INTERACTIVE);
+        zone.classList.toggle("turn-zone--hover", free && inBox(event.clientX, event.clientY));
+      }
+    };
+    const onEnd = (event: PointerEvent) => {
+      if (pending && event.pointerId === pending.id) pending = null;
+    };
+    const onLeave = () => zone.classList.remove("turn-zone--hover");
+
+    zone.addEventListener("pointerdown", onDown);
+    zone.addEventListener("pointermove", onMove);
+    zone.addEventListener("pointerleave", onLeave);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+    return () => {
+      zone.removeEventListener("pointerdown", onDown);
+      zone.removeEventListener("pointermove", onMove);
+      zone.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      zone.classList.remove("turn-zone--hover", "turn-zone--dragging");
+    };
+  }, []);
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
@@ -130,6 +237,13 @@ export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnR
     if (!drag || drag.id !== event.pointerId) return;
     dragRef.current = null;
     setIsDragging(false);
+    ringRef.current?.closest(".look-stage")?.classList.remove("turn-zone--dragging");
+    if (drag.swallowClick && drag.started) {
+      // Kéo bắt đầu trên món đồ: nuốt cú click ngay sau khi thả để không mở/đóng ô tìm.
+      const swallow = (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); };
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+    }
     if (!drag.started) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       dragDxRef.current = 0;
@@ -176,17 +290,17 @@ export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnR
 
   return (
     <div
+      ref={ringRef}
       className={[
         "podium-turn-ring",
         isDragging ? "podium-turn-ring--dragging" : "podium-turn-ring--spring"
       ].join(" ")}
       role="slider"
       tabIndex={0}
-      aria-label="Kéo vòng tròn quanh bục để xoay xem mặt sau outfit, thả ra để tự bật về mặt trước"
-      aria-valuemin={-360}
-      aria-valuemax={360}
-      aria-valuenow={Math.round(angle % 360)}
-      onPointerDown={handlePointerDown}
+      aria-label={label}
+      aria-valuemin={minAngle}
+      aria-valuemax={maxAngle}
+      aria-valuenow={Math.round(angle)}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerRelease}
       onPointerCancel={handlePointerRelease}
@@ -201,10 +315,10 @@ export function PodiumTurnRing({ angle, onLiveYaw, onSpringReturn }: PodiumTurnR
           onSpringReturn();
           return;
         }
-        const next = angle + (event.key === "ArrowLeft" ? -30 : 30);
-        dragDxRef.current = (next % 360) / .9;
+        const next = Math.max(-maxAngle, Math.min(maxAngle, angle + (event.key === "ArrowLeft" ? -30 : 30)));
+        dragDxRef.current = next / .9;
         setDragDx(dragDxRef.current);
-        onLiveYaw(next % 360);
+        onLiveYaw(next);
       }}
     >
       <svg className="podium-turn-svg" viewBox="0 0 760 204" fill="none" aria-hidden="true">

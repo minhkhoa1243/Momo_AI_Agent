@@ -14,10 +14,12 @@ import { setLocale, useLocaleSetting } from "@/lib/i18n";
 import { buttonVariants } from "@/components/ui/button";
 import { CountBadge, SegmentedControl, segmentClass } from "@/components/ui/design";
 import { cn } from "@/lib/utils";
+import { useLastChatPath } from "@/lib/chat-route";
+import { BrandWordmark } from "./brand-mark";
 import { roomFor, TABS, type Room } from "./rooms";
 
 const noopSubscribe = () => () => {};
-/** Studio / trang Đã lưu phát sự kiện này khi thêm/xóa outfit → số trên tab "Đã lưu" cập nhật. */
+/** Studio / trang Giỏ hàng phát sự kiện này khi thêm/xóa outfit → số trên tab "Giỏ hàng" cập nhật. */
 export const SAVED_CHANGED_EVENT = "momo-saved-changed";
 
 export function Topbar() {
@@ -43,16 +45,18 @@ function Navigation({ pathname }: { pathname: string | null }) {
   const active = TABS.find((tab) => tab.id === room)?.id ?? null;
   const savedCount = useSavedCount();
   const { items } = useCart();
+  // Tab Chat và logo mở lại đúng cuộc trò chuyện đang dở (không reset về "/").
+  const chatPath = useLastChatPath();
 
   return (
     <header className="momo-topbar">
-      <Link href="/" prefetch className="momo-brand" aria-label={t("home")}>
-        momo
+      <Link href={chatPath} prefetch className="momo-brand" aria-label={t("home")}>
+        <BrandWordmark />
       </Link>
-      <nav className="momo-nav" aria-label="MOMO">
+      <nav className="momo-nav" aria-label={t("brandLabel")}>
         <SegmentedControl className="w-full">
           {TABS.map((tab) => (
-            <Link key={tab.id} href={tab.href} prefetch data-tab={tab.id} className={segmentClass} aria-current={active === tab.id ? "page" : undefined}>
+            <Link key={tab.id} href={tab.id === "chat" ? chatPath : tab.href} prefetch data-tab={tab.id} className={segmentClass} aria-current={active === tab.id ? "page" : undefined}>
               {t(tab.id)}
               {tab.id === "saved" && savedCount + items.length > 0 && <CountBadge>{savedCount + items.length}</CountBadge>}
             </Link>
@@ -77,7 +81,7 @@ function ThemeToggle() {
   const Icon = !mounted ? Monitor : theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
   const label = mounted ? `${tt("toggle")}: ${tt(theme === "light" ? "light" : theme === "dark" ? "dark" : "system")}` : tt("toggle");
   return (
-    <button type="button" className="icon-control surface-pill pressable momo-hide-sm" onClick={() => setTheme(next)} aria-label={label} title={label}>
+    <button type="button" className="icon-control surface-pill pressable momo-theme-toggle" onClick={() => setTheme(next)} aria-label={label} title={label}>
       <Icon />
     </button>
   );
@@ -129,7 +133,7 @@ function Account({ next }: { next: string }) {
     return (
       <Link href={href} className={cn(buttonVariants({ variant: "outline" }), "momo-account")} aria-label={t("login")}>
         <LogIn aria-hidden />
-        <span>{t("login")}</span>
+        <span className="momo-account__label">{t("login")}</span>
       </Link>
     );
   }

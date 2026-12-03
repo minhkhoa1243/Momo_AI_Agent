@@ -1,5 +1,9 @@
 {
   "cart": {
+    "addToCart": "Add {name} to cart",
+    "inCart": "{name} is in your cart — click to remove",
+    "noLink": "Sample item has no shop link yet, so it can't be added to the cart",
+    "openProduct": "Open product page for {name}",
     "cart": "Cart",
     "sets": "Saved outfit sets",
     "loading": "Loading your cart…",
@@ -17,6 +21,7 @@
     "rotateLeft": "Rotate outfit left",
     "rotateRight": "Rotate outfit right",
     "resetRotation": "Reset rotation",
+    "turnRing": "Drag the ring around the podium to turn the outfit; release to face front again",
     "addFrontPhoto": "Front photo",
     "tryOnMannequin": "Try on mannequin",
     "clearReference": "Remove reference image",
@@ -32,7 +37,7 @@
     }
   },
   "app": {
-    "name": "MOMO",
+    "name": "ViseShoper",
     "tagline": "Your multi-marketplace fashion shopping assistant",
     "newChat": "New chat",
     "studio": "Outfit studio",
@@ -265,7 +270,7 @@
     "clearBudget": "Clear budget",
     "relaxed": "Relaxed constraints to find results: {list}",
     "flatlayPng": "Flat-lay",
-    "boardKicker": "MOMO Studio",
+    "boardKicker": "ViseShoper Studio",
     "boardTitle": "Outfit board",
     "viewBoard": "Board",
     "viewMannequin": "Mannequin",
@@ -332,7 +337,7 @@
     "devButton": "Dev sign-in",
     "unavailable": "Sign-in isn't configured in this environment.",
     "error": "Sign-in failed",
-    "eyebrow": "MOMO style members",
+    "eyebrow": "ViseShoper members",
     "heroTitle": "Step into your fitting room",
     "signUpTitle": "Create account",
     "passwordNew": "Password (at least 8 characters)",
@@ -380,6 +385,7 @@
     }
   },
   "styleStudio": {
+    "openSearch": "Open search to swap the {label}",
     "backToChat": "Back to chat",
     "navChat": "Chat",
     "navSaved": "Saved",
@@ -388,6 +394,7 @@
     "assistant": "Styling assistant",
     "openAssistant": "Open styling assistant",
     "collapse": "Collapse",
+    "dragAssistant": "Drag to move the assistant window",
     "intro": "Enter a style and budget, e.g. \"old money under 1 million\". The assistant finds shop products that match your style and budget.",
     "composing": "Finding and matching products from shops…",
     "noStyleReference": "I couldn’t find a close reference for this style. Try a more specific style keyword.",
@@ -407,7 +414,7 @@
     "compose": "Suggest real items",
     "save": "Save outfit",
     "savedShort": "Saved ✓",
-    "saved": "Outfit saved — reopen it under \"Saved\" in the top bar.",
+    "saved": "Outfit saved — reopen it under \"Cart\" in the top bar.",
     "loginToSave": "Sign in to save outfits and reopen them on any device.",
     "savedLogin": "to save outfits and reopen them on any device.",
     "savedEmpty": "No outfits yet. Press \"Save outfit\" in the assistant.",
@@ -461,6 +468,7 @@
     "mannequinUnavailable": "The 3D mannequin could not load. You can return to the 2D view.",
     "clearBudget": "Clear budget",
     "total": "Total: {total}",
+    "styledOutfit": "{style} outfit",
     "stylingThemes": {
       "casual": { "label": "Casual", "title": "Everyday outfit" },
       "work": { "label": "Work", "title": "Office outfit" },
@@ -486,10 +494,11 @@
   },
   "nav": {
     "personalize": "Personalize",
-    "home": "MOMO style — back to chat",
+    "brandLabel": "ViseShoper",
+    "home": "ViseShoper — back to chat",
     "chat": "Chat",
     "studio": "Style studio",
-    "saved": "Saved"
+    "saved": "Cart"
   },
   "saved": {
     "eyebrow": "Your wardrobe",

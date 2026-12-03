@@ -22,20 +22,21 @@ export function InsertGapLine({
   onPick
 }: InsertGapLineProps) {
   const zoneRef = useRef<HTMLDivElement>(null);
-  const [hovered, setHovered] = useState(false);
+  // Bấm vào đường kẻ để bật/tắt ô thêm phụ kiện (không mở bằng hover).
+  const [opened, setOpened] = useState(false);
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState("");
   const [previewItem, setPreviewItem] = useState<OutfitItemData | null>(null);
   const [remoteItems, setRemoteItems] = useState<OutfitItemData[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
-  const isOpen = hovered || focused;
+  const isOpen = opened || focused;
 
   useEffect(() => {
     if (!isOpen) return;
     const onOutside = (e: PointerEvent) => {
       if (!zoneRef.current?.contains(e.target as Node)) {
-        setHovered(false);
+        setOpened(false);
         setFocused(false);
         setPreviewItem(null);
       }
@@ -79,7 +80,7 @@ export function InsertGapLine({
     setQuery("");
     setRemoteItems([]);
     setPreviewItem(null);
-    setHovered(false);
+    setOpened(false);
     setFocused(false);
   };
 
@@ -88,28 +89,31 @@ export function InsertGapLine({
       ref={zoneRef}
       className={`insert-zone insert-zone--${align} ${isOpen ? "insert-zone--open" : ""}`}
       data-insert={id}
-      onMouseLeave={() => {
-        setHovered(false);
-        setPreviewItem(null);
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && isOpen) {
+          setOpened(false);
+          setFocused(false);
+          setPreviewItem(null);
+        }
       }}
     >
       <div
         className="insert-hairline"
         aria-hidden="true"
-        onMouseEnter={() => setHovered(true)}
-        onClick={() => setHovered((v) => !v)}
+        onClick={() => {
+          if (isOpen) {
+            setOpened(false);
+            setFocused(false);
+            setPreviewItem(null);
+          } else setOpened(true);
+        }}
       >
         <span className="insert-line-left" />
         <span className="insert-dot" />
         <span className="insert-line-right" />
       </div>
 
-      <div
-        className="insert-popover"
-        onMouseEnter={() => {
-          if (isOpen) setHovered(true);
-        }}
-      >
+      <div className="insert-popover">
         <div className="insert-popover-row">
           <div className={`insert-preview ${previewItem ? "insert-preview--visible" : ""}`}>
             {previewItem && (

@@ -1,21 +1,23 @@
 "use client";
 /**
- * /studio — MoMo Style Studio (giao diện ở apps/web) chạy trong web A, nối với dữ liệu thật qua BFF:
+ * /studio — ViseShoper Style Studio (giao diện ở apps/web) chạy trong web A, nối với dữ liệu thật qua BFF:
  *
- *   OutfitStage (UI của apps/web, giữ nguyên) ── ports ──┬─ productInfo: giá + link mua khi hover từng món
- *                                                       ├─ chatBot: trợ lý (dịp mặc, ngân sách, gợi ý hàng thật của C, lưu)
- *                                                       └─ splat3D: dựng 3D ngay trong trình duyệt
+ *   OutfitStage ── ports ──┬─ productInfo: nút giỏ hàng nhỏ gọn ở góc từng món
+ *                          └─ chatBot: trợ lý phối đồ dạng cửa sổ nổi kéo thả (dịp mặc, ngân sách, gợi ý hàng thật, lưu)
+ *   Đã bỏ xem 360°/3D và thử đồ trên mannequin. Mỗi món bật bộ tìm kiếm bằng một cú bấm (không dùng hover).
  *   tìm món (SearchLine)  → POST /api/search (B)      gợi ý cả bộ → POST /api/outfit/compose (C)
  *   Lưu / Đã lưu          → /api/outfits (Supabase)   bắt đầu từ chat ("Phối đồ với món này") → sessionStorage
  *
  * Trình duyệt KHÔNG gọi thẳng agent nữa (bản apps/web gọi NEXT_PUBLIC_AGENT_API_URL): trên cloud agent cần
  * AGENT_API_KEY, chỉ BFF giữ được bí mật đó.
  */
-import { ShoppingBag, Sparkles, X } from "lucide-react";
+import { Check, GripHorizontal, ShoppingBag, ShoppingCart, Sparkles, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
+import { BrandMark } from "@/components/shell/brand-mark";
 import { Button } from "@/components/ui/button";
 import { CountBadge } from "@/components/ui/design";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
@@ -43,9 +45,8 @@ import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations,
 import {
   applySlotCutouts, buildDemoSlots, catalogToUi, chatSeedSlot, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
   isStudioGarment, isUsableProductImage, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToCategory, slotToComboItem,
-  scopedStudioSuggestions, studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
+  scopedStudioSuggestions, slotToCartProduct, studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
 } from "@/lib/style-studio/layers";
-import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 import "./style-studio.css";
 import "./style-studio-ports.css";
@@ -168,6 +169,7 @@ function Studio({ params }: { params: UrlParams }) {
   const [occasion, setOccasion] = useState<Occasion | null>(null);
   const [styleKeyword, setStyleKeyword] = useState<string | null>(null);
   const [activeStyling, setActiveStyling] = useState<StylingTheme | null>(null);
+  const [activeStylingLabel, setActiveStylingLabel] = useState<string | null>(null);
   const [audience, setAudience] = useState<StylingAudience | null>(() => inferProductAudience(pickedProduct));
   // Khóa sẵn món được chuyển từ Chat ("Phối đồ với món này") để gợi ý bộ không ghi đè mất món người dùng vừa chọn
   const [locked, setLocked] = useState<Set<string>>(() => (pickedSlotId ? new Set([pickedSlotId]) : new Set()));
@@ -469,6 +471,7 @@ function Studio({ params }: { params: UrlParams }) {
     setSlots(next.reduce<OutfitSlot[]>(upsertSlot, []));
     setTitle(o.reason);
     setActiveStyling(null);
+    setActiveStylingLabel(null);
     setOccasion(o.occasion);
     setLocked(new Set());
     setSavedId(o.id);
@@ -533,6 +536,7 @@ function Studio({ params }: { params: UrlParams }) {
       ));
     }
     setActiveStyling(option.stylingTheme ?? null);
+    setActiveStylingLabel(option.stylingLabel ?? null);
     setSelectedCombo(option.combo.id);
     setTitle(null);
     changed();
@@ -613,11 +617,12 @@ function Studio({ params }: { params: UrlParams }) {
       }
 
       const rawOptions = res.assistant_style
-        ? scopedStudioSuggestions(res.combos, res.assistant_style)
+        ? scopedStudioSuggestions(res.combos, res.assistant_style, res.assistant_style_label)
         : studioSuggestions(planned, locked, res.combos, res.unavailable_slot_ids, empty);
       if (res.assistant_style) {
         setBudget(res.assistant_budget ?? null);
-        setOccasion(OCCASIONS.find((choice) => choice === res.assistant_style) ?? null);
+        // A labelled style (Y2K, "đi Đà Lạt") is not an occasion chip, even if it maps to one internally.
+        setOccasion(res.assistant_style_label ? null : OCCASIONS.find((choice) => choice === res.assistant_style) ?? null);
         if (res.assistant_gender === "male" || res.assistant_gender === "female") setAudience(res.assistant_gender);
       }
       // Image cutout quality ranks legacy options only. Scoped results retain the solver's order.
@@ -825,7 +830,7 @@ function Studio({ params }: { params: UrlParams }) {
   }
 
   const productInfo = {
-    renderHoverBadge: ({ item }: ProductInfoPortContext) => <BuyBadge item={item} />,
+    renderQuickActions: ({ slot }: ProductInfoPortContext) => slot ? <CartQuickAction slot={slot} /> : null,
   };
 
   const chatBot = {
@@ -873,7 +878,10 @@ function Studio({ params }: { params: UrlParams }) {
           if (product) placeCartItem(product);
         }}>
         <details className="studio-cart" open={cartOpen} onToggle={(event) => setCartOpen(event.currentTarget.open)}>
-          <summary className="surface-pill frost-control pressable"><ShoppingBag size={17} aria-hidden /> {tc("cart")} <CountBadge>{cart.items.length}</CountBadge></summary>
+          <summary className="studio-cart__toggle icon-control surface-pill frost-control pressable" aria-label={tc("cart")} title={tc("cart")}>
+            <ShoppingBag size={18} aria-hidden />
+            {cart.items.length > 0 && <CountBadge className="studio-cart__count">{cart.items.length}</CountBadge>}
+          </summary>
           <div className="studio-cart__items">
             <p>{cart.failed ? tc("failed") : !cart.ready ? tc("loading") : cart.items.length ? tc("placeHint") : tc("empty")}</p>
             {cart.items.map((product) => {
@@ -894,12 +902,11 @@ function Studio({ params }: { params: UrlParams }) {
           </div>
         </details>
         <OutfitStage
-          eyebrow={activeStyling ? t(`stylingThemes.${activeStyling}.label`) : style.eyebrow}
-          title={title ?? (activeStyling ? t(`stylingThemes.${activeStyling}.title`) : style.title)}
+          eyebrow={activeStylingLabel ? activeStylingLabel.toLocaleUpperCase(locale) : activeStyling ? t(`stylingThemes.${activeStyling}.label`) : style.eyebrow}
+          title={title ?? (activeStylingLabel ? t("styledOutfit", { style: activeStylingLabel }) : activeStyling ? t(`stylingThemes.${activeStyling}.title`) : style.title)}
           slots={slots}
           shufflePulse={pulse}
-          mannequinGender={audience ?? undefined}
-          ports={{ splat3D: momoSplat3DProvider, productInfo, chatBot }}
+          ports={{ productInfo, chatBot }}
           onRemoteSearch={remoteSearch}
           getSlotRecommendations={(slot, query) => {
             const current = findCatalog(slot.item.id);
@@ -942,6 +949,7 @@ function Studio({ params }: { params: UrlParams }) {
             setStyleKeyword(null);
             setTitle(null);
             setActiveStyling(null);
+            setActiveStylingLabel(null);
             setPulse(true);
             setTimeout(() => setPulse(false), 280);
 
@@ -978,25 +986,31 @@ function Studio({ params }: { params: UrlParams }) {
   );
 }
 
-/** ProductInfoPort — hiện trên thanh xoay Liquid Glass khi hover món: giá + link mua (nếu có). */
-function BuyBadge({ item }: { item: OutfitItemData }) {
-  const t = useTranslations("styleStudio");
-  const meta = item.productMeta;
-  const price = meta?.price || (meta?.priceAmount ? formatVnd(meta.priceAmount) : "");
-  if (meta?.buyUrl) {
+/** Nút giỏ hàng nhỏ gọn ở góc mỗi món: thêm/bỏ món đang phối khỏi giỏ hàng. */
+function CartQuickAction({ slot }: { slot: OutfitSlot }) {
+  const tc = useTranslations("cart");
+  const cart = useCart();
+  const product = slotToCartProduct(slot);
+  const name = slot.item.name;
+  if (!product) {
     return (
-      <a className="studio-buy-badge" href={meta.buyUrl} target="_blank" rel="noopener noreferrer sponsored" onClick={(e) => e.stopPropagation()} title={t("buyOn", { source: String(meta.extra?.source ?? "") })}>
-        {price && <span>{price}</span>}
-        <strong>{t("buy")} ↗</strong>
-      </a>
+      <span className="garment-cart-btn is-disabled" role="img" aria-label={tc("noLink")} title={tc("noLink")}>
+        <ShoppingCart aria-hidden />
+      </span>
     );
   }
-  return price ? (
-    <span className="studio-buy-badge studio-buy-badge--demo" title={t("demoHint")}>
-      <span>{price}</span>
-      <em>{t("demo")}</em>
-    </span>
-  ) : null;
+  const inCart = cart.items.some((item) => item.id === product.id);
+  const label = inCart ? tc("inCart", { name }) : tc("addToCart", { name });
+  return (
+    <button type="button" className={`garment-cart-btn${inCart ? " is-on" : ""}`} aria-pressed={inCart}
+      aria-label={label} title={label} disabled={!cart.ready || cart.pending.has(product.id)}
+      onClick={(event) => {
+        event.stopPropagation();
+        void cart.toggle(product);
+      }}>
+      {inCart ? <Check aria-hidden /> : <ShoppingCart aria-hidden />}
+    </button>
+  );
 }
 
 function Assistant(props: {
@@ -1025,11 +1039,71 @@ function Assistant(props: {
   const [text, setText] = useState("");
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  // Cửa sổ nổi render qua portal vào gốc Studio: thanh dock có backdrop-filter sẽ "nhốt" position: fixed.
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [place, setPlace] = useState<WindowPlace | null>(null);
+  const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
   useEffect(() => { if (open) close.current?.focus(); }, [open]);
+
+  // Giữ cửa sổ trong viewport khi đổi kích thước màn hình hoặc nội dung cửa sổ cao lên.
+  useEffect(() => {
+    if (!open) return;
+    const keepInside = () => setPlace((current) => {
+      if (current?.kind !== "free") return current;
+      const next = clampToViewport(panel.current, current.x, current.y);
+      return next.x === current.x && next.y === current.y ? current : { kind: "free", ...next };
+    });
+    window.addEventListener("resize", keepInside);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(keepInside);
+    if (panel.current) observer?.observe(panel.current);
+    return () => {
+      window.removeEventListener("resize", keepInside);
+      observer?.disconnect();
+    };
+  }, [open]);
+
+  function expand() {
+    const button = trigger.current;
+    setHost(button?.closest<HTMLElement>(".momo-style-studio") ?? document.body);
+    // Lần mở đầu: đặt cửa sổ ngay trên nút trợ lý, căn phải (như vị trí cũ). Các lần sau giữ chỗ người dùng đã kéo tới.
+    if (!place && button) {
+      const rect = button.getBoundingClientRect();
+      const width = Math.min(384, window.innerWidth - 16);
+      setPlace({
+        kind: "anchor",
+        right: Math.max(8, Math.min(window.innerWidth - rect.right, window.innerWidth - width - 8)),
+        bottom: Math.max(8, window.innerHeight - rect.top + 8),
+      });
+    }
+    setOpen(true);
+  }
 
   function collapse() {
     setOpen(false);
     trigger.current?.focus();
+  }
+
+  function moveTo(x: number, y: number) {
+    setPlace({ kind: "free", ...clampToViewport(panel.current, x, y) });
+  }
+
+  function startDrag(event: ReactPointerEvent<HTMLElement>) {
+    if (event.button !== 0 || (event.target as Element).closest("[data-no-drag]") || !panel.current) return;
+    const rect = panel.current.getBoundingClientRect();
+    drag.current = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    moveTo(rect.left, rect.top);
+  }
+
+  function nudge(event: KeyboardEvent<HTMLElement>) {
+    const step = event.shiftKey ? 64 : 16;
+    const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
+    if (!delta || !panel.current) return;
+    event.preventDefault();
+    const rect = panel.current.getBoundingClientRect();
+    moveTo(rect.left + delta[0], rect.top + delta[1]);
   }
 
   const total = outfitTotal(props.slots);
@@ -1054,26 +1128,42 @@ function Assistant(props: {
 
   return (
     <div className="studio-assistant-anchor">
-      <Button ref={trigger} variant="outline" onClick={() => open ? collapse() : setOpen(true)}
+      <Button ref={trigger} variant="outline" onClick={() => open ? collapse() : expand()}
         aria-expanded={open} aria-controls="studio-assistant-panel" aria-label={t("openAssistant")}>
         <Sparkles aria-hidden />{t("assistant")}
       </Button>
-      {open && (
-        <section id="studio-assistant-panel" className="studio-assistant system-card system-card--elevated animate-surface-rise"
+      {open && host && createPortal(
+        <section ref={panel} id="studio-assistant-panel" role="dialog"
+          className="studio-assistant studio-assistant--floating system-card system-card--elevated animate-surface-rise"
+          style={place?.kind === "free" ? { left: place.x, top: place.y } : place ? { right: place.right, bottom: place.bottom } : undefined}
           aria-label={t("assistant")} onKeyDown={(event) => { if (event.key === "Escape") collapse(); }}>
-          <header>
+          {/* Thanh tiêu đề là tay nắm kéo thả; mũi tên trên tay nắm cũng di chuyển được cửa sổ. */}
+          <header className="studio-assistant__handle" onPointerDown={startDrag}
+            onPointerMove={(event) => {
+              const current = drag.current;
+              if (current && event.pointerId === current.id) moveTo(event.clientX - current.dx, event.clientY - current.dy);
+            }}
+            onPointerUp={() => { drag.current = null; }}
+            onLostPointerCapture={() => { drag.current = null; }}>
+            <button type="button" className="studio-assistant__grip" aria-label={t("dragAssistant")} title={t("dragAssistant")} onKeyDown={nudge}>
+              <GripHorizontal aria-hidden />
+            </button>
             <strong className="eyebrow-label">{t("assistant")}</strong>
-            <Button ref={close} variant="ghost" size="icon" onClick={collapse} aria-label={t("collapse")}><X /></Button>
+            <Button ref={close} variant="ghost" size="icon" onClick={collapse} aria-label={t("collapse")} data-no-drag><X /></Button>
           </header>
 
-          <p className={`studio-assistant__note${props.note?.kind === "error" ? " is-error" : ""}`} aria-live="polite">
-            {props.busy === "compose" ? t("composing") : (props.note?.text ?? t("intro"))}
-            {props.note?.login && (
-              <Link href="/login?next=/studio" className="studio-assistant__login">
-                {t("login")}
-              </Link>
-            )}
-          </p>
+          {/* Avatar trợ lý nằm ngay cạnh phần trả lời, không đặt trên thanh tiêu đề. */}
+          <div className="studio-assistant__reply">
+            <BrandMark className="studio-assistant__avatar" title={t("assistant")} />
+            <p className={`studio-assistant__note${props.note?.kind === "error" ? " is-error" : ""}`} aria-live="polite">
+              {props.busy === "compose" ? t("composing") : (props.note?.text ?? t("intro"))}
+              {props.note?.login && (
+                <Link href="/login?next=/studio" className="studio-assistant__login">
+                  {t("login")}
+                </Link>
+              )}
+            </p>
+          </div>
 
           {photoLink && (
             <a className="studio-assistant__photo" href={photoLink.url} target="_blank" rel="noopener noreferrer">
@@ -1172,8 +1262,24 @@ function Assistant(props: {
               {props.savedDone ? t("savedShort") : props.busy === "save" ? "…" : t("save")}
             </button>
           </div>
-        </section>
+        </section>,
+        host,
       )}
     </div>
   );
+}
+
+type WindowPlace = { kind: "anchor"; right: number; bottom: number } | { kind: "free"; x: number; y: number };
+
+/** Giữ cửa sổ nổi trong viewport và dưới thanh điều hướng trên cùng (để luôn nắm lại được thanh tiêu đề). */
+function clampToViewport(el: HTMLElement | null, x: number, y: number) {
+  const margin = 8;
+  const width = el?.offsetWidth ?? 0;
+  const height = el?.offsetHeight ?? 0;
+  const topbar = document.querySelector(".momo-topbar")?.getBoundingClientRect().bottom ?? 0;
+  const minY = Math.max(margin, topbar + margin);
+  return {
+    x: Math.round(Math.min(Math.max(margin, x), Math.max(margin, window.innerWidth - width - margin))),
+    y: Math.round(Math.min(Math.max(minY, y), Math.max(minY, window.innerHeight - height - margin))),
+  };
 }

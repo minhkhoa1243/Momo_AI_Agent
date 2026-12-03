@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import random
 import re
+import time
 from itertools import islice, product
 
 from app.connectors.context_enrichment import check_context_compatibility
@@ -34,9 +36,12 @@ from .schemas import (
     Gender,
     Style,
 )
+from .style_blueprints import plan_dynamic_blueprint
 from .style_inspiration import StyleRecommendation, StyleSlot
 from .styling_scope import CORE_SLOTS, resolve_scope
 from .trace import Tracer
+
+log = logging.getLogger(__name__)
 
 CANDIDATES_PER_SLOT = 12  # số ứng viên lấy từ search cho mỗi slot
 KEEP_TOP = 2  # luôn giữ 2 ứng viên tốt nhất của search …
@@ -45,6 +50,10 @@ MAX_ENUM = 3000  # trần số combo được chấm điểm
 JITTER = 0.012  # nhiễu xếp hạng theo seed (shuffle)
 DIVERSITY_PENALTY = 0.25  # phạt combo trùng món với combo đã chọn
 COMBO_TTL_S = 2 * 3600
+# Styling Assistant: stop opening new fallback tiers after this (BFF compose deadline is 45 s).
+STYLING_DEADLINE_S = 26.0
+# Soft style-cue boost per slot (style_score is 0–1.25). Outweighs a missing colour word in a title.
+STYLE_WEIGHT = 0.3
 
 OCCASION_STYLE: dict[str, Style] = {
     "sport": "sporty",
@@ -250,6 +259,11 @@ def combo_id(items: list[ComboItem]) -> str:
         )
     )
     return hashlib.sha1(key.encode()).hexdigest()[:16]
+
+
+def _merge_items(base: list[ComboItem], extra: list[ComboItem]) -> list[ComboItem]:
+    unique = {item.product.id: item for item in [*base, *extra] if item.product}
+    return list(unique.values())[:15]
 
 
 def sample_candidates(cands: list[CandidateProduct], rng: random.Random) -> list[CandidateProduct]:
@@ -620,6 +634,15 @@ class ComposeService:
     async def _run_styling(self, req: ComposeRequest, request_id: str | None) -> ComposeResponse:
         scope = resolve_scope(req)
         tr = Tracer("compose", request_id)
+        deadline = time.monotonic() + STYLING_DEADLINE_S
+        if scope.dynamic_prompt:
+            # Unseen free-text style: LLM planner → tiered Vietnamese garment queries (heuristic on failure).
+            async with tr.step("plan_dynamic_style") as step:
+                llm = getattr(self.inspiration, "llm", None)
+                planned = await plan_dynamic_blueprint(llm, scope.dynamic_prompt, scope.gender, scope.bp)
+                step["planner"] = "heuristic" if planned is scope.bp else "llm"
+                step["blueprint"] = planned.key
+                scope = scope.with_blueprint(planned)
         budget = scope.budget
         fixed = {
             item.category: ComboItem(slot=item.category, locked=True, source_item=item, product=item.product)
@@ -628,37 +651,83 @@ class ComposeService:
         }
         open_slots = [category for category in CORE_SLOTS if category not in fixed]
         fixed_price = sum(item.product.price for item in fixed.values() if item.product)
+        fetched: dict[tuple[str, str, int | None], list[CandidateProduct]] = {}
+        tier_log: dict[str, list[str]] = {category: [] for category in open_slots}
 
-        async def pool(category: Category, price_cap: int | None, *, alternate: bool = False) -> list[ComboItem]:
+        async def fetch(category: Category, keyword: str, cap: int | None) -> list[CandidateProduct]:
+            key = (category, keyword, cap)
+            if key in fetched:
+                return fetched[key]
+            # Layering tops (hoodie, bomber, sweater) are filed under outerwear by the title classifier.
+            search_category: Category = (
+                "outerwear" if category == "tops" and classify_fashion_title(keyword) == "outerwear" else category
+            )
             query = CandidateQuery(
-                category=category,
-                keyword=scope.query(category, alternate=alternate),
+                category=search_category,
+                keyword=keyword,
                 gender=scope.gender,
                 occasion=scope.occasion,
                 styling_theme=scope.theme,
+                styling_style=scope.bp.key,
+                styling_slot=category,
                 allow_utility=scope.utility,
                 forbid_multipack=True,
                 require_studio_ready=True,
-                price_max=price_cap,
+                price_max=cap,
                 limit=40,
             )
             try:
                 candidates = await self.search.search(query)
             except Exception as exc:
                 tr.fail("search_styling_slot", type(exc).__name__, slot=category)
-                return []
-            valid = {
-                entry.id: entry for entry in candidates
-                if scope.accepts(entry, category) and (price_cap is None or entry.price <= price_cap)
-            }
-            # Preserve inexpensive options even when the search ranks premium options first.
-            cheapest = sorted(valid.values(), key=lambda entry: entry.price)[:5]
-            shortlist = dict.fromkeys([*list(valid)[:10], *(entry.id for entry in cheapest)])
-            return [ComboItem(slot=category, locked=False, product=valid[pid]) for pid in shortlist]
+                candidates = []
+            valid = []
+            for entry in candidates:
+                if not scope.accepts(entry, category) or (cap is not None and entry.price > cap):
+                    continue
+                if entry.category != category:
+                    entry = entry.model_copy(update={"category": category})
+                valid.append(entry)
+            fetched[key] = valid
+            log.info(
+                "styling slot=%s tier_query=%r cap=%s upstream=%d accepted=%d",
+                category, keyword, cap, len(candidates), len(valid),
+            )
+            return valid
 
-        def merge(base: list[ComboItem], extra: list[ComboItem]) -> list[ComboItem]:
-            unique = {item.product.id: item for item in [*base, *extra] if item.product}
-            return sorted(unique.values(), key=lambda item: item.product.price)[:15]
+        async def slot_candidates(category: Category, cap: int | None, *, exhaustive: bool = False):
+            """Tier 1 style-specific → Tier 2 synonyms (if < 3) → Tier 3 broad garment (if still 0)."""
+            found: dict[str, CandidateProduct] = {}
+            for index, queries in enumerate(scope.tiers(category)):
+                if not queries:
+                    continue
+                if index and time.monotonic() > deadline:
+                    tier_log[category].append(f"t{index + 1}=skipped_deadline")
+                    break
+                batches = await asyncio.gather(*(fetch(category, keyword, cap) for keyword in queries))
+                before = len(found)
+                for batch in batches:
+                    for entry in batch:
+                        found.setdefault(entry.id, entry)
+                if not exhaustive:
+                    tier_log[category].append(f"t{index + 1}={len(found) - before}")
+                if not exhaustive and ((index == 0 and len(found) >= 3) or (index == 1 and found)):
+                    break
+            return list(found.values())
+
+        def shortlist(category: Category, candidates: list[CandidateProduct]) -> list[ComboItem]:
+            # Style cues rank first (soft); cheapest options stay available for the budget solver.
+            ranked = sorted(candidates, key=lambda entry: -scope.style_score(entry, category))
+            cheapest = sorted(candidates, key=lambda entry: entry.price)[:5]
+            picked = {entry.id: entry for entry in [*ranked[:10], *cheapest]}
+            return [ComboItem(slot=category, locked=False, product=entry) for entry in picked.values()]
+
+        async def pools_for(cap: int | None, *, exhaustive: bool = False, only: list[int] | None = None):
+            indexes = only if only is not None else list(range(len(open_slots)))
+            results = await asyncio.gather(
+                *(slot_candidates(open_slots[i], cap, exhaustive=exhaustive) for i in indexes)
+            )
+            return {i: shortlist(open_slots[i], found) for i, found in zip(indexes, results, strict=True)}
 
         def assemble(pools: list[list[ComboItem]]) -> list[tuple[float, Combo]]:
             scored = []
@@ -681,29 +750,37 @@ class ComposeService:
                     for item in items if item.product and item.slot in allocation
                 )
                 rating = sum((item.product.rating or 0) / 5 for item in items if item.product)
-                scored.append((scores.total + 0.02 * rating - 0.05 * balance, combo))
+                style = sum(scope.style_score(item.product, item.slot) for item in choice if item.product)
+                scored.append((scores.total + 0.02 * rating - 0.05 * balance + STYLE_WEIGHT * style, combo))
             return scored
 
         async with tr.step("search_styling_candidates") as step:
             cap = max(0, budget - fixed_price - 1) if budget is not None else None
-            pools = await asyncio.gather(*(pool(category, cap) for category in open_slots))
+            found = await pools_for(cap)
+            pools = [found[i] for i in range(len(open_slots))]
             scored = assemble(pools)
             available = [entry for entry in scored if entry[1].within_budget]
-            if not available and open_slots:
-                # Try equivalent keywords before reporting a shortage or suggesting an over-budget outfit.
-                alternates = await asyncio.gather(*(pool(category, cap, alternate=True) for category in open_slots))
-                pools = [merge(base, more) for base, more in zip(pools, alternates, strict=True)]
+            if not available and open_slots and time.monotonic() <= deadline:
+                # Try every tier (cached queries are not re-fetched) before reporting a shortage.
+                more = await pools_for(cap, exhaustive=True)
+                pools = [_merge_items(pools[i], more[i]) for i in range(len(open_slots))]
                 scored = assemble(pools)
                 available = [entry for entry in scored if entry[1].within_budget]
-            if budget is not None and not available and not scored:
+            if budget is not None and not available and not scored and time.monotonic() <= deadline:
                 # A strict per-item cap can empty a slot. Only revisit those slots without a cap.
                 missing = [index for index, items in enumerate(pools) if not items]
-                expanded = await asyncio.gather(*(pool(open_slots[index], None) for index in missing))
-                for index, more in zip(missing, expanded, strict=True):
-                    pools[index] = more
+                expanded = await pools_for(None, only=missing)
+                for index, items in expanded.items():
+                    pools[index] = items
                 scored = assemble(pools)
                 available = [entry for entry in scored if entry[1].within_budget]
             step["sizes"] = ",".join(f"{slot}={len(items)}" for slot, items in zip(open_slots, pools, strict=True))
+            step["tiers"] = ";".join(f"{slot}:{','.join(log_)}" for slot, log_ in tier_log.items())
+            step["blueprint"] = scope.bp.key
+        log.info(
+            "styling request style=%s gender=%s budget=%s pools=%s tiers=%s combos_in_budget=%d",
+            scope.bp.key, scope.gender, budget, step.get("sizes"), step.get("tiers"), len(available),
+        )
 
         combos = self._select(available, req.num_combos)
         if not combos and scored:
@@ -721,6 +798,7 @@ class ComposeService:
             latency_ms=tr.elapsed_ms,
             trace=tr.steps if self.settings.debug_trace else None,
             assistant_style=scope.theme,
+            assistant_style_label=scope.label,
             assistant_budget=budget,
             assistant_gender=scope.gender,
         )

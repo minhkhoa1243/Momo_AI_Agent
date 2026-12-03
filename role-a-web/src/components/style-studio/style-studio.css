@@ -180,7 +180,7 @@
   transform: translateX(-10px);
 }
 
-.momo-style-studio .garment:hover .item-arrow, .momo-style-studio .garment--active .item-arrow {
+.momo-style-studio .garment--active .item-arrow {
   opacity: 0.74;
   pointer-events: auto;
   transform: translateX(0);
@@ -288,47 +288,6 @@
 }
 
 /* Hover-only floating Item + Brand caption */
-.momo-style-studio .garment-info-float {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translate(-50%, 6px);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.momo-style-studio .garment:hover .garment-info-float, .momo-style-studio .garment--active .garment-info-float {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translate(-50%, 0);
-}
-
-.momo-style-studio .garment-brand-pill {
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--foreground) 82%, transparent);
-  color: var(--primary-foreground);
-  font-family: inherit;
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.momo-style-studio .garment--previewing .garment-brand-pill {
-  background: var(--primary);
-}
-
-.momo-style-studio .garment-info-float strong {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ink);
-  text-shadow: 0 1px 8px var(--card);
-}
 
 .momo-style-studio .remove-slot {
   width: 18px;
@@ -736,9 +695,6 @@
 
 @media (max-width: 900px) {
 
-
-
-
 .momo-style-studio .garment-drawer {
     left: 50%;
     top: calc(100% - 4px);
@@ -757,10 +713,6 @@
 }
 
 @media (max-width: 720px) {
-
-
-
-
 
 .momo-style-studio .garment-center {
     gap: 8px;
@@ -788,19 +740,6 @@
     height: 150px;
   }
 
-
-.momo-style-studio .item-rotator {
-    max-width: calc(100vw - 24px);
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 4px;
-    padding: 2px 5px;
-  }
-
-.momo-style-studio .item-rotator::-webkit-scrollbar {
-    display: none;
-  }
-
 .momo-style-studio .insert-popover {
     width: min(320px, calc(100vw - 28px));
     padding: 8px 12px;
@@ -822,95 +761,10 @@
   perspective: 1600px;
 }
 
-.momo-style-studio .studio-mannequin {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  width: min(100%, 34rem);
-  margin-inline: auto;
-}
-
-.momo-style-studio .studio-mannequin__viewport {
-  position: absolute;
-  inset: 0 0 1.4rem;
-  cursor: grab;
-  touch-action: none;
-}
-
-.momo-style-studio .studio-mannequin__viewport:active { cursor: grabbing; }
-
-.momo-style-studio .studio-mannequin__viewport:focus-visible {
-  outline: 1px solid var(--primary);
-  outline-offset: -4px;
-  border-radius: 1rem;
-}
-
-.momo-style-studio .studio-mannequin__viewport canvas { display: block; }
-
-.momo-style-studio .studio-mannequin__status {
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0.2rem;
-  margin: 0;
-  color: var(--muted-foreground);
-  font-family: inherit;
-  font-size: 0.68rem;
-  text-align: center;
-  pointer-events: none;
-}
-
-.momo-style-studio .studio-ai-preview {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: grid;
-  justify-items: center;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 0.45rem;
-}
-
-.momo-style-studio .studio-ai-preview .studio-mannequin {
-  bottom: 3.4rem;
-}
-
-.momo-style-studio .studio-ai-preview__photo {
-  width: auto;
-  max-width: min(100%, 40rem);
-  height: 100%;
-  min-height: 0;
-  object-fit: contain;
-  border-radius: 0.9rem;
-}
-
-.momo-style-studio .studio-ai-preview__panel {
-  grid-row: 2;
-  z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem 0.65rem;
-  padding: 0.35rem 0.75rem;
-  max-width: min(100%, 36rem);
-}
-
-.momo-style-studio .studio-ai-preview__status {
-  margin: 0;
-  color: var(--foreground);
-  font-size: 0.84rem;
-  text-align: center;
-}
-
-.momo-style-studio .studio-ai-preview__label,
 .momo-style-studio .garment-img-unavailable {
   color: var(--muted-foreground);
   font-size: 0.73rem;
   text-align: center;
-}
-
-.momo-style-studio .studio-ai-preview__panel:has(.studio-ai-preview__status):not(:has(.studio-ai-preview__label)) {
-  grid-row: 1;
-  align-self: center;
 }
 
 .momo-style-studio .stage-3d-rig {
@@ -923,10 +777,6 @@
   justify-content: center;
   transform-style: preserve-3d;
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.momo-style-studio .stage-3d-rig--dragging {
-  transition: none;
 }
 
 /* Invisible calibrated snap-tile bounding boxes (scales proportionally with viewport height) */
@@ -993,19 +843,57 @@
   transform: rotateY(0deg);
 }
 
-.momo-style-studio .garment-face--back {
-  transform: rotateY(180deg);
+/* Interactive faint soft-rounded Podium Turn Ring around the circular stone base */
+
+.momo-style-studio .garment-3d-rig .garment-img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
 }
 
-/* Interactive faint soft-rounded Podium Turn Ring around the circular stone base */
+.momo-style-studio .garment-3d-rig .shoe-pair {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 1.8vh, 22px);
+}
+
+.momo-style-studio .garment-3d-rig .shoe-pair .garment-img {
+  width: 46%;
+  height: 92%;
+}
+
+/* Per-item 3D rotation bar right underneath each garment (hover-only) */
+
+.insert-popover {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+}
+
+/* Seamless inline Apple SHARP 3D Gaussian Splat stage inside main UI */
+
+/* Appended custom front/back full-outfit photo display on main stage */
+
+/* ===== Xoay bộ đồ: vòng quanh bục (khôi phục từ bản trước, bỏ nhãn 360°) ===== */
+.momo-style-studio .stage-3d-rig--dragging {
+  transition: none;
+}
+
+/* Vòng sàn quanh chân bộ đồ. Bản thân vòng bỏ qua chuột (pointer-events: none); kéo được bắt ở
+   .look-stage trên toàn bộ bộ đồ + vùng lân cận (xem PodiumTurnRing.tsx). */
 .momo-style-studio .podium-turn-ring {
   position: absolute;
   left: 50%;
-  bottom: clamp(44px, 7.5vh, 84px);
+  bottom: -24px;
   transform: translateX(-50%);
-  width: min(760px, 86vw);
-  height: clamp(128px, 19.5vh, 206px);
+  width: min(640px, 82vw);
+  height: 96px;
   z-index: 14;
+  pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1045,353 +933,11 @@
   transition: opacity 0.24s ease;
 }
 
-.momo-style-studio .garment-3d-rig .garment-img {
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
-.momo-style-studio .garment-3d-rig .shoe-pair {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(10px, 1.8vh, 22px);
-}
-
-.momo-style-studio .garment-3d-rig .shoe-pair .garment-img {
-  width: 46%;
-  height: 92%;
-}
-
-/* Per-item 3D rotation bar right underneath each garment (hover-only) */
-.momo-style-studio .item-rotator {
-  position: absolute;
-  bottom: -4px;
-  left: 50%;
-  transform: translate(-50%, 6px);
-  z-index: 22;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--card);
-  white-space: nowrap;
-  cursor: ew-resize;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.momo-style-studio .garment:hover .item-rotator, .momo-style-studio .garment--active .item-rotator {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translate(-50%, 0);
-}
-
-.momo-style-studio .item-rotator__btn {
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--ink);
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: background 0.14s ease, color 0.14s ease;
-}
-
-.momo-style-studio .item-rotator__btn:hover {
-  background: color-mix(in srgb, var(--foreground) 10%, transparent);
-  color: var(--primary);
-}
-
-.momo-style-studio .item-rotator .garment-brand-pill {
-  border: 0;
-  cursor: pointer;
-}
-
-.momo-style-studio .sharp-trigger {
-  padding: 2px 7px;
-  border: 1px solid color-mix(in srgb, var(--foreground) 22%, transparent);
-  border-radius: var(--radius-pill);
-  background: var(--card);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.momo-style-studio .sharp-trigger:hover {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.momo-style-studio :is(.item-rotator, .insert-popover, .appended-outfit-tag, .sharp-inline-badge) {
-  background: var(--card);
-  border: 1px solid var(--hairline);
-}
-
-.momo-style-studio .stage-port-product-detail {
-  position: fixed;
-  right: 22px;
-  bottom: 22px;
-  z-index: 34;
-}
-
-.momo-style-studio .slot-port-badge {
-  display: inline-flex;
-  align-items: center;
-}
-
-/* Seamless inline Apple SHARP 3D Gaussian Splat stage inside main UI */
-.momo-style-studio .stage-3d-rig--hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.momo-style-studio .sharp-inline-stage {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: 28px;
-  overflow: hidden;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.35s ease;
-}
-
-.momo-style-studio .sharp-inline-stage--visible {
-  z-index: 18;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.momo-style-studio .sharp-inline-iframe {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: transparent;
-}
-
-.momo-style-studio .sharp-inline-hud {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  z-index: 20;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.momo-style-studio .sharp-inline-badge {
-  padding: 5px 11px;
-  border-radius: var(--radius-pill);
-  background: var(--card);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.momo-style-studio .sharp-inline-back {
-  padding: 5px 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.momo-style-studio .sharp-inline-back:hover {
-  background: var(--primary);
-}
-
-/* Appended custom front/back full-outfit photo display on main stage */
-.momo-style-studio .appended-outfit-view {
-  position: relative;
-  height: 92%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-.momo-style-studio .appended-outfit-img {
-  max-height: 100%;
-  max-width: min(560px, 78vw);
-  object-fit: contain;
-  border-radius: 18px;
-}
-
-.momo-style-studio .appended-outfit-tag {
-  position: absolute;
-  bottom: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--card);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 10px;
-}
-
-.momo-style-studio .appended-outfit-tag button {
-  border: 0;
-  background: color-mix(in srgb, var(--foreground) 12%, transparent);
-  color: var(--ink);
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  cursor: pointer;
-}
-
-/* Apple SHARP (ml-sharp-web) Full 3D Gaussian Splat Viewer Modal */
-.momo-style-studio .sharp-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: var(--scrim);
-  display: grid;
-  place-items: center;
-  padding: clamp(14px, 3vw, 32px);
-  opacity: 1;
-  visibility: visible;
-  transition: opacity 0.2s ease, visibility 0.2s ease;
-}
-
-.momo-style-studio .sharp-modal-backdrop--hidden {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.momo-style-studio .sharp-modal {
-  width: min(1120px, 100%);
-  height: min(820px, 90vh);
-  display: flex;
-  flex-direction: column;
-  border-radius: 22px;
-  overflow: hidden;
-  background: var(--card);
-}
-
-.momo-style-studio .sharp-modal__header {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 20px;
-  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
-}
-
-.momo-style-studio .sharp-modal__title h2 {
-  margin: 2px 0 0;
-  font-family: inherit;
-  font-size: 20px;
-  font-weight: 500;
-}
-
-.momo-style-studio .sharp-modal__title small {
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted-foreground);
-}
-
-.momo-style-studio .sharp-modal__actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.momo-style-studio .sharp-toggle {
-  display: inline-flex;
-  padding: 2px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--foreground) 08%, transparent);
-}
-
-.momo-style-studio .sharp-toggle button {
-  border: 0;
-  border-radius: var(--radius-pill);
-  padding: 5px 11px;
-  background: transparent;
-  color: var(--muted-foreground);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.momo-style-studio .sharp-toggle button.active {
-  background: var(--card);
-  color: var(--ink);
-}
-
-.momo-style-studio .sharp-download {
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  text-decoration: none;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.momo-style-studio .sharp-close {
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--foreground) 08%, transparent);
-  color: var(--ink);
-  font-size: 18px;
-  cursor: pointer;
-}
-
-.momo-style-studio .sharp-modal__body {
-  flex: 1;
-  min-height: 0;
-  background: var(--background);
-}
-
-.momo-style-studio .sharp-iframe {
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-
-.momo-style-studio .sharp-modal__footer {
-  flex: 0 0 auto;
-  padding: 10px 20px;
-  font-size: 11.5px;
-  color: var(--muted-foreground);
-  border-top: 1px solid color-mix(in srgb, var(--foreground) 08%, transparent);
-}
-
-.momo-style-studio .sharp-modal__footer code {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--foreground) 08%, transparent);
-  font-family: inherit;
-  font-size: 11px;
-}
+.momo-style-studio .podium-turn-ring:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 50%; }
+.momo-style-studio .turn-zone--hover { cursor: grab; }
+/* Kéo trên ảnh món đồ phải thành xoay, không phải kéo-thả ảnh của trình duyệt */
+.momo-style-studio .garment img, .momo-style-studio .side-left-rail img { -webkit-user-drag: none; user-select: none; }
+.momo-style-studio .turn-zone--dragging, .momo-style-studio .turn-zone--dragging * { cursor: grabbing !important; user-select: none; }
+.momo-style-studio .turn-zone--hover .podium-turn-ring { color: color-mix(in srgb, var(--foreground) 52%, transparent); }
+.momo-style-studio .turn-zone--hover .podium-track-outer { opacity: 0.85; }
+@media (prefers-reduced-motion: reduce) { .momo-style-studio .stage-3d-rig { transition: none; } }

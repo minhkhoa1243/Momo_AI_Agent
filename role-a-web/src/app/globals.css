@@ -5,6 +5,9 @@
 :root {
   color-scheme: light;
   --font-app: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  /* Logo ViseShoper (bản thiết kế): rêu + san hô trên nền sáng */
+  --brand-ink: #1f342c;
+  --brand-accent: #b4472f;
   --background: #f5f6f8;
   --foreground: #202530;
   --muted-foreground: #565f72;
@@ -12,8 +15,9 @@
   --grouped: #ebedf2;
   --hairline: #d6dae3;
   --input: #858da0;
-  --accent: #e4ebfa;
-  --primary: #2855b9;
+  /* Màu chính theo logo (rêu), thay xanh dương cũ */
+  --accent: #e3ece7;
+  --primary: #2f5245;
   --primary-foreground: #fff;
   --destructive: #ac2d3b;
   --success: #24714f;
@@ -37,8 +41,9 @@
   --chat-base-border: var(--hairline);
   --bubble-user-bg: var(--primary);
   --bubble-user-fg: var(--primary-foreground);
-  --badge-bg: var(--primary);
-  --badge-fg: var(--primary-foreground);
+  /* Số đếm dùng màu san hô của logo */
+  --badge-bg: var(--brand-accent);
+  --badge-fg: #fff;
   --frost: color-mix(in srgb, var(--card) 86%, transparent);
   --frost-blur: blur(18px) saturate(130%);
   --elevation: 0 8px 24px rgb(30 42 70 / 8%);
@@ -66,6 +71,9 @@
 
 .dark {
   color-scheme: dark;
+  /* Logo ViseShoper trên nền tối: kem + đào */
+  --brand-ink: #f3efe6;
+  --brand-accent: #e8a27f;
   --background: #171a21;
   --foreground: #f2f4f9;
   --muted-foreground: #b3bdd0;
@@ -73,9 +81,10 @@
   --grouped: #20242e;
   --hairline: #3d4657;
   --input: #7f8ba3;
-  --accent: #303e5e;
-  --primary: #adc6ff;
-  --primary-foreground: #142547;
+  --accent: #2a3d36;
+  --primary: #a8d0bf;
+  --primary-foreground: #10241c;
+  --badge-fg: #2a1209;
   --destructive: #ff9eaa;
   --success: #82dbad;
   --warning: #f5b77f;
@@ -251,12 +260,28 @@ body {
 }
 .momo-brand {
   justify-self: start;
-  font-size: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  font-size: 1.375rem;
   font-weight: 750;
-  letter-spacing: -.065em;
+  letter-spacing: -.04em;
   color: var(--foreground);
   text-decoration: none;
 }
+.momo-brand__mark { flex: none; width: 2rem; height: 2rem; }
+/* Chữ logo theo bản thiết kế: Space Grotesk SemiBold, "vise" rêu + "shoper" san hô */
+.momo-brand__text {
+  white-space: nowrap;
+  font-family: var(--font-brand-family, "Space Grotesk"), var(--font-app);
+  font-weight: 600;
+  letter-spacing: -.04em;
+  color: var(--brand-ink);
+}
+.momo-brand__accent { color: var(--brand-accent); }
+.brand-mark { display: block; }
 .momo-nav { justify-self: center; }
 .momo-nav .segmented { width: 100%; }
 .momo-nav .segmented__item { min-height: 2.5rem; padding-inline: clamp(.65rem, 1.6vw, 1.125rem); }
@@ -265,9 +290,12 @@ body {
 .momo-page { flex: 1; min-height: 0; overflow-y: auto; }
 :root:is([data-room="chat"], [data-room="studio"]) .momo-page { overflow: hidden; }
 
+/* Nút sáng/tối không có lớp momo-hide-sm: luôn hiện và bấm được trên mọi kích thước màn hình. */
+.momo-theme-toggle { flex: none; }
 @media (max-width: 56rem) { .momo-topbar__right .momo-hide-sm { display: none; } }
 @media (max-width: 34rem) {
-  .momo-topbar { grid-template-columns: 1fr auto; gap: var(--space-2); padding-block: var(--space-2); }
+  .momo-topbar { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); padding-block: var(--space-2); }
+  .momo-topbar__right { gap: var(--space-1); }
   .momo-nav { grid-area: 2 / 1 / 3 / -1; justify-self: stretch; }
   .momo-nav .segmented__item { flex: 1 1 auto; min-height: 2.75rem; padding: .25rem .35rem; }
 }
@@ -283,10 +311,16 @@ body {
 @container products (min-width: 35rem) { .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container products (min-width: 54rem) { .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .product-grid-frame { container: products / inline-size; }
-@media (max-width: 25rem) { .momo-topbar { --gutter: .75rem; } }
+@media (max-width: 25rem) {
+  .momo-topbar { --gutter: .75rem; }
+  .momo-brand { font-size: 1.125rem; gap: .375rem; }
+  .momo-brand__mark { width: 1.75rem; height: 1.75rem; }
+  .momo-account__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 @media (min-width: 64rem) { .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 .chat-workspace { position: relative; }
+.chat-assistant-avatar { flex: none; width: 2rem; height: 2rem; margin-top: .25rem; }
 .chat-workspace[data-chat-palette] {
   --card: var(--chat-card-bg);
   --card-foreground: var(--foreground);
@@ -367,7 +401,21 @@ body {
 }
 .wardrobe-grid { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
 .wardrobe-cart { padding: var(--space-4); }
-.wardrobe-cart__item { padding: var(--space-2); border-radius: calc(var(--radius-lg) - var(--space-2)); }
+.wardrobe-cart__item {
+  position: relative;
+  padding: var(--space-2);
+  border-radius: calc(var(--radius-lg) - var(--space-2));
+  cursor: pointer;
+  transition: background-color .16s var(--ease-out), box-shadow .16s var(--ease-out), transform .16s var(--ease-out);
+}
+/* Cả ô sản phẩm là vùng bấm: link tiêu đề phủ toàn bộ thẻ; nút xóa nằm trên lớp phủ. */
+.wardrobe-cart__link { color: inherit; text-decoration: none; }
+.wardrobe-cart__link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.wardrobe-cart__link:focus-visible { outline: none; }
+.wardrobe-cart__item:has(.wardrobe-cart__link:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.wardrobe-cart__item:hover { background-color: var(--accent); box-shadow: var(--lift); transform: translateY(-1px); }
+.wardrobe-cart__item:hover .wardrobe-cart__link { color: var(--primary); }
+.wardrobe-cart__delete { position: relative; z-index: 1; }
 .wardrobe-cart__thumb {
   flex: none;
   width: 3.25rem;

@@ -1,11 +1,4 @@
-import { Suspense } from "react";
-import { ChatApp } from "@/components/chat/chat-app";
-
-// Vỏ trang tĩnh; ChatApp đọc ?debug=1 bằng useSearchParams nên phải nằm trong <Suspense>.
+// Chat được render bởi <ChatHost /> trong layout để giữ nguyên hội thoại khi chuyển tab.
 export default function Home() {
-  return (
-    <Suspense>
-      <ChatApp />
-    </Suspense>
-  );
+  return null;
 }

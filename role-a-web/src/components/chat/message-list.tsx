@@ -4,6 +4,7 @@ import { AlertTriangle, BookmarkCheck, Check, ChevronDown, Copy, RefreshCw, Sear
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
+import { BrandMark } from "@/components/shell/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Chip, Skeleton } from "@/components/ui/misc";
 import type { ChatMessage } from "@/hooks/use-agent-chat";
@@ -195,9 +196,14 @@ function AssistantMessage({
     );
   }
 
+  const name = agentName || t("agentLabel");
+  const showAvatar = Boolean((m.content || clarify) && !error);
+
   return (
-    <div className="animate-surface-rise flex flex-col gap-2">
-      {(m.content || clarify) && !error && <span className="eyebrow-label">{agentName || t("agentLabel")}</span>}
+    <div className="chat-assistant-row animate-surface-rise flex items-start gap-2.5">
+      {/* Avatar nằm cạnh phần trả lời (không còn là tiêu đề phía trên tin nhắn). */}
+      {showAvatar && <BrandMark className="chat-assistant-avatar" title={name} />}
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
       {m.content && !clarify && !error && (
         <div className="surface max-w-[92%] self-start whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed">{m.content}</div>
       )}
@@ -257,6 +263,7 @@ function AssistantMessage({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

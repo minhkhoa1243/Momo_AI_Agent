@@ -1,5 +1,9 @@
 {
   "cart": {
+    "addToCart": "Thêm {name} vào giỏ hàng",
+    "inCart": "{name} đã có trong giỏ hàng — bấm để bỏ",
+    "noLink": "Món mẫu chưa có link mua nên chưa thể thêm vào giỏ",
+    "openProduct": "Mở trang sản phẩm {name}",
     "cart": "Giỏ đồ",
     "sets": "Các bộ đã lưu",
     "loading": "Đang tải giỏ đồ…",
@@ -17,6 +21,7 @@
     "rotateLeft": "Xoay bộ đồ sang trái",
     "rotateRight": "Xoay bộ đồ sang phải",
     "resetRotation": "Đặt lại góc xoay",
+    "turnRing": "Kéo vòng quanh bục để xoay bộ đồ, thả ra để tự quay về mặt trước",
     "addFrontPhoto": "Ảnh trước",
     "tryOnMannequin": "Thử đồ trên mannequin",
     "clearReference": "Bỏ ảnh tham chiếu",
@@ -32,7 +37,7 @@
     }
   },
   "app": {
-    "name": "MOMO",
+    "name": "ViseShoper",
     "tagline": "Trợ lý mua sắm thời trang đa sàn",
     "newChat": "Cuộc trò chuyện mới",
     "studio": "Studio outfit",
@@ -265,7 +270,7 @@
     "clearBudget": "Bỏ ngân sách",
     "relaxed": "Đã nới điều kiện để có kết quả: {list}",
     "flatlayPng": "Ảnh ghép",
-    "boardKicker": "MOMO Studio",
+    "boardKicker": "ViseShoper Studio",
     "boardTitle": "Bảng phối đồ",
     "viewBoard": "Phối đồ",
     "viewMannequin": "Hình nhân",
@@ -332,7 +337,7 @@
     "devButton": "Đăng nhập dev",
     "unavailable": "Đăng nhập chưa được cấu hình ở môi trường này.",
     "error": "Đăng nhập không thành công",
-    "eyebrow": "Thành viên MOMO style",
+    "eyebrow": "Thành viên ViseShoper",
     "heroTitle": "Bước vào phòng thử của bạn",
     "signUpTitle": "Tạo tài khoản",
     "passwordNew": "Mật khẩu (ít nhất 8 ký tự)",
@@ -380,6 +385,7 @@
     }
   },
   "styleStudio": {
+    "openSearch": "Mở tìm kiếm thay {label}",
     "backToChat": "Về trò chuyện",
     "navChat": "Trò chuyện",
     "navSaved": "Đã lưu",
@@ -388,6 +394,7 @@
     "assistant": "Trợ lý phối đồ",
     "openAssistant": "Mở trợ lý phối đồ",
     "collapse": "Thu gọn",
+    "dragAssistant": "Kéo để di chuyển cửa sổ trợ lý",
     "intro": "Nhập phong cách và ngân sách, ví dụ \"old money dưới 1 triệu\". Trợ lý sẽ tìm sản phẩm từ các cửa hàng theo phong cách và ngân sách của bạn.",
     "composing": "Đang tìm và phối sản phẩm từ các cửa hàng…",
     "noStyleReference": "Chưa tìm được bài tham khảo đủ sát phong cách này. Bạn có thể thử một từ khóa cụ thể hơn.",
@@ -407,7 +414,7 @@
     "compose": "Gợi ý hàng thật",
     "save": "Lưu outfit",
     "savedShort": "Đã lưu ✓",
-    "saved": "Đã lưu outfit — mở lại ở \"Đã lưu\" trên thanh trên cùng.",
+    "saved": "Đã lưu outfit — mở lại ở \"Giỏ hàng\" trên thanh trên cùng.",
     "loginToSave": "Đăng nhập để lưu outfit và mở lại trên mọi thiết bị.",
     "savedLogin": "để lưu outfit và mở lại trên mọi thiết bị.",
     "savedEmpty": "Chưa có outfit nào. Bấm \"Lưu outfit\" trong trợ lý.",
@@ -461,6 +468,7 @@
     "mannequinUnavailable": "Chưa mở được mannequin 3D. Bạn có thể quay lại chế độ 2D.",
     "clearBudget": "Bỏ ngân sách",
     "total": "Tổng: {total}",
+    "styledOutfit": "Outfit {style}",
     "stylingThemes": {
       "casual": { "label": "Thường ngày", "title": "Bộ đồ thường ngày" },
       "work": { "label": "Công sở", "title": "Bộ đồ công sở" },
@@ -486,10 +494,11 @@
   },
   "nav": {
     "personalize": "Cá nhân hóa",
-    "home": "MOMO style — về trò chuyện",
+    "brandLabel": "ViseShoper",
+    "home": "ViseShoper — về trò chuyện",
     "chat": "Trò chuyện",
     "studio": "Style studio",
-    "saved": "Đã lưu"
+    "saved": "Giỏ hàng"
   },
   "saved": {
     "eyebrow": "Tủ đồ của bạn",

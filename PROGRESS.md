@@ -26,11 +26,57 @@
 - 2026-12-02: Gemini Google Search Grounding trả HTTP 429 trên local. `serper_shopping` đã bật trên local với hai key. Đã xác nhận Shopee/Lazada có dữ liệu, nhưng một số lượt vẫn nhận ít ứng viên khi nguồn phản hồi chậm.
 - Bản cloud cần áp dụng `006_personalize_and_cart.sql` để lưu hồ sơ mới và giỏ đồ tài khoản qua Supabase.
 - 2026-12-01: key OpenAI trong `services/agent/.env` local trả `401 Unauthorized`. Bước parse đang tự rơi về parser luật (`LocalHeuristicProvider`).
-- 2026-12-02: `role-a-web` typecheck báo lỗi ở `MannequinStage.tsx` nếu chưa cài `three`. Chạy `npm install` trong `role-a-web/` là hết (package đã có trong `package.json`). Nếu `next dev` vẫn báo thiếu `@tailwindcss/postcss` sau khi cài, xoá cache `role-a-web/.next/dev` rồi chạy lại.
+- 2026-12-03: đã gỡ `MannequinStage.tsx` và gói `three`, lỗi typecheck do thiếu `three` không còn. Nếu `next dev` báo thiếu `@tailwindcss/postcss`, xoá cache `role-a-web/.next/dev` rồi chạy lại.
+- 2026-12-03: chạy `services/agent` trong shell local, settings không có key Serper nào (`serper_api_key*` rỗng) dù `.env` có dòng SERPER. `serper_shopping` và `tiki_live` trả 0 kết quả, nên Styling Assistant chỉ còn catalog placeholder (bị chặn đúng thiết kế) và trả 0 outfit. Cần kiểm tra lại `.env` trước khi thử E2E.
+- 2026-12-03: `uv run pytest` của agent có 26 fail và 2 error trên máy local (thiếu module `supabase`, cấu hình khóa Gemini). Bản HEAD sạch cũng fail tương tự (28 fail), không do thay đổi UI.
 
 ## Nhật ký
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Style Studio: kéo xoay trên toàn bộ bộ đồ
+- **Đã làm:** Vùng kéo xoay giờ là khung bao toàn bộ món đồ (`.garment-snap-tile`, rail phụ kiện) + hình elip vòng sàn, nới 40 px mỗi phía (thay vùng quanh vòng ở entry trước). Trên món đồ/nút: nhấn-thả tại chỗ vẫn là bấm; kéo ngang quá 8 px mới xoay và cú click sau đó bị nuốt; kéo dọc để trang cuộn. Ô nhập, ô tìm, danh sách gợi ý, nút xáo đồ không bao giờ xoay. Ảnh món đồ tắt kéo-thả ảnh của trình duyệt.
+- **File:** `role-a-web/src/components/style-studio/outfit-ui/PodiumTurnRing.tsx`, `role-a-web/src/components/style-studio/style-studio.css`.
+- **Test:** `tsc --noEmit` sạch; ESLint 0 lỗi; Vitest 117 passed. Thử trên `next dev` cổng 3100: kéo ngang trên áo → xoay, không mở ô tìm; bấm áo → mở ô tìm; kéo dọc trên quần → không xoay; kéo ở lề trên áo và lề trái áo → xoay; kéo ở chỗ xa bộ đồ → không xoay; kéo trong ô nhập/dòng gợi ý → không xoay, ô tìm vẫn mở.
+- **Còn dở / tiếp theo:** Chưa commit. Chưa thử trên màn hình cảm ứng thật (chỉ thử chuột).
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Style Studio: vùng kéo xoay bộ đồ rộng hơn
+- **Đã làm:** Bỏ dải kéo mỏng (~16 px) trên nửa trước của vòng sàn. Kéo giờ bắt ở `.look-stage` trong vùng rộng quanh vòng (khung vòng + 48 px hai bên, 36 px trên, 16 px dưới), chỉ khi điểm nhấn không nằm trên phần tử tương tác (nút, link, ô nhập, `.garment-center`, ô tìm, đường chèn món, rail phụ kiện, nút xáo đồ). Rê chuột vào vùng: con trỏ bàn tay và vòng đậm lên.
+- **File:** `role-a-web/src/components/style-studio/outfit-ui/PodiumTurnRing.tsx`, `role-a-web/src/components/style-studio/style-studio.css`.
+- **Test:** `tsc --noEmit` sạch; ESLint file sửa 0 lỗi; Vitest 117 passed. Thử trên `next dev` cổng 3100: kéo ở khoảng trống trái đôi giày → xoay tới 50°; bấm giày → mở ô tìm, không xoay; bấm mũi tên đổi giày và chọn gợi ý trong ô tìm (cả hai nằm trong vùng kéo) → đổi giày, không xoay.
+- **Còn dở / tiếp theo:** Chưa commit. Thấy sẵn (không do thay đổi này): mũi tên trái của giày bị nút `garment-toggle` che gần hết, chỉ bấm được ở mép.
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Styling Assistant: style tự do không còn ra 0 món
+- **Đã làm:** Nguyên nhân "streetwear" rơi về 0: bộ lọc giới tính trong `StylingScope.accepts` bắt nhầm "nam **nữ**" (unisex) và "xanh **đậm**", query gộp kiểu "quần cargo quần jeans baggy" làm ranking chặn "Quần túi hộp", "Nike Dunk", còn regex style quá hẹp. Thêm `style_blueprints.py` (preset streetwear, old money, minimalist, y2k, vintage, korean, smart casual, denim, all black, đi cà phê; prompt lạ đi LLM planner, lỗi thì heuristic thời tiết/biển). Mỗi slot fallback 3 tầng riêng. Giới tính chuyển sang blocklist và giữ đồ unisex. Style chấm điểm mềm. Hoodie/bomber (outerwear) được nhận vào slot áo. Response có `assistant_style_label` làm tiêu đề Studio.
+- **File:** `services/agent/app/outfit/{style_blueprints,styling_scope,compose,schemas}.py`, `services/agent/app/outfit/adapters/product_search.py`, `services/agent/tests/outfit/test_styling_assistant.py`, `contracts/openapi.yaml`, `role-a-web/src/{components/style-studio/style-studio-view.tsx,lib/style-studio/layers.ts,lib/contracts/outfit.ts,messages/*.json}`, `role-a-web/tests/studio.test.ts`.
+- **Test:** `pytest tests/outfit/test_styling_assistant.py`: 31 đạt (8 cũ + 23 mới). Toàn bộ pytest: 283 đạt, 26 fail, 2 error, cùng lỗi môi trường như blocker cũ (thiếu `google`, `supabase`). Ruff check đạt. `tsc --noEmit` sạch. Vitest 117 đạt. ESLint sạch trên file đã sửa.
+- **Còn dở / tiếp theo:** Chưa chạy E2E với chợ thật: trong shell này settings không nạp được key Serper, catalog SQLite local toàn hàng placeholder. Cần thử 5 case trên app có key: Men streetwear, Men old money, Women y2k/minimalist, Men "đi Đà Lạt", Men Sport dưới 1 triệu. Chưa commit.
+- **Ghi chú:** Không thêm "áo khoác bomber" vào query slot áo vì bộ phân loại xếp nó vào outerwear. Nay outerwear dạng hoodie/bomber/len được nhận vào slot áo. Sport, công sở, hẹn hò, tiệc và old money vẫn giữ điều kiện cứng về loại đồ. Ngân sách vẫn tính trên tổng outfit.
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Style Studio: phóng to món đang chọn, khôi phục xoay bộ đồ
+- **Đã làm:** Món đang mở không còn viền khung (bỏ `box-shadow` của `.garment-toggle`), thay bằng phóng to món đồ 1.15 lần. Khôi phục xoay bộ đồ ±50° (ảnh 2D chỉ có mặt trước): vòng sàn quanh chân bộ đồ (`PodiumTurnRing` lấy lại từ HEAD; chỉ nửa trước của vòng nhận kéo nên không chặn bấm món đồ, thả ra tự quay về) và 3 nút icon ở thanh dưới (xoay trái, đặt lại, xoay phải), bỏ nhãn "360° OUTFIT". Thêm chuỗi `cart.turnRing` và `styleStudio.openSearch` (chuỗi sau vốn thiếu, gây lỗi IntlError trên console).
+- **File:** `role-a-web/src/components/style-studio/outfit-ui/{OutfitStage,StudioDock,PodiumTurnRing}.tsx`, `role-a-web/src/components/style-studio/{style-studio,studio-workspace}.css`, `role-a-web/src/messages/{vi,en}.json`.
+- **Test:** `tsc --noEmit` sạch; ESLint 3 file sửa 0 lỗi 0 cảnh báo; Vitest 116 passed. Thử trên `next dev` cổng 3100: bấm quần → phóng to 1.15, không viền, ô tìm mở; nút xoay phải 2 lần → 50° rồi nút bị khoá; kéo vòng → xoay, thả ra tự quay về (khung xem trước chạy rAF chậm nên chỉ thấy 49° → 31° rồi dừng đo).
+- **Còn dở / tiếp theo:** Chưa commit. Khi kéo quá ±50° bộ đồ đứng yên ở 50° một lúc rồi mới quay về.
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Theme màu logo cho web + hướng dẫn sử dụng
+- **Đã làm:** Đổi màu xanh dương cũ của web sang màu logo: `--primary` rêu `#2f5245` (tối `#a8d0bf`), `--accent` nhạt theo rêu, số đếm dùng san hô `--brand-accent`. Theme chat "Mặc định" sang rêu, theme `momo` hiện tên ViseShoper với gradient rêu → san hô, màu tuỳ chỉnh mặc định sang rêu. Theme "Đại dương" giữ nguyên. Hướng dẫn sử dụng: logo móc treo đan, chữ "viseshoper" Space Grotesk (nhúng base64), bảng màu rêu/san hô/kem, in lại PDF bằng Chromium headless.
+- **File:** `role-a-web/src/app/globals.css`, `role-a-web/src/lib/theme.ts`, `role-a-web/src/components/chat/theme-picker.tsx`, `document/03-Hướng dẫn sử dụng ViseShoper.{html,pdf}`.
+- **Test:** `tsc --noEmit` sạch; ESLint file sửa 0 lỗi; Vitest 116 passed (gồm kiểm tương phản PRESETS). Xem trên `next dev` cổng 3100: nút gửi, bong bóng chat, tab đang chọn sang rêu, số đếm Cart san hô ở nền sáng và đào ở nền tối. PDF mở lại kiểm: 1 trang A4, logo và font đúng.
+- **Còn dở / tiếp theo:** Chưa commit. Màu nền/chữ xám ánh xanh (`--background`, `--foreground`…) giữ nguyên theo yêu cầu "chỉ đổi phần xanh dương".
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Logo web theo bản thiết kế "Móc treo đan"
+- **Đã làm:** Thay logo túi chữ V bằng logo đã thiết kế (móc treo đan, chữ v và s ẩn trong nét) ở thanh trên cùng, avatar trợ lý chat và Studio. Chữ logo đổi sang "viseshoper" font Space Grotesk SemiBold (next/font, có subset tiếng Việt), "vise" rêu + "shoper" san hô; nền tối đổi kem + đào qua `--brand-ink` / `--brand-accent`. `icon.svg` đổi sang app icon nền rêu.
+- **File:** `role-a-web/src/components/shell/brand-mark.tsx`, `role-a-web/src/app/{layout.tsx,globals.css,icon.svg}`.
+- **Test:** `tsc --noEmit` sạch; ESLint 2 file sửa 0 lỗi; Vitest 116 passed. Xem trên `next dev` cổng 3100: font Space Grotesk đã tải, màu đúng ở sáng/tối, bản 375 px không vỡ.
+- **Còn dở / tiếp theo:** Chưa commit. Server ở cổng 3000 là bản build standalone cũ, cần build lại mới thấy logo mới.
+
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Sửa UI/UX: ViseShoper, Studio gọn, Cart
+- **Đã làm:** Đổi brand hiển thị thành ViseShoper, có logo và favicon mới, đổi cả lời chào và prompt của agent. Nút sáng/tối hiện trên mọi màn hình. ChatApp sống ở layout (`ChatHost`) nên chuyển tab không mất hội thoại. Studio bỏ Mannequin, 360°/3D và ảnh tham chiếu. Bấm vào món để bật/tắt ô tìm, không mở bằng hover nữa. Mỗi món có nút giỏ hàng dạng icon. Trợ lý phối đồ thành cửa sổ nổi kéo thả, avatar nằm cạnh phần trả lời. Tab Saved đổi thành Cart, bấm được cả thẻ sản phẩm.
+- **File:** `role-a-web/src/{app,components,lib,messages}/`, `role-a-web/tests/studio-cart.test.ts`, `services/agent/app/{pipeline/intent_parser.py,pipeline/agent_runtime.py,harness/store.py}`, `README.md`, `docs-word/08 - Script slide chung kết.md`, `document/03-Hướng dẫn sử dụng ViseShoper.{html,pdf}`.
+- **Test:** `tsc --noEmit` sạch. ESLint báo 0 lỗi và 2 cảnh báo `<img>` có từ trước. Vitest 116 đạt. `next build --webpack` đạt. Playwright với agent mock trên build kiểm được: theme ở 375 px, hover không mở, click bật/tắt ô tìm, kéo cửa sổ bị kẹp trong viewport, quay lại Chat còn đúng `/c/<id>`, bấm vùng trống thẻ Cart mở link còn nút xoá thì không. Ruff đạt. Pytest có lỗi môi trường, xem blocker.
+- **Còn dở / tiếp theo:** Chưa commit. Backend vẫn còn endpoint tạo ảnh/3D (`studio_generation.py`), UI không gọi nữa. Việc "Studio 3D local" của Codex coi như không còn UI dùng.
+- **Ghi chú:** Giữ URL `/saved` và khoá localStorage `momo*` để không mất dữ liệu. README, slide và hướng dẫn viết bằng tiếng Anh. Slide chỉ có nội dung trên slide, không có lời thoại. Bản hướng dẫn MOMO cũ đã gỡ.
 
 ### 2026-12-03 · Codex · Sửa vòng lặp tách nền và preview Studio
 - **Đã làm** Giữ nguyên mã sản phẩm và ảnh nguồn khi tách nền thất bại. Áp dụng kết quả theo ảnh nguồn và bỏ qua các lần không làm đổi ảnh hoặc cách hiển thị.

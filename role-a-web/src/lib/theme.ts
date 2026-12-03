@@ -23,8 +23,8 @@ export interface ThemePreset {
 }
 
 export const PRESETS: ThemePreset[] = [
-  { id: "default", name: { vi: "Mặc định", en: "Default" }, from: "#2855b9", to: "#2855b9", wallpaper: "transparent", emoji: "👍" },
-  { id: "momo", name: { vi: "MOMO", en: "MOMO" }, from: "#2855b9", to: "#2855b9", wallpaper: "transparent", emoji: "🌿" },
+  { id: "default", name: { vi: "Mặc định", en: "Default" }, from: "#2f5245", to: "#2f5245", wallpaper: "transparent", emoji: "👍" },
+  { id: "momo", name: { vi: "ViseShoper", en: "ViseShoper" }, from: "#2f5245", to: "#b4472f", wallpaper: "transparent", emoji: "🌿" },
   { id: "plum", name: { vi: "Mận", en: "Plum" }, from: "#70164d", to: "#b6460e", wallpaper: "linear-gradient(180deg,#fbf4f8,#fdf3ee)", emoji: "🍷" },
   { id: "rose", name: { vi: "Hồng", en: "Rose" }, from: "#f43f5e", to: "#ec4899", wallpaper: "linear-gradient(180deg,#fff1f2,#fdf2f8)", emoji: "💖" },
   { id: "ocean", name: { vi: "Đại dương", en: "Ocean" }, from: "#0369a1", to: "#1d4ed8", wallpaper: "linear-gradient(180deg,#f0f9ff,#eff6ff)", emoji: "🌊" },

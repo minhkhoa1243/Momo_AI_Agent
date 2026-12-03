@@ -82,6 +82,22 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     expect(scopedStudioSuggestions([{ ...combo, outfit_total: 1 }], "sport")).toEqual([]);
   });
 
+  it("places a unisex streetwear outfit (hoodie returned as a top) and carries the style label", () => {
+    const combo: Combo = {
+      id: "street", total_price: 1_388_000, outfit_total: 1_388_000, within_budget: true, reason: "Street",
+      score: { color: 1, formality: 1, occasion: 1, total: 1 },
+      items: [
+        { slot: "tops", locked: false, product: { id: "h", source: "shopee", title: "Áo hoodie nỉ bông unisex nam nữ", category: "tops", price: 239000, images: ["https://shop.example/h.jpg"] } },
+        { slot: "bottoms", locked: false, product: { id: "b", source: "shopee", title: "Quần túi hộp kaki form rộng", category: "bottoms", price: 259000, images: ["https://shop.example/b.jpg"] } },
+        { slot: "shoes", locked: false, product: { id: "s", source: "shopee", title: "Giày Nike Dunk Low Panda", category: "shoes", price: 890000, images: ["https://shop.example/s.jpg"] } },
+      ],
+    };
+    const [option] = scopedStudioSuggestions([combo], "streetwear", "Y2K");
+    expect(option.stylingLabel).toBe("Y2K");
+    expect(option.slots.map((slot) => slot.slotId).sort()).toEqual(["bottom", "shoes", "top"]);
+    expect(scopedStudioSuggestions([combo], "streetwear")[0].stylingLabel).toBeUndefined();
+  });
+
   it("keeps distinct outfits, filters unusable images and preserves locked pieces", () => {
     const base = buildDemoSlots(0);
     const combo = (id: string, shoe: string, img: string): Combo => ({

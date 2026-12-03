@@ -21,30 +21,28 @@ export type ProductMetadata = {
 export type ProductInfoPortContext = {
   item: OutfitItemData;
   slot?: OutfitSlot;
+  /** true khi món đang mở bộ tìm kiếm (đã bấm vào món). */
   isHovered: boolean;
   viewSide: "front" | "back";
   onClose?: () => void;
 };
 
 /**
- * Extension Port 1 — Product Info & Pricing Port (NOT built by default).
+ * Extension Port 1 — Product Info Port.
+ * `renderQuickActions` vẽ các nút nhỏ gọn luôn hiện ở góc mỗi món (ví dụ nút thêm vào giỏ hàng).
  */
 export type ProductInfoPort = {
-  renderHoverBadge?: (ctx: ProductInfoPortContext) => ReactNode;
-  renderDetailPanel?: (ctx: ProductInfoPortContext) => ReactNode;
+  renderQuickActions?: (ctx: ProductInfoPortContext) => ReactNode;
 };
 
 export type ChatBotTabPortContext = {
   eyebrow: string;
   title: string;
   slots: OutfitSlot[];
-  stageMode: "2d" | "3d";
-  activeProduct: OutfitItemData | null;
   selectSlotItem: (slotId: string, item: OutfitItemData) => void;
   rotateSlot: (slotId: string, direction: -1 | 1) => void;
   removeSlot: (slotId: string) => void;
   scrambleOutfit: (direction: -1 | 1) => void;
-  tryOnMannequin: () => void;
 };
 
 /**
@@ -54,41 +52,7 @@ export type ChatBotTabPort = {
   renderTab?: (ctx: ChatBotTabPortContext) => ReactNode;
 };
 
-export type Splat3DGarmentInput = {
-  category: "tops" | "bottoms" | "one-pieces";
-  imageDataOrUrl: string;
-};
-
-export type Splat3DRequest = {
-  imageDataOrUrl: string;
-  side: "front" | "back";
-  label: string;
-  /** Optional full-body avatar/user photo for FASHN VTON v1.5 virtual try-on. */
-  avatarImageDataOrUrl?: string;
-  /** Optional flat garment cutouts to dress onto the avatar via FASHN VTON v1.5. */
-  garments?: Splat3DGarmentInput[];
-};
-
-export type Splat3DResult = {
-  plyUrl: string;
-  format?: "spz" | "ply";
-  side: "front" | "back";
-  source: "prebaked" | "triposplat-spz" | "native-mps" | "browser-sharp" | "offline-cache";
-};
-
-/**
- * Extension Port 3 — Commercial 360° Gaussian Splat Provider Port.
- * Pipeline: FASHN VTON v1.5 (Apache 2.0) -> TripoSplat (MIT) -> Niantic SPZ (MIT)
- * + IndexedDB offline caching.
- */
-export type Splat3DProviderPort = {
-  name: string;
-  supportsDualSide?: boolean;
-  generateSplat: (request: Splat3DRequest) => Promise<Splat3DResult>;
-};
-
 export type OutfitStagePorts = {
   chatBot?: ChatBotTabPort;
   productInfo?: ProductInfoPort;
-  splat3D?: Splat3DProviderPort;
 };

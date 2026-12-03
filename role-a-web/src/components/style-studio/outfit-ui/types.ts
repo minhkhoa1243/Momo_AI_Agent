@@ -8,7 +8,7 @@ export type OutfitItemData = {
   brand: string;
   image: string;
   originalImage?: string;
-  /** Optional back-view transparent PNG cutout for rear outfit inspection. */
+  /** Optional back-view transparent PNG cutout (kept in saved outfits). */
   backImage?: string;
   /** Optional icon hint provided by the AI agent or catalog. */
   iconHint?: "hat" | "eyewear" | "necklace" | "bag" | "garment";
@@ -16,10 +16,6 @@ export type OutfitItemData = {
   renderAsPair?: boolean;
   /** Optional CSS filter (e.g., color wash variant on a transparent cutout PNG). */
   imageFilter?: string;
-  /** Pre-generated Apple SHARP front `.ply` Gaussian Splat URL for instant 3D rotation. */
-  sharpSplatUrl?: string;
-  /** Pre-generated Apple SHARP back `.ply` Gaussian Splat URL for dual-side 360° rotation. */
-  backSplatUrl?: string;
   /** Optional commercial metadata consumed strictly via ProductInfoPort (not rendered by core UI). */
   productMeta?: ProductMetadata;
 };
@@ -52,11 +48,6 @@ export type OutfitStageProps = {
   /** Optional async Database RAG + Live AI Agent search hook for unseen brands/items or pasted URLs. */
   onRemoteSearch?: (query: string, slotOrZone: string) => Promise<OutfitItemData[]>;
   shufflePulse?: boolean;
-  mannequinGender?: "male" | "female";
-  /** Optional local ml-sharp-web dev URL fallback (default: http://localhost:5173) */
-  sharpLocalUrl?: string;
-  /** Optional native Apple Silicon MPS SHARP API URL (default: http://localhost:8765) */
-  sharpNativeApiUrl?: string;
-  /** Extension ports for ChatBot Tab, Product Info/Pricing, and custom 3D Splat providers. */
+  /** Extension ports for ChatBot Tab and Product Info (quick actions such as add-to-cart). */
   ports?: OutfitStagePorts;
 };

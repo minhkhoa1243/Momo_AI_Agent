@@ -3,8 +3,9 @@
  * Ứng dụng chat 2 vùng: lịch sử trái · chat giữa (có kết quả). Thanh outfit mẫu bên phải đã bỏ để khung chat rộng, gọn.
  * Trên điện thoại (390px): lịch sử là ngăn kéo, kết quả là danh sách gọn + trang "Xem tất cả".
  *
- * Dùng chung cho "/" và "/c/[id]". Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
- * history.replaceState (không điều hướng) để không cắt stream; ref `knownId` chặn việc nạp lại.
+ * Dùng chung cho "/" và "/c/[id]", được ChatHost giữ sống ở layout: sang Style Studio rồi quay lại vẫn còn
+ * nguyên hội thoại (kể cả câu trả lời đang stream). Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
+ * history.replaceState (không điều hướng) để không cắt stream; ref `knownKey` chặn việc nạp lại.
  */
 import { ArrowRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -32,6 +33,7 @@ import { guestStore, useGuestConversations } from "@/lib/guest-store";
 import type { HistoryItem } from "@/lib/history";
 import { useLocaleSetting } from "@/lib/i18n";
 import type { Conversation, MessagePart, Profile, SavedOutfit, StoredMessage } from "@/lib/store/types";
+import { chatPathFor, setLastChatPath } from "@/lib/chat-route";
 import { SEARCH_CTX_KEY, STUDIO_SEED_KEY } from "@/lib/session-keys";
 import { newId } from "@/lib/utils";
 import { parseChatPalette, persistChatPalette, readChatPalette, subscribeChatPalette, themeVars, type ThemeSetting } from "@/lib/theme";
@@ -42,7 +44,8 @@ import { ThemePicker } from "./theme-picker";
 type ProductsPart = Extract<MessagePart, { type: "products" }>;
 type ActionPart = Extract<MessagePart, { type: "action" }>;
 
-export function ChatApp() {
+/** `active` = đang ở room chat. Khi ẩn (đang ở tab khác) ChatApp vẫn giữ state nhưng không phản ứng theo URL. */
+export function ChatApp({ active = true }: { active?: boolean }) {
   const { failed: cartFailed } = useCart();
   const tc = useTranslations("cart");
   const t = useTranslations("chat");
@@ -67,7 +70,9 @@ export function ChatApp() {
   const [searchFreq, setSearchFreq] = useState<SearchFrequencyMap>({});
   const [visitSeed, setVisitSeed] = useState<number>(0);
   const guestItems = useGuestConversations();
-  const knownId = useRef<string | null>(null);
+  // Khóa "<viewer>|<conversation id>" đã nạp. Kèm loại viewer để đăng nhập/đăng xuất thì nạp lại cho đúng chủ.
+  const knownKey = useRef<string | null>(null);
+  const viewerTag = isUser ? "user" : "guest";
 
   // Tăng version → effect bên dưới tải lại danh sách (không gọi setState thẳng trong effect)
   const [historyVersion, setHistoryVersion] = useState(0);
@@ -90,11 +95,11 @@ export function ChatApp() {
 
   const onConversationCreated = useCallback(
     (id: string) => {
-      knownId.current = id;
-      window.history.replaceState(null, "", `/c/${id}`);
+      knownKey.current = `${viewerTag}|${id}`;
+      window.history.replaceState(null, "", chatPathFor(id));
       refreshHistory();
     },
-    [refreshHistory],
+    [refreshHistory, viewerTag],
   );
 
   const executeWebAction = useCallback(
@@ -264,6 +269,29 @@ export function ChatApp() {
     }
     viewport.scrollTop = viewport.scrollHeight;
   }, [firstMessage, latestResultId, latestMessage?.id, latestMessage?.pending, latestMessage?.parts.length, chat.phase]);
+
+  // Quay lại tab Chat: giữ đúng chỗ đang đọc. Nếu câu trả lời đã đổi lúc đang ở tab khác thì đưa tới phần mới.
+  const scrollMemory = useRef({ top: 0, signature: "" });
+  const latestSignature = `${latestMessage?.id ?? ""}|${latestMessage?.pending ? 1 : 0}|${latestMessage?.parts.length ?? 0}`;
+  const wasActive = useRef(active);
+  useLayoutEffect(() => {
+    const viewport = messagesViewport.current;
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    if (!active) {
+      scrollMemory.current.signature = latestSignature;
+      return;
+    }
+    if (!resumed || !viewport) return;
+    if (scrollMemory.current.signature === latestSignature || !followReply.current) {
+      viewport.scrollTop = scrollMemory.current.top;
+      return;
+    }
+    const queries = viewport.querySelectorAll<HTMLElement>("[data-chat-query]");
+    const currentQuery = queries[queries.length - 1];
+    if (latestResultId && currentQuery) currentQuery.scrollIntoView({ block: "start" });
+    else viewport.scrollTop = viewport.scrollHeight;
+  }, [active, latestSignature, latestResultId]);
   const health = useAgentHealth();
   const { load } = chat;
 
@@ -298,10 +326,16 @@ export function ChatApp() {
     };
   }, [refreshHistory, refreshSaved]);
 
-  // Nạp hội thoại theo URL (chờ biết là user hay khách)
+  // Tab Chat / logo trên topbar trỏ về đúng hội thoại đang mở.
   useEffect(() => {
-    if (!info || routeId === knownId.current) return;
-    knownId.current = routeId;
+    setLastChatPath(chatPathFor(chat.conversationId));
+  }, [chat.conversationId]);
+
+  // Nạp hội thoại theo URL (chờ biết là user hay khách). Khi đang ở tab khác thì không đụng tới hội thoại.
+  useEffect(() => {
+    const key = `${viewerTag}|${routeId ?? ""}`;
+    if (!info || !active || key === knownKey.current) return;
+    knownKey.current = key;
     let alive = true;
     const apply = (id: string | null, data?: { messages: StoredMessage[]; lastIntent: Conversation["lastIntent"]; theme: ThemeSetting | null }) => {
       load(id, data);
@@ -324,7 +358,7 @@ export function ChatApp() {
     return () => {
       alive = false;
     };
-  }, [info, routeId, isUser, load, router]);
+  }, [info, active, viewerTag, routeId, isUser, load, router]);
 
   const historyItems: HistoryItem[] = useMemo(
     () => (isUser ? serverItems : guestItems).map((c) => ({ id: c.id, title: c.title, pinned: c.pinned, updatedAt: c.updatedAt })),
@@ -353,7 +387,7 @@ export function ChatApp() {
   }
 
   function newChat() {
-    knownId.current = null;
+    knownKey.current = `${viewerTag}|`;
     load(null);
     setChatTheme(null);
     setSidebarOpen(false);
@@ -495,6 +529,8 @@ export function ChatApp() {
         <main ref={messagesViewport} className="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
           onScroll={(event) => {
             const viewport = event.currentTarget;
+            if (!active || viewport.clientHeight === 0) return;
+            scrollMemory.current.top = viewport.scrollTop;
             followReply.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 64;
           }}>
           {chat.messages.length === 0 ? (

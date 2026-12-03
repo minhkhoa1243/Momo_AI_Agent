@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any
 
 from ..schemas import CandidateProduct, CandidateQuery, Category, Gender
+from ..style_blueprints import lookup_blueprint
 from ..styling_scope import StylingScope
+
+log = logging.getLogger(__name__)
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "products_sample.json"
 
@@ -185,9 +189,13 @@ class BPipelineProductSearch:
 
         intent = self._to_b_request(q)
         scope = (
-            StylingScope(q.styling_theme, q.occasion or "casual", q.gender, q.price_max, q.allow_utility)
+            StylingScope(
+                q.styling_theme, q.occasion or "casual", q.gender, q.price_max, q.allow_utility,
+                lookup_blueprint(q.styling_style),
+            )
             if q.styling_theme else None
         )
+        slot = q.styling_slot or q.category
         threshold = 0.25 if (q.keyword and q.fast_mode) else (0.35 if q.keyword else 0.20)
 
         raw_products: list[Any] = []
@@ -216,7 +224,25 @@ class BPipelineProductSearch:
             )
             raw_products = search_res.products
 
-        ranked_cards = self._ranking_engine.rank(raw_products, intent, relevance_threshold=threshold)
+        diagnostics: dict[str, object] = {}
+        ranked_cards = self._ranking_engine.rank(
+            raw_products, intent, relevance_threshold=threshold, **({"diagnostics": diagnostics} if scope else {}),
+        )
+        relaxed_added = 0
+        if scope and len(ranked_cards) < q.limit:
+            # Styling: sellers title by garment, not by aesthetic. Keep category-relevant results the strict
+            # keyword gate dropped (e.g. "Quần túi hộp" for "quần cargo"); StylingScope still enforces every
+            # hard guard and compose ranks style cues first.
+            relaxed_intent = intent.model_copy(
+                update={"keywords_vi": [], "raw_query": _CATEGORY_KEYWORDS_VI.get(q.category, q.category)}
+            )
+            seen = {card.id for card in ranked_cards}
+            extra = [
+                card for card in self._ranking_engine.rank(raw_products, relaxed_intent, relevance_threshold=0.20)
+                if card.id not in seen
+            ]
+            relaxed_added = len(extra)
+            ranked_cards = [*ranked_cards, *extra]
         if not ranked_cards and q.fast_mode and q.keyword:
             # If the specific archetype keyword had no exact match in cache, fall back to general category pool
             relaxed_intent = intent.model_copy(update={"keywords_vi": [], "raw_query": _CATEGORY_KEYWORDS_VI.get(q.category, q.category)})
@@ -230,16 +256,23 @@ class BPipelineProductSearch:
             cand = self._from_b_card(card)
             if cand.category != q.category:
                 continue
-            if scope and not scope.accepts(cand, q.category):
+            if scope and not scope.accepts(cand, slot):
                 continue
             if q.require_studio_ready and cand.attributes.get("studio_ready") is False:
                 continue
-            if q.gender and q.gender != "unisex" and cand.gender not in (q.gender, "unisex", None):
+            # The styling scope applies a blocklist that keeps unisex titles; plain search keeps metadata gating.
+            if not scope and q.gender and q.gender != "unisex" and cand.gender not in (q.gender, "unisex", None):
                 continue
             if q.price_max is not None and cand.price > q.price_max:
                 continue
             candidates.append(cand)
 
+        if scope:
+            log.info(
+                "styling search slot=%s category=%s query=%r upstream=%d ranked=%d relaxed_added=%d accepted=%d dropped=%s",
+                slot, q.category, q.keyword, len(raw_products), len(ranked_cards) - relaxed_added, relaxed_added,
+                len(candidates), diagnostics.get("dropped"),
+            )
         if q.style or q.require_studio_ready:
             candidates.sort(
                 key=lambda p: (

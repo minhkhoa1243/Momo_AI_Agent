@@ -108,6 +108,8 @@ export interface ComposeResponse {
   reference_status?: "used" | "unavailable" | null;
   style_summary?: string | null;
   assistant_style?: StylingTheme;
+  /** Display header for styles beyond the base themes, e.g. "Y2K" or a free-text prompt. */
+  assistant_style_label?: string | null;
   assistant_budget?: number;
   assistant_gender?: Gender;
 }

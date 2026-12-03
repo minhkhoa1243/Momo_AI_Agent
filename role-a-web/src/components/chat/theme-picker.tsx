@@ -39,11 +39,11 @@ export function ThemePicker({ value, onChange }: { value: ThemeSetting | null; o
               <input
                 type="color"
                 aria-label={t("custom")}
-                value={current.bubble ?? "#2563eb"}
+                value={current.bubble ?? "#2f5245"}
                 onChange={(e) => onChange({ ...current, preset: "custom", bubble: e.target.value })}
                 className="absolute inset-0 size-full cursor-pointer opacity-0"
               />
-              <span className="block size-full rounded-full" style={{ background: current.bubble ?? "#2563eb" }} />
+              <span className="block size-full rounded-full" style={{ background: current.bubble ?? "#2f5245" }} />
             </label>
           </div>
           <label className="mt-3 block text-xs text-muted-foreground">

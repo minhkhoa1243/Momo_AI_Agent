@@ -195,6 +195,7 @@ export interface StudioSuggestion {
   combo: Combo;
   slots: OutfitSlot[];
   stylingTheme?: StylingTheme;
+  stylingLabel?: string;
 }
 
 export function studioSuggestions(
@@ -246,7 +247,7 @@ export function studioSuggestions(
   return options;
 }
 
-export function scopedStudioSuggestions(combos: Combo[], theme: StylingTheme): StudioSuggestion[] {
+export function scopedStudioSuggestions(combos: Combo[], theme: StylingTheme, label?: string | null): StudioSuggestion[] {
   const results: StudioSuggestion[] = [];
   for (const combo of combos) {
     const slots = combo.items.flatMap(({ slot, product }) =>
@@ -258,7 +259,7 @@ export function scopedStudioSuggestions(combos: Combo[], theme: StylingTheme): S
     const ids = new Set(slots.map(({ slotId }) => slotId));
     if (ids.size !== combo.items.length || !["top", "bottom", "shoes"].every((id) => ids.has(id))) continue;
     if (combo.outfit_total !== undefined && outfitTotal(slots) !== combo.outfit_total) continue;
-    results.push({ combo, slots, stylingTheme: theme });
+    results.push({ combo, slots, stylingTheme: theme, ...(label ? { stylingLabel: label } : {}) });
   }
   return results;
 }
@@ -385,6 +386,32 @@ export function slotToComboItem(slot: OutfitSlot): ComboItem {
       images: image ? [image] : [],
       attributes: { ...(it.productMeta?.extra?.scope as Record<string, unknown> | undefined), style_studio: attrs },
     },
+  };
+}
+
+/**
+ * Món trên khung phối → sản phẩm cho giỏ hàng (nút giỏ hàng nhỏ ở góc mỗi món trong Studio).
+ * Món mẫu của studio chưa có link mua thì trả null: giỏ hàng cần link sản phẩm thật.
+ */
+export function slotToCartProduct(slot: OutfitSlot): ProductCard | null {
+  const meta = slot.item.productMeta;
+  const url = meta?.buyUrl;
+  if (!url || !/^https?:\/\//i.test(url) || url.length > 2048 || meta?.extra?.source === "demo") return null;
+  const product = slotToComboItem(slot).product;
+  if (!product) return null;
+  const images = [...new Set([slot.item.originalImage, slot.item.image]
+    .filter((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u) && u.length <= 2048))].slice(0, 5);
+  return {
+    id: product.id,
+    source: product.source,
+    title: product.title,
+    brand: product.brand ?? null,
+    category: product.category ?? null,
+    slot: product.slot ?? null,
+    price: Math.max(0, Math.round(product.price)),
+    currency: meta?.currency || "VND",
+    url,
+    images,
   };
 }
 

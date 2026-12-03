@@ -3,11 +3,7 @@ export { GarmentBackdropSlot } from "./GarmentBackdropSlot";
 export { SearchLine } from "./SearchLine";
 export { InsertGapLine } from "./InsertGapLine";
 export { EdgeShuffleControls } from "./EdgeShuffleControls";
-export { BaseTurntable } from "./BaseTurntable";
-export { PodiumTurnRing } from "./PodiumTurnRing";
-export { NativeSplatStage } from "./NativeSplatStage";
-export { SharpFullViewModal } from "./SharpFullViewModal";
-export { composeFullOutfitDataUrl } from "./outfitCompositor";
+export { StudioDock } from "./StudioDock";
 export type { OutfitItemData, OutfitSlot, OutfitStageProps, TileTier } from "./types";
 export type {
   ChatBotTabPort,
@@ -15,8 +11,5 @@ export type {
   OutfitStagePorts,
   ProductInfoPort,
   ProductInfoPortContext,
-  ProductMetadata,
-  Splat3DProviderPort,
-  Splat3DRequest,
-  Splat3DResult
+  ProductMetadata
 } from "./ports";

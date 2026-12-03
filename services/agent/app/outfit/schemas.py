@@ -108,6 +108,8 @@ class CandidateQuery(BaseModel):
     require_studio_ready: bool = False
     fast_mode: bool = False
     styling_theme: StylingTheme | None = None
+    styling_style: str | None = None  # style blueprint key (Styling Assistant)
+    styling_slot: Category | None = None  # outfit slot being filled; a hoodie (outerwear) can fill "tops"
     allow_utility: bool = False
     price_max: int | None = None
     exclude_ids: list[str] = Field(default_factory=list)
@@ -227,6 +229,7 @@ class ComposeResponse(BaseModel):
     reference_status: Literal["used", "unavailable"] | None = None
     style_summary: str | None = None
     assistant_style: StylingTheme | None = None
+    assistant_style_label: str | None = None  # display header for styles outside the base themes (e.g. "Y2K")
     assistant_budget: int | None = None
     assistant_gender: Gender | None = None
     reference_photo: OutfitPhotoReference | None = None
