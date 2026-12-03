@@ -22,8 +22,6 @@
 
 ## Vấn đề đã biết / blocker
 
-- 2026-12-03, sau merge `2691d80`: `product-card.tsx` và `saved-view.tsx` được giữ theo bản HEAD, nên giỏ đồ không còn nút thêm món trên thẻ sản phẩm và không còn khối xem/xoá ở trang Saved. Studio và topbar vẫn đọc giỏ. Cần chốt: khôi phục giỏ đồ hay bỏ hẳn.
-
 - Studio local ngày 2026-12-02 nhận HTTP 401 với khóa Gemini, HTTP 403 trên Vertex và HTTP 402 qua AI Studio khi dùng khóa ở ô Vertex. Chưa cấu hình `MESHY_API_KEY` để dựng GLB thật.
 - 2026-12-02: Gemini Google Search Grounding trả HTTP 429 trên local. `serper_shopping` đã bật trên local với hai key. Đã xác nhận Shopee/Lazada có dữ liệu, nhưng một số lượt vẫn nhận ít ứng viên khi nguồn phản hồi chậm.
 - Bản cloud cần áp dụng `006_personalize_and_cart.sql` để lưu hồ sơ mới và giỏ đồ tài khoản qua Supabase.
@@ -34,12 +32,23 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · Codex · Khôi phục UI MOMO và tích hợp Styling Assistant
+- **Đã làm** Khôi phục giao diện MOMO trên Chat, Style Studio và Saved, cùng luồng giỏ đồ trên thẻ sản phẩm và trang Saved. Tích hợp bộ lọc theo phong cách, độ tuổi, giới tính và tổng ngân sách của Styling Assistant.
+- **File** Backend và giao diện Styling Assistant, OpenAPI, giao diện và nhận diện MOMO.
+- **Test** 94 pytest, 104 Vitest, TypeScript và Ruff đạt. ESLint có 0 lỗi và 4 cảnh báo. Preview Chat, Studio và Saved đều trả HTTP 200. Next đã biên dịch, kiểm tra TypeScript và tạo 25 trang tĩnh. Bước đóng gói standalone trên Windows báo EPERM khi tạo thư mục.
+
 ### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Sửa lỗi sau khi resolve conflict merge `2691d80`
 - **Đã làm:** Gỡ marker còn sót ở `globals.css`, `layout.tsx`, `theme.ts`, `style-studio-view.tsx`. Hai bên được gộp lại: bảng màu và font editorial ViseShoper, cùng bố cục và class của Codex (`chat-dock`, `segmented`, `product-tile`, `wardrobe`). Sửa các import và prop bị rơi khi trộn, wordmark "momo" thành ViseShoper, JSX thừa `</div>` ở Search. Gắn lại avatar `BrandMark`. Nút lịch sử ở chat-subbar giờ thu hoặc mở ngăn trên desktop.
 - **File:** `role-a-web/src/app/{globals.css,layout.tsx}`, `src/lib/theme.ts`, `src/components/{chat/chat-app,chat/composer,chat/message-list,history/sidebar,saved/saved-view,search/search-view,shell/glass-topbar,style-studio/style-studio-view}.tsx`.
 - **Test:** `tsc --noEmit` sạch. `eslint src` báo 0 lỗi và 11 cảnh báo. `vitest` có 99 test đạt. `next build --webpack` đạt. Chưa xem giao diện trên trình duyệt.
 - **Còn dở / tiếp theo:** Chưa `git add` và chưa commit merge. Xem mục giỏ đồ ở phần blocker.
 - **Ghi chú:** Bỏ CSS không còn dùng: nền `momo-ambient` và thanh tab trượt `momo-nav__*`. Các token `--radius-sm/md/lg/xl` của Codex ghi đè thang `rounded-*` của Tailwind.
+
+### 2026-12-03 · Codex · Sửa Styling Assistant
+- **Đã làm** Chuẩn hóa truy vấn theo món, tuổi, giới tính và dịp mặc. Tối ưu tổng tiền cả bộ, hiển thị bộ đúng phạm vi rẻ nhất khi vượt ngân sách và giữ sản phẩm trên canvas nếu tách nền thất bại.
+- **File** `services/agent/app/outfit/`, `services/agent/app/pipeline/parallel_search.py`, `role-a-web/src/components/style-studio/`, `role-a-web/src/lib/style-studio/`, `contracts/openapi.yaml`.
+- **Test** 287 pytest, 104 Vitest, TypeScript và Ruff đạt. Preview local trả 5 bộ Men Sport dưới 1 triệu. Shopping list đổi đúng từ 595.030đ sang 704.000đ khi chọn bộ khác.
+- **Ghi chú** Bản preview chạy ở cổng 3012, trên nền commit `2691d80`.
 
 ### 2026-12-03 · Codex · Tích hợp bản sửa MOMO lên main
 - **Đã làm** Tích hợp tìm kiếm, Chat/Studio/Saved, giỏ đồ, cá nhân hóa và Studio 3D trên nền main `c153293`. Giữ key pool và trace của Studio, ghép cơ chế Try Again với trường hợp đã có ảnh mặt trước.

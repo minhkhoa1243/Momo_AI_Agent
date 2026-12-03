@@ -34,6 +34,8 @@ export type OutfitSlot = {
   item: OutfitItemData;
   removable?: boolean;
   weight?: number;
+  /** Keep the recommended product and its price if its photo cannot be cut out. */
+  preserveProductOnCutoutFailure?: boolean;
 };
 
 export type OutfitStageProps = {

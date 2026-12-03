@@ -38,7 +38,7 @@
     }
   },
   "app": {
-    "name": "ViseShoper",
+    "name": "MOMO",
     "tagline": "Your multi-marketplace fashion shopping assistant",
     "newChat": "New chat",
     "studio": "Outfit studio",
@@ -145,10 +145,7 @@
     "mall": "Mall",
     "official": "Official",
     "local_brand": "Local brand",
-    "finalPrice": "Final price is on the marketplace",
-    "save": "Save to wardrobe",
-    "savedDone": "Saved to wardrobe",
-    "saveFailed": "Couldn't save — try again"
+    "finalPrice": "Final price is on the marketplace"
   },
   "compare": {
     "from": "From {price} on {source}",
@@ -274,7 +271,7 @@
     "clearBudget": "Clear budget",
     "relaxed": "Relaxed constraints to find results: {list}",
     "flatlayPng": "Flat-lay",
-    "boardKicker": "ViseShoper Studio",
+    "boardKicker": "MOMO Studio",
     "boardTitle": "Outfit board",
     "viewBoard": "Board",
     "viewMannequin": "Mannequin",
@@ -341,7 +338,7 @@
     "devButton": "Dev sign-in",
     "unavailable": "Sign-in isn't configured in this environment.",
     "error": "Sign-in failed",
-    "eyebrow": "ViseShoper members",
+    "eyebrow": "MOMO style members",
     "heroTitle": "Step into your fitting room",
     "signUpTitle": "Create account",
     "passwordNew": "Password (at least 8 characters)",
@@ -397,8 +394,8 @@
     "assistant": "Styling assistant",
     "openAssistant": "Open styling assistant",
     "collapse": "Collapse",
-    "intro": "Enter a style and budget, e.g. \"old money under 1 million\". I’ll find outfit references and pick products from shops.",
-    "composing": "Finding outfit references and matching products…",
+    "intro": "Enter a style and budget, e.g. \"old money under 1 million\". The assistant finds shop products that match your style and budget.",
+    "composing": "Finding and matching products from shops…",
     "noStyleReference": "I couldn’t find a close reference for this style. Try a more specific style keyword.",
     "noStyleProducts": "I found style references. Matching products within the budget are currently unavailable.",
     "stylePartial": "Some slots have no suitable replacement.",
@@ -453,7 +450,7 @@
       "model_quota": "The photo is ready. The 3D service has run out of quota.",
       "model_failed": "The photo is ready. The 3D model could not be built. Try again in a few minutes.",
       "requestFailed": "Could not reach outfit generation. Try again.",
-      "appQuota": "You have reached your ViseShoper outfit limit.",
+      "appQuota": "You have reached your MoMo outfit limit.",
       "photoLoadFailed": "Could not load the generated mannequin photo.",
       "previewLabel": "AI outfit preview type",
       "photoAlt": "Studio mannequin wearing the selected outfit",
@@ -465,9 +462,21 @@
     "mannequinUnavailable": "The 3D mannequin could not load. You can return to the 2D view.",
     "clearBudget": "Clear budget",
     "total": "Total: {total}",
+    "stylingThemes": {
+      "casual": { "label": "Casual", "title": "Everyday outfit" },
+      "work": { "label": "Work", "title": "Office outfit" },
+      "date": { "label": "Date", "title": "Date night outfit" },
+      "party": { "label": "Party", "title": "Party outfit" },
+      "sport": { "label": "Sport", "title": "Athletic outfit" },
+      "old_money": { "label": "Old Money", "title": "Classic smart-casual outfit" },
+      "streetwear": { "label": "Streetwear", "title": "Streetwear outfit" },
+      "minimalist": { "label": "Minimalist", "title": "Minimalist outfit" }
+    },
+    "outfitBudgetWarning": "No complete outfit fits {budget}. The closest match costs {total}.",
     "overBudget": "over budget",
     "relaxed": "constraints relaxed to find results",
     "noCombo": "No matching outfit yet — try a higher budget or another occasion.",
+    "noScopedOutfit": "No complete outfit matches the selected audience and style right now.",
     "allLocked": "You're keeping every item — unlock at least one.",
     "promptHelp": "I understand occasion and budget, e.g. \"work, under 1 million\", \"date 800k\", \"no budget\".",
     "buy": "Buy",
@@ -477,7 +486,8 @@
     "openedSaved": "Opened \"{title}\" from your wardrobe."
   },
   "nav": {
-    "home": "ViseShoper — back to chat",
+    "personalize": "Personalize",
+    "home": "MOMO style — back to chat",
     "chat": "Chat",
     "studio": "Style studio",
     "saved": "Saved"
@@ -497,21 +507,6 @@
     "deleteConfirm": "Delete this outfit?",
     "outfit": "Outfit",
     "pieces": "{count} pieces",
-    "noImage": "No image yet",
-    "filterLabel": "Filter wardrobe",
-    "filters": {
-      "all": "All",
-      "items": "Items",
-      "outfits": "Outfits"
-    },
-    "sortLabel": "Sort",
-    "sorts": {
-      "newest": "Newest",
-      "oldest": "Oldest",
-      "price_asc": "Price: low to high",
-      "price_desc": "Price: high to low"
-    },
-    "item": "Item",
-    "compare": "Compare prices"
+    "noImage": "No image yet"
   }
 }

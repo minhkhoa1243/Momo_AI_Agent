@@ -264,6 +264,7 @@ paths:
                     budget: { type: integer, minimum: 0, nullable: true }
                     occasion: { type: string, enum: [work, casual, date, party, sport], nullable: true }
                     prefer_wardrobe: { type: boolean, default: false }
+                styling_assistant: { type: boolean, default: false, description: Apply hard adult audience/style rules and the budget to every displayed garment. }
                 user_preferences: { $ref: '#/components/schemas/UserProfileContext', nullable: true }
                 gender: { type: string, enum: [male, female, unisex], nullable: true }
                 num_combos: { type: integer, default: 3, minimum: 1, maximum: 4 }
@@ -422,6 +423,9 @@ components:
             provider: { type: string, enum: [google_images, editorial] }
             query: { type: string }
         style_summary: { type: string, nullable: true }
+        assistant_style: { type: string, enum: [casual, work, date, party, sport, old_money, streetwear, minimalist], nullable: true }
+        assistant_gender: { type: string, enum: [male, female, unisex], nullable: true }
+        assistant_budget: { type: integer, minimum: 0, nullable: true }
         references:
           type: array
           items:
@@ -450,7 +454,8 @@ components:
         total_price:
           type: integer
           readOnly: true
-          description: Tiền mua thêm (VNĐ) gồm các sản phẩm chưa khóa và chưa có. Dùng cùng số tiền này để kiểm tra ngân sách.
+          description: Tiền mua thêm (VNĐ) gồm các sản phẩm chưa khóa và chưa có.
+        outfit_total: { type: integer, readOnly: true, description: Tổng giá VND của các món có giá trong bộ. Styling Assistant dùng giá này để kiểm tra ngân sách. }
         within_budget: { type: boolean }
         score:
           type: object

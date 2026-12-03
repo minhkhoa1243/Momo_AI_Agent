@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@/lib/store/memory";
 import { MAX_SAVED_OUTFITS, type NewSavedOutfit } from "@/lib/store/types";
-import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot, upsertSlot } from "@/lib/style-studio/layers";
+import { buildDemoSlots, comboItemToSlot, inferSubkind, isCurrentCutoutUrl, isStudioGarment, outfitTotal, productToUi, rankPoolForOutfit, scopedStudioSuggestions, rotatePoolItem, slotToComboItem, studioSuggestions, toSlot, upsertSlot } from "@/lib/style-studio/layers";
 import { resolveOutfitEndpoint, type Combo } from "@/lib/contracts/outfit";
 import { checkProxyUrl, isPublicIp } from "@/lib/style-studio/net-guard";
 import { toSavedItem } from "@/lib/contracts/cart";
@@ -15,6 +15,10 @@ describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
     ["dự tiệc cưới", { budget: undefined, occasion: "party" }],
     ["đi đám cưới cuối tuần", { budget: undefined, occasion: "party" }],
     ["tập gym dưới 500 nghìn", { budget: 500_000, occasion: "sport" }],
+    ["Sport under 1 million", { budget: 1_000_000, occasion: "sport" }],
+    ["under 1m", { budget: 1_000_000, occasion: undefined }],
+    ["budget 800k", { budget: 800_000, occasion: undefined }],
+    ["tối đa 400.000 đ", { budget: 400_000, occasion: undefined }],
   ])("%s", (text, want) => {
     const p = parseStudioPrompt(text);
     expect(p.understood).toBe(true);
@@ -29,13 +33,31 @@ describe("hộp chat Studio — hiểu ngân sách + dịp mặc", () => {
     expect(parseStudioPrompt("xin chào").understood).toBe(false);
   });
 
-  it("chỉ có giá sàn ('trên 500k') hoặc số quá nhỏ thì không đặt ngân sách", () => {
+  it("accepts a small budget for an explicit warning but ignores a minimum-only request", () => {
     expect(parseStudioPrompt("trên 500k").budget).toBeUndefined();
-    expect(parseStudioPrompt("dưới 10k").budget).toBeUndefined();
+    expect(parseStudioPrompt("dưới 10k").budget).toBe(10_000);
   });
 });
 
 describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () => {
+  it("binds the generated theme and exact canvas total, including locked prices", () => {
+    const combo: Combo = {
+      id: "sport", total_price: 730000, outfit_total: 1_010_000, within_budget: false, reason: "Sport",
+      score: { color: 1, formality: 1, occasion: 1, total: 1 },
+      items: [
+        { slot: "tops", locked: true, product: { id: "top", source: "tiki", title: "Áo thun thể thao nam", category: "tops", price: 280000, images: ["https://shop.example/top.jpg"] } },
+        { slot: "bottoms", locked: false, product: { id: "bottom", source: "tiki", title: "Quần short thể thao nam", category: "bottoms", price: 290000, images: ["https://shop.example/bottom.jpg"] } },
+        { slot: "shoes", locked: false, product: { id: "shoes", source: "tiki", title: "Giày chạy bộ nam", category: "shoes", price: 440000, images: ["https://shop.example/shoes.jpg"] } },
+      ],
+    };
+    const [option] = scopedStudioSuggestions([combo], "sport");
+    expect(option.stylingTheme).toBe("sport");
+    expect(option.slots.every((slot) => slot.preserveProductOnCutoutFailure)).toBe(true);
+    expect(outfitTotal(option.slots)).toBe(1_010_000);
+    expect(scopedStudioSuggestions([{ ...combo, items: combo.items.slice(0, 2) }], "sport")).toEqual([]);
+    expect(scopedStudioSuggestions([{ ...combo, outfit_total: 1 }], "sport")).toEqual([]);
+  });
+
   it("keeps distinct outfits, filters unusable images and preserves locked pieces", () => {
     const base = buildDemoSlots(0);
     const combo = (id: string, shoe: string, img: string): Combo => ({

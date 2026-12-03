@@ -1,5 +1,5 @@
 "use client";
-/** Provider gốc: sáng/tối (next-themes, mặc định Light Editorial), ngôn ngữ (next-intl), người dùng hiện tại, gộp lịch sử khách sau đăng nhập. */
+/** Provider gốc: sáng/tối (next-themes), ngôn ngữ (next-intl), người dùng hiện tại, gộp lịch sử khách sau đăng nhập. */
 import { NextIntlClientProvider } from "next-intl";
 import { ThemeProvider } from "next-themes";
 import { useEffect, useRef, type ReactNode } from "react";
@@ -13,7 +13,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const locale = useLocaleSetting();
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   return (
-    <ThemeProvider attribute="class" defaultTheme="light" enableSystem disableTransitionOnChange>
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <NextIntlClientProvider locale={locale} messages={MESSAGES[locale]} timeZone="Asia/Ho_Chi_Minh">
         <ViewerProvider>
           <GuestHistoryMerge />

@@ -69,7 +69,11 @@ class ParallelSearchEngine:
 
     @staticmethod
     def _cache_key(
-        intent: ParsedIntent, limit_per_source: int, supplement_sparse: bool, all_sources: bool = False
+        intent: ParsedIntent,
+        limit_per_source: int,
+        supplement_sparse: bool,
+        all_sources: bool = False,
+        connector_timeout_cap_seconds: float | None = None,
     ) -> str:
         key_payload = {
             "query": intent.raw_query,
@@ -95,6 +99,8 @@ class ParallelSearchEngine:
             "include_sources": [s.value for s in intent.include_sources],
             "exclude_sources": [s.value for s in intent.exclude_sources],
         }
+        if connector_timeout_cap_seconds is not None:
+            key_payload["connector_timeout_cap_seconds"] = connector_timeout_cap_seconds
         digest = hashlib.sha256(json.dumps(key_payload, sort_keys=True).encode("utf-8")).hexdigest()[:20]
         return f"momo:search:v4:{digest}"
 
@@ -105,6 +111,7 @@ class ParallelSearchEngine:
         limit: int,
         *,
         session_key: str = "anon",
+        timeout_cap_seconds: float | None = None,
     ) -> tuple[str, list[Product] | None, dict[str, Any]]:
         if self._api_budget is not None and self._api_budget.is_connector_cooled_down(connector.name):
             return (
@@ -119,6 +126,8 @@ class ParallelSearchEngine:
                 },
             )
         timeout = max(self._timeout, float(getattr(connector, "timeout_seconds", self._timeout)))
+        if timeout_cap_seconds is not None:
+            timeout = min(timeout, timeout_cap_seconds)
         t0 = time.perf_counter()
         if self._api_budget is not None and connector.name in _GEMINI_LIVE_CONNECTORS:
             backends = list(getattr(connector, "active_backends", []))
@@ -180,6 +189,7 @@ class ParallelSearchEngine:
         all_sources: bool = False,
         strategy: Literal["auto", "live_first", "db_connectors"] = "auto",
         session_key: str = "anon",
+        connector_timeout_cap_seconds: float | None = None,
     ) -> ParallelSearchResult:
         if strategy == "auto":
             if intent.require_studio_ready:
@@ -193,7 +203,7 @@ class ParallelSearchEngine:
             budget_reason = strategy
 
         cache_key = self._cache_key(
-            intent, limit_per_source, should_supplement is not None, all_sources and eff_strategy == "live_first"
+            intent, limit_per_source, should_supplement is not None, all_sources, connector_timeout_cap_seconds
         )
         if use_cache:
             cached = await self._cache.get_json(cache_key)
@@ -258,7 +268,12 @@ class ParallelSearchEngine:
             active.extend(extra)
             extra = []
 
-        tasks = [self._run_connector(c, intent, limit_per_source, session_key=session_key) for c in active]
+        tasks = [
+            self._run_connector(
+                c, intent, limit_per_source, session_key=session_key, timeout_cap_seconds=connector_timeout_cap_seconds
+            )
+            for c in active
+        ]
         outcomes = await asyncio.gather(*tasks)
 
         deduped: dict[str, Product] = {}
@@ -286,7 +301,13 @@ class ParallelSearchEngine:
                     [c.name for c in extra],
                 )
                 fb_outcomes = await asyncio.gather(
-                    *(self._run_connector(c, intent, limit_per_source, session_key=session_key) for c in extra)
+                    *(
+                        self._run_connector(
+                            c, intent, limit_per_source,
+                            session_key=session_key, timeout_cap_seconds=connector_timeout_cap_seconds,
+                        )
+                        for c in extra
+                    )
                 )
                 for name, items, stat in fb_outcomes:
                     connector_stats.append(stat)

@@ -27,6 +27,7 @@ import type {
   ComposeResponse,
   GarmentItem as CGarment,
   Occasion,
+  StylingTheme,
   OutfitPhotoReference,
   OutfitReference,
   ProductCutoutBatchResponse,
@@ -42,21 +43,17 @@ import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations,
 import {
   buildDemoSlots, catalogToUi, comboItemToSlot, filterUsableProducts, formatVnd, isCurrentCutoutUrl,
   isStudioGarment, isUsableProductImage, outfitTotal, productToUi, rankPoolForOutfit, rotatePoolItem, slotToCategory, slotToComboItem,
-  studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
+  scopedStudioSuggestions, studioSuggestions, subkindOf, toSlot, upsertSlot, SUBKIND_ROTATE_QUERY, SUBKIND_TO_CATEGORY, type StudioSuggestion,
 } from "@/lib/style-studio/layers";
 import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 import "./style-studio.css";
 import "./style-studio-ports.css";
 import "./studio-workspace.css";
-import "./style-studio-editorial.css";
 
 const OCCASIONS: Occasion[] = ["casual", "work", "date", "party", "sport"];
 /** Match each occasion to its default outfit. */
 const OCCASION_STYLE: Record<Occasion, string> = { casual: "weekend", work: "minimal-office", date: "smart-casual", party: "monochrome", sport: "street-denim" };
-const OUTFIT_REFERENCE_QUERY: Record<Occasion, string> = {
-  casual: "casual outfit", work: "work", date: "date night outfit", party: "party outfit", sport: "athleisure",
-};
 const STYLING_AUDIENCES = ["male", "female"] as const;
 type StylingAudience = (typeof STYLING_AUDIENCES)[number];
 const OCCASION_SEARCH_HINT: Record<Occasion, string> = {
@@ -151,6 +148,7 @@ function Studio({ params }: { params: UrlParams }) {
   const [budget, setBudget] = useState<number | null>(null);
   const [occasion, setOccasion] = useState<Occasion | null>(null);
   const [styleKeyword, setStyleKeyword] = useState<string | null>(null);
+  const [activeStyling, setActiveStyling] = useState<StylingTheme | null>(null);
   const [audience, setAudience] = useState<StylingAudience | null>(() => inferProductAudience(pickedProduct));
   // Khóa sẵn món được chuyển từ Chat ("Phối đồ với món này") để gợi ý bộ không ghi đè mất món người dùng vừa chọn
   const [locked, setLocked] = useState<Set<string>>(() => (pickedSlotId ? new Set([pickedSlotId]) : new Set()));
@@ -395,8 +393,7 @@ function Studio({ params }: { params: UrlParams }) {
       });
   }, []);
 
-  // Tự động cắt nền v4 theo lô (/api/outfit/product-cutout/batch) cho mọi món thật đang lên sân khấu;
-  // nếu ảnh gốc bị từ chối (ảnh phòng/người mẫu/banner không tách được), tự đổi sang món sạch kế tiếp!
+  // Tách nền theo lô. Giữ nguyên sản phẩm đã được bộ lọc Styling Assistant xác nhận.
   useEffect(() => {
     const slotEntries = slots.filter((s) => {
       const url = s.item.image;
@@ -422,7 +419,7 @@ function Studio({ params }: { params: UrlParams }) {
         const cached = cutoutCacheRef.current.get(meta.cacheKey)!;
         if (cached.image_url) {
           immediateHits.set(meta.url, cached);
-        } else {
+        } else if (!entry.preserveProductOnCutoutFailure) {
           immediateRejected.push(entry);
         }
         continue;
@@ -449,7 +446,7 @@ function Studio({ params }: { params: UrlParams }) {
               };
             }
             const rej = immediateRejected.find((r) => r.slotId === s.slotId && r.item.id === s.item.id);
-            if (rej && s.item.id !== pickedProduct?.id) {
+            if (rej && !s.preserveProductOnCutoutFailure && s.item.id !== pickedProduct?.id) {
               const replacement = findCleanReplacement(s.slotId, subkindOf(s.item), s.item.id);
               if (replacement) return replacement;
             }
@@ -489,7 +486,7 @@ function Studio({ params }: { params: UrlParams }) {
           cutoutCacheRef.current.set(item.cacheKey, out);
           if (out.image_url) {
             resolvedByUrl.set(item.url, out);
-          } else {
+          } else if (!item.entry.preserveProductOnCutoutFailure) {
             rejectedProductIdsRef.current.add(item.entry.item.id);
             newlyRejected.set(item.entry.slotId, item.entry);
           }
@@ -513,7 +510,7 @@ function Studio({ params }: { params: UrlParams }) {
               };
             }
             const rej = newlyRejected.get(s.slotId);
-            if (rej && rej.item.id === s.item.id && s.item.id !== pickedProduct?.id) {
+            if (rej && !s.preserveProductOnCutoutFailure && rej.item.id === s.item.id && s.item.id !== pickedProduct?.id) {
               const replacement = findCleanReplacement(s.slotId, subkindOf(s.item), s.item.id);
               if (replacement) return replacement;
             }
@@ -562,6 +559,7 @@ function Studio({ params }: { params: UrlParams }) {
     pickStyle(o.comboId.startsWith("studio:") ? o.comboId.slice(7) : OCCASION_STYLE[o.occasion ?? "casual"]);
     setSlots(next.reduce<OutfitSlot[]>(upsertSlot, []));
     setTitle(o.reason);
+    setActiveStyling(null);
     setOccasion(o.occasion);
     setLocked(new Set());
     setSavedId(o.id);
@@ -626,9 +624,15 @@ function Studio({ params }: { params: UrlParams }) {
 
   function showSuggestion(option: StudioSuggestion) {
     const resolved = applyCachedCutoutsToSlots(option.slots);
-    setSlots((current) => resolved.map((slot) =>
-      locked.has(slot.slotId) ? current.find((existing) => existing.slotId === slot.slotId) ?? slot : slot,
-    ));
+    if (option.stylingTheme) {
+      setSlots(resolved);
+      setLocked(new Set(option.combo.items.filter((item) => item.locked && item.source_item).map((item) => item.source_item!.id)));
+    } else {
+      setSlots((current) => resolved.map((slot) =>
+        locked.has(slot.slotId) ? current.find((existing) => existing.slotId === slot.slotId) ?? slot : slot,
+      ));
+    }
+    setActiveStyling(option.stylingTheme ?? null);
     setSelectedCombo(option.combo.id);
     setTitle(null);
     changed();
@@ -641,6 +645,7 @@ function Studio({ params }: { params: UrlParams }) {
     occasion?: Occasion | null;
     styleQuery?: string;
     silentPrefetch?: boolean;
+    stylingAssistant?: boolean;
   } = {}) {
     const b = over.budget !== undefined ? over.budget : budget;
     const o = over.occasion ?? occasion ?? STYLE_OCCASION[style.id];
@@ -651,7 +656,7 @@ function Studio({ params }: { params: UrlParams }) {
       prefetchingKeysRef.current.add(key);
     }
 
-    if (!over.silentPrefetch && slots.length && slots.every((s) => locked.has(s.slotId)) &&
+    if (!over.stylingAssistant && !over.silentPrefetch && slots.length && slots.every((s) => locked.has(s.slotId)) &&
         (slots.some((s) => s.slotId === "full_body") || ["top", "bottom"].every((id) => slots.some((s) => s.slotId === id))) &&
         slots.some((s) => s.slotId === "shoes")) {
       setNote({ kind: "info", text: t("allLocked") });
@@ -697,14 +702,26 @@ function Studio({ params }: { params: UrlParams }) {
           items: req, constraints: { budget: b, occasion: o }, num_combos: 5, seed: seed.current++,
           style_query: over.styleQuery, gender: audience,
           user_preferences: !user ? guestStore.getProfile() : undefined, locale: locale === "en" ? "en" : "vi",
-          include_flatlay: false, fast_mode: !over.styleQuery,
+          include_flatlay: false, fast_mode: !over.styleQuery && !over.stylingAssistant,
+          styling_assistant: over.stylingAssistant,
         },
       });
       if (!over.silentPrefetch && reqSeq !== composeSeqRef.current) return;
+      if (over.stylingAssistant && !res.assistant_style) {
+        setNote({ kind: "info", text: t("noScopedOutfit") });
+        return;
+      }
 
-      const rawOptions = studioSuggestions(planned, locked, res.combos, res.unavailable_slot_ids, empty);
-      // Prefer combos whose items haven't been rejected by v4 cutout quality gate
-      const cleanOptions = rawOptions.filter((opt) =>
+      const rawOptions = res.assistant_style
+        ? scopedStudioSuggestions(res.combos, res.assistant_style)
+        : studioSuggestions(planned, locked, res.combos, res.unavailable_slot_ids, empty);
+      if (res.assistant_style) {
+        setBudget(res.assistant_budget ?? null);
+        setOccasion(OCCASIONS.find((choice) => choice === res.assistant_style) ?? null);
+        if (res.assistant_gender === "male" || res.assistant_gender === "female") setAudience(res.assistant_gender);
+      }
+      // Image cutout quality ranks legacy options only. Scoped results retain the solver's order.
+      const cleanOptions = res.assistant_style ? rawOptions : rawOptions.filter((opt) =>
         opt.slots.every((s) => locked.has(s.slotId) || !rejectedProductIdsRef.current.has(s.item.id)),
       );
       const options = cleanOptions.length > 0 ? cleanOptions : rawOptions;
@@ -727,13 +744,13 @@ function Studio({ params }: { params: UrlParams }) {
         } else if (res.reference_status === "used") {
           setNote({ kind: "info", text: t("noStyleProducts"), references: res.references, referencePhoto: res.reference_photo });
         } else {
-          setNote({ kind: "info", text: t("noCombo") });
+          setNote({ kind: "info", text: t(res.assistant_style ? "noScopedOutfit" : "noCombo") });
         }
         return;
       }
 
       // Cache remaining combos in deck & prewarm their cutouts so next Shuffle is 0ms instant!
-      if (options.length > 1) {
+      if (options.length > 1 && !over.stylingAssistant) {
         comboDeckRef.current.set(key, options.slice(1));
         prewarmCutouts(options.slice(1));
       }
@@ -745,7 +762,7 @@ function Studio({ params }: { params: UrlParams }) {
         kind: "info",
         references: res.references,
         referencePhoto: res.reference_photo,
-        text: [res.style_summary || first.combo.reason, first.combo.within_budget ? "" : t("overBudget"),
+        text: [res.style_summary || first.combo.reason, first.stylingTheme || first.combo.within_budget ? "" : t("overBudget"),
           res.relaxed_constraints?.length ? t(over.styleQuery ? "stylePartial" : "relaxed") : ""].filter(Boolean).join(" · "),
       });
     } catch (e) {
@@ -839,13 +856,13 @@ function Studio({ params }: { params: UrlParams }) {
     const no = p.occasion ?? occasion;
     const keyword = text
       .replace(/(?:bỏ ngân sách|không giới hạn|no budget)/giu, " ")
-      .replace(/(?:dưới|dưới mức|trên|under|below|over|tối đa|ngân sách|budget)?\s*\d+(?:[.,]\d+)?\s*(?:k|nghìn|ngàn|triệu|tr|vnd|million|m)\b/giu, " ")
+      .replace(/(?:dưới|under|below|tối đa|ngân sách|budget|[<≤])?\s*\d+(?:[., ]\d+)*(?:\s*(?:million|triệu|nghìn|ngàn|tr|vnd|k|m|đ|₫))(?:\d{1,2})?/giu, " ")
       .replace(/^[\s,.-]+|[\s,.-]+$/g, "");
-    const query = keyword || styleKeyword || OUTFIT_REFERENCE_QUERY[no ?? STYLE_OCCASION[style.id] ?? "casual"];
+    const query = !keyword && styleKeyword ? `${styleKeyword.slice(0, Math.max(0, 199 - text.length))} ${text}`.trim() : text;
     if (keyword) setStyleKeyword(keyword);
     setBudget(nb);
     setOccasion(no);
-    void compose({ budget: nb, occasion: no, styleQuery: query });
+    void compose({ budget: nb, occasion: no, styleQuery: query, stylingAssistant: true });
     return true;
   }
 
@@ -917,9 +934,13 @@ function Studio({ params }: { params: UrlParams }) {
         locked={locked}
         onToggleLock={(id) => setLocked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
         occasion={occasion}
-        onOccasion={(o) => { setOccasion(o); setStyleKeyword(null); void compose({ occasion: o }); }}
+        onOccasion={(o) => { setOccasion(o); setStyleKeyword(null); void compose({ occasion: o, stylingAssistant: true }); }}
         audience={audience}
-        onAudience={(choice) => setAudience((current) => current === choice ? null : choice)}
+        onAudience={(choice) => {
+          setAudience((current) => current === choice ? null : choice);
+          setSuggestions([]);
+          setSelectedCombo(undefined);
+        }}
         budget={budget}
         onClearBudget={() => setBudget(null)}
         busy={busy}
@@ -928,7 +949,7 @@ function Studio({ params }: { params: UrlParams }) {
         selectedCombo={selectedCombo}
         onSuggestion={showSuggestion}
         onPrompt={onPrompt}
-        onCompose={() => void compose({ styleQuery: styleKeyword || OUTFIT_REFERENCE_QUERY[occasion ?? STYLE_OCCASION[style.id] ?? "casual"] })}
+        onCompose={() => void compose({ styleQuery: styleKeyword ?? undefined, stylingAssistant: true })}
         onSave={() => void save()}
         savedDone={Boolean(savedId)}
       />
@@ -972,8 +993,8 @@ function Studio({ params }: { params: UrlParams }) {
           </div>
         </details>
         <OutfitStage
-          eyebrow={style.eyebrow}
-          title={title ?? style.title}
+          eyebrow={activeStyling ? t(`stylingThemes.${activeStyling}.label`) : style.eyebrow}
+          title={title ?? (activeStyling ? t(`stylingThemes.${activeStyling}.title`) : style.title)}
           slots={slots}
           shufflePulse={pulse}
           ports={{ splat3D: momoSplat3DProvider, productInfo, chatBot }}
@@ -1017,6 +1038,7 @@ function Studio({ params }: { params: UrlParams }) {
             setOccasion(nextOccasion);
             setStyleKeyword(null);
             setTitle(null);
+            setActiveStyling(null);
             setPulse(true);
             setTimeout(() => setPulse(false), 280);
 
@@ -1108,6 +1130,15 @@ function Assistant(props: {
   }
 
   const total = outfitTotal(props.slots);
+  const selected = props.suggestions.find((option) => option.combo.id === props.selectedCombo);
+  const showBudgetWarning = Boolean(
+    selected?.stylingTheme && !selected.combo.within_budget &&
+    props.budget != null && total > props.budget &&
+    selected.slots.length === props.slots.length &&
+    props.slots.every((slot) => selected.slots.some(
+      (recommended) => recommended.slotId === slot.slotId && recommended.item.id === slot.item.id,
+    )),
+  );
   const ordered = [...props.slots].sort((a, b) => a.layer - b.layer);
   const photo = props.note?.referencePhoto;
   const photoLink = photo?.url.startsWith("https://") && photo.image_url.startsWith("https://") ? photo : null;
@@ -1166,7 +1197,7 @@ function Assistant(props: {
             <div className="studio-assistant__chips" role="group" aria-label={t("outfitOptions")}>
               {props.suggestions.map((option, index) => {
                 const selected = option.combo.id === props.selectedCombo;
-                const price = formatVnd(option.combo.total_price);
+                const price = formatVnd(outfitTotal(option.slots));
                 return (
                   <button key={option.combo.id} type="button" aria-pressed={selected} className={selected ? "is-on" : ""}
                     onClick={() => props.onSuggestion(option)} disabled={props.busy !== null}>
@@ -1176,6 +1207,12 @@ function Assistant(props: {
               })}
             </div>
           ) : props.suggestions.length === 1 ? <p className="studio-assistant__note">{t("onlyOneOutfit")}</p> : null}
+
+          {showBudgetWarning && props.budget != null && (
+            <p role="alert" className="studio-assistant__note is-error">
+              {t("outfitBudgetWarning", { total: formatVnd(total), budget: formatVnd(props.budget) })}
+            </p>
+          )}
 
           <details className="studio-assistant__list">
             <summary>

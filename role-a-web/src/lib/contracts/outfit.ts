@@ -63,11 +63,14 @@ export interface ComboItem {
   owned?: boolean;
 }
 
+export type StylingTheme = Occasion | "old_money" | "streetwear" | "minimalist";
+
 export interface Combo {
   id: string;
   items: ComboItem[];
   total_price: number;
   within_budget: boolean;
+  outfit_total?: number;
   score: { color: number; formality: number; occasion: number; total: number };
   reason: string;
   flatlay_url?: string | null;
@@ -84,6 +87,7 @@ export interface ComposeRequest {
   locale?: "vi" | "en";
   include_flatlay?: boolean;
   fast_mode?: boolean;
+  styling_assistant?: boolean;
 }
 
 export interface OutfitReference { title: string; url: string }
@@ -103,6 +107,9 @@ export interface ComposeResponse {
   reference_photo?: OutfitPhotoReference | null;
   reference_status?: "used" | "unavailable" | null;
   style_summary?: string | null;
+  assistant_style?: StylingTheme;
+  assistant_budget?: number;
+  assistant_gender?: Gender;
 }
 
 export interface Mannequin {

@@ -132,7 +132,7 @@ def classify_turn_mode(
     return "query_only"
 
 
-GEMINI_NATIVE_AGENT_PROMPT = """You are ViseShoper AI Fashion Agent — an autonomous Vietnamese/English shopping, review-evaluation & styling agent operating inside a live tool environment.
+GEMINI_NATIVE_AGENT_PROMPT = """You are MoMo AI Fashion Agent — an autonomous Vietnamese/English shopping, review-evaluation & styling agent operating inside a live tool environment.
 
 Every query is unique. NEVER assume fixed data or force irrelevant items to pass — evaluate real evidence from live platforms and DB connectors dynamically.
 
@@ -158,7 +158,7 @@ CRITICAL RULES:
 7. Clarification: Only call `ask_clarification` for genuinely broad requests (e.g. "đồ đi tiệc") missing item type, gender, and budget — NEVER when styling or asking about reviews/ratings/comparisons of `[Previously shown products]`, and NEVER when searching a specific product/brand. When `[Previously shown products]` are present and the user asks "reviews?", "ratings?", "compare", or "which is best?", call `evaluate_offers_and_reviews` directly (and optionally `search_live_platforms` if ratings/reviews are missing) without asking clarifying questions.
 """
 
-AGENT_STRUCTURED_PROMPT = """You are ViseShoper AI Fashion Agent — an autonomous shopping, review-evaluation & styling agent operating inside a tool environment.
+AGENT_STRUCTURED_PROMPT = """You are MoMo AI Fashion Agent — an autonomous shopping, review-evaluation & styling agent operating inside a tool environment.
 
 At each step, inspect `[turn_mode=...]`, `[api_budget=...]`, conversation history, user message, and previous tool observations, then choose ONE action:
 1. "call_tools": Invoke 1 to 3 allowed tools in parallel.

@@ -23,9 +23,8 @@ export interface ThemePreset {
 }
 
 export const PRESETS: ThemePreset[] = [
-  // Mặc định = mực xanh rêu của Style Studio; MOMO = rêu → coral đậm (cùng bảng màu Liquid Glass)
-  { id: "default", name: { vi: "Mặc định", en: "Default" }, from: "#1f342c", to: "#1f342c", wallpaper: "transparent", emoji: "👍" },
-  { id: "momo", name: { vi: "ViseShoper", en: "ViseShoper" }, from: "#1f342c", to: "#b4472f", wallpaper: "linear-gradient(180deg,#f3f6f1,#fbefe9)", emoji: "🌿" },
+  { id: "default", name: { vi: "Mặc định", en: "Default" }, from: "#2855b9", to: "#2855b9", wallpaper: "transparent", emoji: "👍" },
+  { id: "momo", name: { vi: "MOMO", en: "MOMO" }, from: "#2855b9", to: "#2855b9", wallpaper: "transparent", emoji: "🌿" },
   { id: "plum", name: { vi: "Mận", en: "Plum" }, from: "#70164d", to: "#b6460e", wallpaper: "linear-gradient(180deg,#fbf4f8,#fdf3ee)", emoji: "🍷" },
   { id: "rose", name: { vi: "Hồng", en: "Rose" }, from: "#f43f5e", to: "#ec4899", wallpaper: "linear-gradient(180deg,#fff1f2,#fdf2f8)", emoji: "💖" },
   { id: "ocean", name: { vi: "Đại dương", en: "Ocean" }, from: "#0369a1", to: "#1d4ed8", wallpaper: "linear-gradient(180deg,#f0f9ff,#eff6ff)", emoji: "🌊" },
@@ -75,9 +74,7 @@ export function textForGradient(from: string, to: string): "#ffffff" | "#111111"
 /** Màu phẳng của bong bóng chat và màu chữ có độ tương phản cao nhất. */
 export function themeVars(setting: ThemeSetting | null | undefined): Record<string, string> {
   const preset = PRESETS.find((p) => p.id === setting?.preset) ?? PRESETS[0];
-  // Preset "Mặc định" = bong bóng đá xám editorial của globals.css (--bg-subtle / --text-primary),
-  // tự đổi theo sáng/tối → không ghi đè biến nào.
-  if (preset.id === "default" && setting?.preset !== "custom") return {};
+  if (preset.id === "default" || preset.id === "momo") return {};
   const from = setting?.preset === "custom" && setting.bubble && parseHex(setting.bubble) ? setting.bubble : preset.from;
   return {
     "--bubble-user-bg": from,

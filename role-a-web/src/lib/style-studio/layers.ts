@@ -4,7 +4,7 @@
  *   nón 10 → kính/dây chuyền 20 → áo 30 → túi 40 (rail trái) → quần 50 → giày 60.
  */
 import type { OutfitItemData, OutfitSlot, TileTier } from "@/components/style-studio/outfit-ui";
-import type { CandidateProduct, Combo, ComboItem } from "@/lib/contracts/outfit";
+import type { CandidateProduct, Combo, ComboItem, StylingTheme } from "@/lib/contracts/outfit";
 import { buyUrl, productSlot, type Category, type ProductCard } from "@/lib/contracts/product";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsByKind, getItemsBySubkind, resolveItemImage, type GarmentItem, type ItemSubkind } from "./outfit-catalog";
 
@@ -169,6 +169,7 @@ export function filterUsableProducts<T extends { images?: string[] }>(items: T[]
 export interface StudioSuggestion {
   combo: Combo;
   slots: OutfitSlot[];
+  stylingTheme?: StylingTheme;
 }
 
 export function studioSuggestions(
@@ -218,6 +219,23 @@ export function studioSuggestions(
     options.push({ combo, slots });
   }
   return options;
+}
+
+export function scopedStudioSuggestions(combos: Combo[], theme: StylingTheme): StudioSuggestion[] {
+  const results: StudioSuggestion[] = [];
+  for (const combo of combos) {
+    const slots = combo.items.flatMap(({ slot, product }) =>
+      product && Number.isSafeInteger(product.price) && product.price > 0 &&
+        isStudioGarment(product.title, product.category) && product.category === slot &&
+        isUsableProductImage(product.images[0])
+        ? [{ ...toSlot(candidateToUi(product)), preserveProductOnCutoutFailure: true }] : [],
+    );
+    const ids = new Set(slots.map(({ slotId }) => slotId));
+    if (ids.size !== combo.items.length || !["top", "bottom", "shoes"].every((id) => ids.has(id))) continue;
+    if (combo.outfit_total !== undefined && outfitTotal(slots) !== combo.outfit_total) continue;
+    results.push({ combo, slots, stylingTheme: theme });
+  }
+  return results;
 }
 
 type ProductLike = Pick<ProductCard, "id" | "source" | "title" | "price" | "url"> &
@@ -271,6 +289,7 @@ export function productToUi(p: ProductLike, fallbackSlot?: string): OutfitItemDa
         rating: typeof p.rating === "number" ? p.rating : undefined,
         soldCount: typeof p.sold_count === "number" ? p.sold_count : undefined,
         candidateUrls: gallery.slice(0, 5),
+        scope: Object.fromEntries(["category", "subcategory", "source_category", "tags", "gender", "age_group", "audience"].map((key) => [key, attrs[key]])),
       },
     },
   };
@@ -317,7 +336,7 @@ export function slotToComboItem(slot: OutfitSlot): ComboItem {
       price: it.productMeta?.priceAmount ?? parseVnd(it.productMeta?.price) ?? 0,
       url: savableUrl(it.productMeta?.buyUrl) ?? null,
       images: image ? [image] : [],
-      attributes: { style_studio: attrs },
+      attributes: { ...(it.productMeta?.extra?.scope as Record<string, unknown> | undefined), style_studio: attrs },
     },
   };
 }

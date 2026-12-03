@@ -1,13 +1,4 @@
 "use client";
-/**
- * Thanh trên cùng dùng chung mọi trang (nằm trong layout gốc → không bị dựng lại khi chuyển tab).
- *   - Trái: wordmark serif "ViseShoper".
- *   - Giữa: thanh tab dạng segmented; tab "Đã lưu" đếm bộ đồ + món trong giỏ.
- *   - Phải: cá nhân hóa, sáng/tối, VI/EN, tài khoản.
- *   - Đồng bộ <html data-room> theo URL (globals.css dùng để chọn vùng cuộn của từng trang).
- * usePathname có thể "treo" khi prerender route có tham số động (/c/[id]) → bọc Suspense, fallback là
- * cùng thanh tab nhưng chưa đánh dấu tab nào.
- */
 import { LogIn, LogOut, Monitor, Moon, SlidersHorizontal, Sun, UserRound } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
@@ -28,8 +19,6 @@ import { roomFor, TABS, type Room } from "./rooms";
 const noopSubscribe = () => () => {};
 /** Studio / trang Đã lưu phát sự kiện này khi thêm/xóa outfit → số trên tab "Đã lưu" cập nhật. */
 export const SAVED_CHANGED_EVENT = "momo-saved-changed";
-/** Phát sự kiện này → ChatApp mở/thu ngăn lịch sử (desktop: thu/mở ngăn; mobile: mở ngăn kéo). */
-export const TOGGLE_HISTORY_EVENT = "momo-toggle-history";
 
 export function Topbar() {
   return (
@@ -58,9 +47,9 @@ function Navigation({ pathname }: { pathname: string | null }) {
   return (
     <header className="momo-topbar">
       <Link href="/" prefetch className="momo-brand" aria-label={t("home")}>
-        Vise<span>Shoper</span>
+        momo
       </Link>
-      <nav className="momo-nav" aria-label="ViseShoper">
+      <nav className="momo-nav" aria-label="MOMO">
         <SegmentedControl className="w-full">
           {TABS.map((tab) => (
             <Link key={tab.id} href={tab.href} prefetch data-tab={tab.id} className={segmentClass} aria-current={active === tab.id ? "page" : undefined}>
@@ -88,7 +77,7 @@ function ThemeToggle() {
   const Icon = !mounted ? Monitor : theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
   const label = mounted ? `${tt("toggle")}: ${tt(theme === "light" ? "light" : theme === "dark" ? "dark" : "system")}` : tt("toggle");
   return (
-    <button type="button" className="momo-icon-btn momo-hide-sm" onClick={() => setTheme(next)} aria-label={label} title={label}>
+    <button type="button" className="icon-control surface-pill pressable momo-hide-sm" onClick={() => setTheme(next)} aria-label={label} title={label}>
       <Icon />
     </button>
   );

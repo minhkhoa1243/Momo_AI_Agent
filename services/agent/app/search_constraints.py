@@ -16,7 +16,7 @@ _MONEY = rf"({_AMOUNT})\s*({_UNITS})(?!\w)"
 _SINGLE_VND = re.compile(rf"(?:({_CURRENCY})\s*)?({_AMOUNT})(?:\s*({_UNITS}))?")
 _GROUPED_VND = rf"(?:{_GROUPED})(?![\d.,])"
 _SHORTHAND = re.compile(r"\b(\d+)\s*(trieu|tr|m)\s*(\d{1,2})\b")
-_MAX_PRICE = r"(?:\b(?:duoi|under|below|up to|toi da|khong qua|ngan sach|max|tam|khoang)\b|<=?|≤)"
+_MAX_PRICE = r"(?:\b(?:duoi|under|below|up to|toi da|khong qua|ngan sach|budget|max|tam|khoang)\b|<=?|≤)"
 _MIN_PRICE = r"(?:\b(?:tren|over|above|tu|from|at least|toi thieu|min)\b|>=?|≥)"
 _RANGE_SEPARATOR = r"(?:den|toi|to|[-–—~])"
 

@@ -25,6 +25,7 @@ from .rules import score_combo
 from .schemas import (
     CandidateProduct,
     CandidateQuery,
+    Category,
     Combo,
     ComboItem,
     ComposeRequest,
@@ -34,6 +35,7 @@ from .schemas import (
     Style,
 )
 from .style_inspiration import StyleRecommendation, StyleSlot
+from .styling_scope import CORE_SLOTS, resolve_scope
 from .trace import Tracer
 
 CANDIDATES_PER_SLOT = 12  # số ứng viên lấy từ search cho mỗi slot
@@ -356,6 +358,8 @@ class ComposeService:
         return allowed
 
     async def run(self, req: ComposeRequest, request_id: str | None = None) -> ComposeResponse:
+        if req.styling_assistant:
+            return await self._run_styling(req, request_id)
         tr = Tracer("compose", request_id)
         rng = random.Random(req.seed if req.seed is not None else 0)
         relaxed: list[str] = []
@@ -611,6 +615,114 @@ class ComposeService:
             reference_photo=recommendation.photo,
             reference_status="used" if plan else None,
             style_summary=plan.summary if plan else None,
+        )
+
+    async def _run_styling(self, req: ComposeRequest, request_id: str | None) -> ComposeResponse:
+        scope = resolve_scope(req)
+        tr = Tracer("compose", request_id)
+        budget = scope.budget
+        fixed = {
+            item.category: ComboItem(slot=item.category, locked=True, source_item=item, product=item.product)
+            for item in req.items
+            if item.locked and item.product and scope.accepts(item.product, item.category)
+        }
+        open_slots = [category for category in CORE_SLOTS if category not in fixed]
+        fixed_price = sum(item.product.price for item in fixed.values() if item.product)
+
+        async def pool(category: Category, price_cap: int | None, *, alternate: bool = False) -> list[ComboItem]:
+            query = CandidateQuery(
+                category=category,
+                keyword=scope.query(category, alternate=alternate),
+                gender=scope.gender,
+                occasion=scope.occasion,
+                styling_theme=scope.theme,
+                allow_utility=scope.utility,
+                forbid_multipack=True,
+                require_studio_ready=True,
+                price_max=price_cap,
+                limit=40,
+            )
+            try:
+                candidates = await self.search.search(query)
+            except Exception as exc:
+                tr.fail("search_styling_slot", type(exc).__name__, slot=category)
+                return []
+            valid = {
+                entry.id: entry for entry in candidates
+                if scope.accepts(entry, category) and (price_cap is None or entry.price <= price_cap)
+            }
+            # Preserve inexpensive options even when the search ranks premium options first.
+            cheapest = sorted(valid.values(), key=lambda entry: entry.price)[:5]
+            shortlist = dict.fromkeys([*list(valid)[:10], *(entry.id for entry in cheapest)])
+            return [ComboItem(slot=category, locked=False, product=valid[pid]) for pid in shortlist]
+
+        def merge(base: list[ComboItem], extra: list[ComboItem]) -> list[ComboItem]:
+            unique = {item.product.id: item for item in [*base, *extra] if item.product}
+            return sorted(unique.values(), key=lambda item: item.product.price)[:15]
+
+        def assemble(pools: list[list[ComboItem]]) -> list[tuple[float, Combo]]:
+            scored = []
+            for choice in product(*pools):
+                items = [*fixed.values(), *choice]
+                ids = [item.product.id for item in items if item.product]
+                if len(ids) != len(set(ids)):
+                    continue
+                scores, reason = score_combo(
+                    [normalize_color(item.color) for item in items],
+                    [item.style for item in items],
+                    scope.occasion,
+                    locale=req.locale,
+                )
+                combo = Combo(id=combo_id(items), items=items, score=scores, reason=reason)
+                combo.within_budget = budget is None or combo.outfit_total <= budget
+                allocation = {"tops": 0.30, "bottoms": 0.30, "shoes": 0.40}
+                balance = sum(
+                    abs(item.product.price / combo.outfit_total - allocation[item.slot])
+                    for item in items if item.product and item.slot in allocation
+                )
+                rating = sum((item.product.rating or 0) / 5 for item in items if item.product)
+                scored.append((scores.total + 0.02 * rating - 0.05 * balance, combo))
+            return scored
+
+        async with tr.step("search_styling_candidates") as step:
+            cap = max(0, budget - fixed_price - 1) if budget is not None else None
+            pools = await asyncio.gather(*(pool(category, cap) for category in open_slots))
+            scored = assemble(pools)
+            available = [entry for entry in scored if entry[1].within_budget]
+            if not available and open_slots:
+                # Try equivalent keywords before reporting a shortage or suggesting an over-budget outfit.
+                alternates = await asyncio.gather(*(pool(category, cap, alternate=True) for category in open_slots))
+                pools = [merge(base, more) for base, more in zip(pools, alternates, strict=True)]
+                scored = assemble(pools)
+                available = [entry for entry in scored if entry[1].within_budget]
+            if budget is not None and not available and not scored:
+                # A strict per-item cap can empty a slot. Only revisit those slots without a cap.
+                missing = [index for index, items in enumerate(pools) if not items]
+                expanded = await asyncio.gather(*(pool(open_slots[index], None) for index in missing))
+                for index, more in zip(missing, expanded, strict=True):
+                    pools[index] = more
+                scored = assemble(pools)
+                available = [entry for entry in scored if entry[1].within_budget]
+            step["sizes"] = ",".join(f"{slot}={len(items)}" for slot, items in zip(open_slots, pools, strict=True))
+
+        combos = self._select(available, req.num_combos)
+        if not combos and scored:
+            combos = [min(scored, key=lambda entry: (entry[1].outfit_total, -entry[0]))[1]]
+        if req.include_flatlay and combos:
+            images = await asyncio.gather(*(self.flatlay.build(combo) for combo in combos), return_exceptions=True)
+            for combo, image in zip(combos, images, strict=True):
+                if isinstance(image, str):
+                    combo.flatlay_url = image
+        for combo in combos:
+            await self.store.set(f"combo:{combo.id}", combo.model_dump_json(), COMBO_TTL_S)
+        return ComposeResponse(
+            combos=combos,
+            unavailable_slot_ids=[slot for slot, items in zip(open_slots, pools, strict=True) if not items],
+            latency_ms=tr.elapsed_ms,
+            trace=tr.steps if self.settings.debug_trace else None,
+            assistant_style=scope.theme,
+            assistant_budget=budget,
+            assistant_gender=scope.gender,
         )
 
     @staticmethod

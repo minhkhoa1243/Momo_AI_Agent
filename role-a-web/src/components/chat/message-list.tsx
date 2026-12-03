@@ -4,7 +4,6 @@ import { AlertTriangle, BookmarkCheck, Check, ChevronDown, Copy, RefreshCw, Sear
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
-import { BrandMark } from "@/components/brand/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Chip, Skeleton } from "@/components/ui/misc";
 import type { ChatMessage } from "@/hooks/use-agent-chat";
@@ -104,7 +103,7 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
               style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              {m.imageData && <img src={m.imageData} alt={t("imagePreview")} className="mb-2 max-h-56 max-w-full rounded-lg object-contain" />}
+              {m.imageData && <img src={m.imageData} alt={t("imagePreview")} className="mb-2 max-h-56 max-w-full rounded-xl object-contain" />}
               {m.content}
             </div>
           </div>
@@ -198,12 +197,7 @@ function AssistantMessage({
 
   return (
     <div className="animate-surface-rise flex flex-col gap-2">
-      {(m.content || clarify) && !error && (
-        <span className="flex items-center gap-2">
-          <BrandMark className="size-7 shrink-0" weight={8} />
-          <span className="eyebrow-label">{agentName || t("agentLabel")}</span>
-        </span>
-      )}
+      {(m.content || clarify) && !error && <span className="eyebrow-label">{agentName || t("agentLabel")}</span>}
       {m.content && !clarify && !error && (
         <div className="surface max-w-[92%] self-start whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed">{m.content}</div>
       )}

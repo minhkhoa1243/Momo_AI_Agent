@@ -9,15 +9,17 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, computed_field, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from app.schemas.chat import UserProfileContext
 from app.schemas.product import SlottedProduct, product_slot
+from app.search_constraints import parse_vnd_price
 
 Category = Literal["tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"]
 Gender = Literal["male", "female", "unisex"]
 Occasion = Literal["work", "casual", "date", "party", "sport"]
 Style = Literal["sporty", "street", "casual", "smart_casual", "formal"]
+StylingTheme = Literal["casual", "work", "date", "party", "sport", "old_money", "streetwear", "minimalist"]
 Size = Literal["S", "M", "L", "XL"]
 RenderStatus = Literal["queued", "running", "done", "failed"]
 
@@ -52,6 +54,13 @@ class CandidateProduct(SlottedProduct):
     rating_count: int | None = None
     sold_count: int | None = None
     attributes: dict[str, Any] = Field(default_factory=dict)  # color, style, material, fit...
+
+    @field_validator("price", mode="before")
+    @classmethod
+    def normalize_price(cls, value):
+        if isinstance(value, str):
+            return parse_vnd_price(value) or value
+        return value
 
 
 # ---------- Món đồ tách từ ảnh ----------
@@ -98,6 +107,8 @@ class CandidateQuery(BaseModel):
     forbid_multipack: bool = False
     require_studio_ready: bool = False
     fast_mode: bool = False
+    styling_theme: StylingTheme | None = None
+    allow_utility: bool = False
     price_max: int | None = None
     exclude_ids: list[str] = Field(default_factory=list)
     limit: int = 12
@@ -114,6 +125,7 @@ class ComposeConstraints(BaseModel):
 class ComposeRequest(BaseModel):
     items: list[GarmentItem] = Field(min_length=1, max_length=6)
     constraints: ComposeConstraints = Field(default_factory=ComposeConstraints)
+    styling_assistant: bool = False
     user_preferences: UserProfileContext | None = None
     gender: Gender | None = None
     num_combos: int = Field(default=3, ge=1, le=6)
@@ -188,6 +200,11 @@ class Combo(BaseModel):
         """Tiền mua thêm (VNĐ), bỏ qua các món đã khóa hoặc đã có."""
         return sum(item.product.price for item in self.items if item.product and not item.locked and not item.owned)
 
+    @computed_field
+    @property
+    def outfit_total(self) -> int:
+        return sum(item.product.price for item in self.items if item.product)
+
 
 class OutfitReference(BaseModel):
     title: str
@@ -209,6 +226,9 @@ class ComposeResponse(BaseModel):
     references: list[OutfitReference] = Field(default_factory=list)
     reference_status: Literal["used", "unavailable"] | None = None
     style_summary: str | None = None
+    assistant_style: StylingTheme | None = None
+    assistant_budget: int | None = None
+    assistant_gender: Gender | None = None
     reference_photo: OutfitPhotoReference | None = None
 
 

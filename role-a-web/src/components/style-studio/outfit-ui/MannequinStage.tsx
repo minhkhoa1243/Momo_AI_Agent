@@ -3,7 +3,6 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 type Status = "loading" | "ready" | "unavailable";
 
@@ -70,20 +69,12 @@ export default function MannequinStage({ modelUrl, yaw, onYawChange }: {
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 12);
     camera.position.set(0, 1.20, 4.8);
     camera.lookAt(0, 0.89, 0);
-    // Ánh sáng studio mềm: môi trường phòng (IBL) cho phản xạ dịu + đèn key/fill trung tính, ấm nhẹ
-    // để hình nhân hòa vào canvas editorial (giấy alabaster / than chì) thay vì ánh xanh lạnh.
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envMap = pmrem.fromScene(roomEnv, 0.04).texture;
-    roomEnv.dispose();
-    scene.environment = envMap;
-    scene.environmentIntensity = 0.55;
-    scene.add(new THREE.HemisphereLight(0xfffcf5, 0xd9d6cf, 1.35));
-    const key = new THREE.DirectionalLight(0xfff6ea, 1.7);
+    scene.add(new THREE.HemisphereLight(0xfff9ee, 0xc0cbd4, 2.05));
+    const key = new THREE.DirectionalLight(0xfff4e1, 2.2);
     key.position.set(-2.2, 3.3, 4);
-    const fill = new THREE.DirectionalLight(0xf5f4f0, 0.7);
-    fill.position.set(2.5, 2.4, -2);
-    scene.add(key, fill);
+    const rim = new THREE.DirectionalLight(0xd8e9ff, 1.05);
+    rim.position.set(2.5, 2.4, -2);
+    scene.add(key, rim);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.03;
@@ -130,8 +121,6 @@ export default function MannequinStage({ modelUrl, yaw, onYawChange }: {
       if (modelRef.current) disposeModel(modelRef.current);
       modelRef.current = null;
       drawRef.current = () => {};
-      envMap.dispose();
-      pmrem.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();

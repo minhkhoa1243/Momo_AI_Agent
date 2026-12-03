@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..schemas import CandidateProduct, CandidateQuery, Category, Gender
+from ..styling_scope import StylingScope
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "products_sample.json"
 
@@ -62,6 +63,8 @@ class BPipelineProductSearch:
 
     name = "b_pipeline"
     _FAST_POOL_TTL_S = 120.0
+    # Up to three shopping rounds must fit inside the BFF compose request deadline.
+    _STYLING_CONNECTOR_TIMEOUT_S = 10.0
 
     def __init__(self, search_engine: Any = None, ranking_engine: Any = None, repo: Any = None) -> None:
         if search_engine is not None and ranking_engine is not None:
@@ -181,6 +184,10 @@ class BPipelineProductSearch:
         from ..product_cutout import is_current_cutout_url
 
         intent = self._to_b_request(q)
+        scope = (
+            StylingScope(q.styling_theme, q.occasion or "casual", q.gender, q.price_max, q.allow_utility)
+            if q.styling_theme else None
+        )
         threshold = 0.25 if (q.keyword and q.fast_mode) else (0.35 if q.keyword else 0.20)
 
         raw_products: list[Any] = []
@@ -205,6 +212,7 @@ class BPipelineProductSearch:
                 intent,
                 limit_per_source=max(48 if q.fast_mode else 40, q.limit * 3),
                 should_supplement=should_sup,
+                **({"all_sources": True, "connector_timeout_cap_seconds": self._STYLING_CONNECTOR_TIMEOUT_S} if scope else {}),
             )
             raw_products = search_res.products
 
@@ -221,6 +229,8 @@ class BPipelineProductSearch:
                 continue
             cand = self._from_b_card(card)
             if cand.category != q.category:
+                continue
+            if scope and not scope.accepts(cand, q.category):
                 continue
             if q.require_studio_ready and cand.attributes.get("studio_ready") is False:
                 continue

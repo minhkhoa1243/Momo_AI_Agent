@@ -113,6 +113,25 @@ def test_all_sources_searches_the_live_marketplace_even_with_a_full_catalog():
     assert live.calls == 1
 
 
+def test_styling_search_keeps_other_sources_when_one_connector_times_out():
+    class SlowCatalog(BaseConnector):
+        name = "indexed_catalog"
+        timeout_seconds = 15
+
+        async def search(self, intent, limit=30):
+            await asyncio.sleep(1)
+            pytest.fail("Slow connector should have been cancelled")
+
+    live = _LiveMockConnector()
+    engine = ParallelSearchEngine([SlowCatalog()], InMemoryTTLCache(), fallback_connectors=[live])
+    intent = ParsedIntent(raw_query="Quần jeans nam", category="bottoms", require_studio_ready=True)
+    result = asyncio.run(engine.search(intent, all_sources=True, connector_timeout_cap_seconds=0.02))
+
+    assert live.calls == 1
+    assert result.failed_sources == ["indexed_catalog"]
+    assert [p.id for p in result.products] == ["tiki:live-jean-1"]
+
+
 def test_search_and_chat_keep_budget_when_supplementing_sparse_catalog(tmp_path: Path):
     class SparseCatalog(BaseConnector):
         name = "indexed_catalog"

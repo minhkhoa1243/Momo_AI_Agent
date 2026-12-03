@@ -1,5 +1,5 @@
 "use client";
-/** Viên nang nhập nổi + hàng chip tiêu chí ngay phía trên (Overview §5). Enter gửi, Shift+Enter xuống dòng. */
+/** Ô nhập + hàng chip tiêu chí ngay trên ô nhập (Overview §5). Enter gửi, Shift+Enter xuống dòng. */
 import { ArrowUp, ImagePlus, Square, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRef, useState, type CSSProperties } from "react";
@@ -72,8 +72,6 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
     setImageError("");
   }
 
-  const canSend = Boolean(text.trim() || imageData) && !readingImage && !disabled;
-
   return (
     <div className="chat-dock">
       <GlassToolbar className="chat-dock__surface">
@@ -136,7 +134,7 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
               <Square className="fill-current" />
             </Button>
           ) : (
-            <Button size="icon" type="submit" disabled={!canSend} aria-label={t("send")}>
+            <Button size="icon" type="submit" disabled={(!text.trim() && !imageData) || readingImage || disabled} aria-label={t("send")}>
               <ArrowUp />
             </Button>
           )}

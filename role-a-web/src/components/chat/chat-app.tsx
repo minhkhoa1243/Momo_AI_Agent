@@ -1,18 +1,18 @@
 "use client";
 /**
- * Ứng dụng chat 2 vùng: ngăn lịch sử trái (thu gọn được từ thanh trên cùng) · chat giữa (có kết quả).
+ * Ứng dụng chat 2 vùng: lịch sử trái · chat giữa (có kết quả). Thanh outfit mẫu bên phải đã bỏ để khung chat rộng, gọn.
  * Trên điện thoại (390px): lịch sử là ngăn kéo, kết quả là danh sách gọn + trang "Xem tất cả".
  *
  * Dùng chung cho "/" và "/c/[id]". Khi hội thoại MỚI được tạo giữa lúc đang stream, URL đổi bằng
  * history.replaceState (không điều hướng) để không cắt stream; ref `knownId` chặn việc nạp lại.
  */
-import { ArrowRight, Bug, Menu, Plus } from "lucide-react";
+import { ArrowRight, Bug, Menu, MessageSquarePlus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { HistorySidebar } from "@/components/history/sidebar";
-import { SAVED_CHANGED_EVENT, TOGGLE_HISTORY_EVENT } from "@/components/shell/glass-topbar";
+import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SectionHeading } from "@/components/ui/design";
 import { useCart } from "@/hooks/use-cart";
@@ -58,7 +58,6 @@ export function ChatApp() {
   const [chips, setChips] = useState<Chip[]>([]);
   const [chatTheme, setChatTheme] = useState<ThemeSetting | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [serverItems, setServerItems] = useState<Conversation[]>([]);
   const [savedOutfits, setSavedOutfits] = useState<SavedOutfit[]>([]);
@@ -287,16 +286,6 @@ export function ChatApp() {
     };
   }, [isUser, savedVersion]);
 
-  // Nút lịch sử (chat-subbar): desktop → thu/mở ngăn; mobile → mở ngăn kéo
-  useEffect(() => {
-    const toggle = () => {
-      if (window.matchMedia("(min-width: 1024px)").matches) setSidebarCollapsed((c) => !c);
-      else setSidebarOpen((o) => !o);
-    };
-    window.addEventListener(TOGGLE_HISTORY_EVENT, toggle);
-    return () => window.removeEventListener(TOGGLE_HISTORY_EVENT, toggle);
-  }, []);
-
   useEffect(() => {
     window.addEventListener("momo-history-changed", refreshHistory);
     window.addEventListener(SAVED_CHANGED_EVENT, refreshSaved);
@@ -463,7 +452,6 @@ export function ChatApp() {
         activeId={chat.conversationId}
         guest={!isUser}
         open={sidebarOpen}
-        collapsed={sidebarCollapsed}
         onClose={() => setSidebarOpen(false)}
         onNew={newChat}
         onRename={(id, title) => void mutate(id, { title })}
@@ -473,7 +461,7 @@ export function ChatApp() {
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="chat-subbar relative flex min-h-14 shrink-0 items-center gap-2 px-[var(--gutter)]">
           <Button variant="outline" size="icon" aria-controls="chat-history" aria-expanded={sidebarOpen}
-            onClick={() => window.dispatchEvent(new Event(TOGGLE_HISTORY_EVENT))} aria-label={ta("history")}>
+            onClick={() => setSidebarOpen((open) => !open)} aria-label={ta("history")}>
             <Menu />
           </Button>
           <button
@@ -493,9 +481,9 @@ export function ChatApp() {
           <div className="ml-auto flex items-center gap-1">
             {debug && <Bug className="size-4 text-warning" aria-label={t("debug")} />}
             {chat.messages.length > 0 && (
-              <button type="button" className="grid size-8 place-items-center rounded-full text-foreground transition-colors hover:bg-subtle lg:hidden" onClick={newChat} aria-label={ta("newChat")}>
-                <Plus className="size-4" />
-              </button>
+              <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={newChat} aria-label={ta("newChat")}>
+                <MessageSquarePlus />
+              </Button>
             )}
             <ThemePicker value={chatTheme} onChange={onTheme} />
           </div>
