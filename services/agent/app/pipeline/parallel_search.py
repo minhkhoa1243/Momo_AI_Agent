@@ -59,6 +59,7 @@ class ParallelSearchEngine:
         cache_ttl_seconds: int = 300,
         fallback_connectors: list[BaseConnector] | None = None,
         api_budget: ApiBudgetGovernor | None = None,
+        affiliate_rewriter: Callable[[Product], Product] | None = None,
     ):
         self._connectors = connectors
         self._fallback_connectors = list(fallback_connectors or [])
@@ -66,6 +67,12 @@ class ParallelSearchEngine:
         self._timeout = timeout_seconds
         self._cache_ttl = cache_ttl_seconds
         self._api_budget = api_budget
+        self._affiliate_rewriter = affiliate_rewriter
+
+    def _apply_affiliate(self, products: list[Product]) -> list[Product]:
+        if self._affiliate_rewriter is None:
+            return products
+        return [self._affiliate_rewriter(p) for p in products]
 
     @staticmethod
     def _cache_key(
@@ -157,7 +164,12 @@ class ParallelSearchEngine:
             if self._api_budget is not None:
                 if connector.name in _GEMINI_LIVE_CONNECTORS and ApiBudgetGovernor.is_rate_limit_error(exc):
                     self._api_budget.record_rate_limit("gemini")
-                elif "403" in str(exc) and connector.name in {"tiki_live", "woocommerce_store", "rvb_store", "hi_store"}:
+                elif "403" in str(exc) and connector.name in {
+                    "tiki_live",
+                    "woocommerce_store",
+                    "rvb_store",
+                    "hi_store",
+                }:
                     self._api_budget.record_connector_block(connector.name, err)
             return (
                 connector.name,
@@ -208,8 +220,9 @@ class ParallelSearchEngine:
         if use_cache:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
+                cached_prods = self._apply_affiliate([Product.model_validate(p) for p in cached.get("products", [])])
                 return ParallelSearchResult(
-                    products=[Product.model_validate(p) for p in cached.get("products", [])],
+                    products=cached_prods,
                     failed_sources=cached.get("failed_sources", []),
                     cache_hit=True,
                     connector_stats=cached.get("connector_stats", []),
@@ -249,14 +262,10 @@ class ParallelSearchEngine:
             has_gemini_web = any(c.name == "gemini_web_search" for c in (*active, *extra))
             if has_gemini_web and not only_shopee_tiktok:
                 extra = [
-                    c
-                    for c in extra
-                    if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
+                    c for c in extra if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
                 ]
                 active = [
-                    c
-                    for c in active
-                    if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
+                    c for c in active if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
                 ]
             elif only_shopee_tiktok:
                 promoted = [c for c in extra if c.name == "shopee_tiktok_search"]
@@ -303,8 +312,11 @@ class ParallelSearchEngine:
                 fb_outcomes = await asyncio.gather(
                     *(
                         self._run_connector(
-                            c, intent, limit_per_source,
-                            session_key=session_key, timeout_cap_seconds=connector_timeout_cap_seconds,
+                            c,
+                            intent,
+                            limit_per_source,
+                            session_key=session_key,
+                            timeout_cap_seconds=connector_timeout_cap_seconds,
                         )
                         for c in extra
                     )
@@ -318,7 +330,7 @@ class ParallelSearchEngine:
                         # The live listing supersedes the indexed copy, including its price.
                         deduped[p.id] = p
 
-        products = list(deduped.values())
+        products = self._apply_affiliate(list(deduped.values()))
         if use_cache and products:
             await self._cache.set_json(
                 cache_key,
