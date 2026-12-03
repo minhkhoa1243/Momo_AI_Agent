@@ -84,7 +84,7 @@ _PREV_PRODUCTS_FOLLOWUP_RE = re.compile(
     r"compare|comparison|which\s+(?:one|is\s+best|is\s+better|should\s+i)|best\s+one|cheapest\s+one|"
     r"danh\s+gia|binh\s+luan|(?:may|bao\s+nhieu|so|diem)\s+sao|\d+(?:[.,]\d+)?\s*sao|"
     r"chat\s+luong|co\s+tot\s+khong|co\s+nen\s+mua|so\s+sanh|"
-    r"cai\s+nao\s+(?:tot|on|re|dep|dang\s+mua)|mon\s+nao\s+(?:tot|on|re|dep)"
+    r"(?:cai|mon|mau)\s+nao\s+(?:tot|on|ok|oke|okay|duoc|re|dep|dang\s+mua)"
     r")\b",
     re.IGNORECASE,
 )
