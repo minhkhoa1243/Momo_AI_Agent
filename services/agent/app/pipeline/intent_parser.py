@@ -13,6 +13,7 @@ from app.providers.llm import LLMProvider, TokenUsage
 from app.schemas.chat import UserProfileContext
 from app.schemas.intent import ChipType, ClarifyQuestion, ParsedIntent
 from app.schemas.product import ProductSource
+from app.search_constraints import brand_key, mentions_brand, price_bounds, without_vnd_amounts
 
 INTENT_SYSTEM_PROMPT = """You are the shopping intent parser for MOMO AI Agent (Vietnamese + English fashion assistant).
 Convert the user's message into a structured ParsedIntent JSON.
@@ -335,10 +336,6 @@ _SHOPPING_ACTION_HINTS = (
     " search ",
 )
 _SHORTHAND_MONEY = re.compile(r"\b(\d+)\s*(tr|trieu|m)\s*(\d{1,2})\b")
-MONEY_PATTERN = (
-    r"(\d{1,3}(?:[., ]\d{3})+(?=\s*(?:dong|vnd|d)\b)|\d+(?:[.,]\d+)?)"
-    r"\s*(million|trieu|nghin|ngan|dong|vnd|tr|k|m|d)\b"
-)
 GENDER_REPLY = r"\b(nam|nu|men|women|male|female|unisex)\b"
 BRAND_PREFIX = re.compile(r"^(?:local brand|brand|thuong hieu)\s+", re.I)
 
@@ -353,6 +350,53 @@ def _brand_candidate(message: str) -> tuple[str | None, bool]:
     if re.fullmatch(r"[^\W\d][\w .&+'’\-]{1,62}", cleaned) and 1 <= len(cleaned.split()) <= 4:
         return cleaned, bool(prefix)
     return None, False
+
+
+_NON_BRAND_TERMS = {
+    "nam", "nu", "men", "women", "male", "female", "unisex", "tre em",
+    "do", "quan ao", "thoi trang", "fashion", "clothes", "hang moi",
+    "shopee", "tiki", "lazada", "tiktok", "tiktok shop", "local brand",
+    "tim kiem", "search", "review", "reviews", "price", "gia", "xin chao",
+}
+
+_ITEM_BRAND = re.compile(
+    r"\b(?:quần\s+(?:đùi|ngắn|shorts?|dài|jeans?|tây|âu)|áo\s+(?:thun|polo|khoác|sơ\s+mi)|"
+    r"giày\s+(?:lười|thể\s+thao|sneakers?|boots?)|váy|đầm|shorts?|sneakers?|loafers?|boots?|t-shirts?|jackets?|"
+    r"áo|quần|giày|túi|hoodies?|blazers?|skirts?|dresses)\b",
+    re.I,
+)
+
+
+def _brand_from_item_query(message: str) -> str | None:
+    item = _ITEM_BRAND.search(message)
+    if not item:
+        return None
+    tail = re.split(
+        r"(?:^|\s+)(?:dưới|duoi|trên|tren|under|over|tối đa|từ|from|tại|ở|on|nam|nữ|men|women|budget)\b|\s*[<>≤≥]|"
+        r"\s+(?=\d[\d.,]*(?:k|tr|m|₫|đ)\b|\d{3,}\b)",
+        message[item.end():].strip(),
+        maxsplit=1,
+        flags=re.I,
+    )[0]
+    explicit = re.match(r"(?:của|brand|thương hiệu)\s+", tail, re.I)
+    if explicit:
+        return _brand_candidate(tail[explicit.end():])[0]
+    norm_tail = normalize_vi(tail)
+    # Treat residual descriptors as keywords, and keep plausible new names even when typed in lowercase.
+    descriptors = r"\b(?:nam|nu|men|women|mau|dep|re|tot|gon|dai|ngan|ong|chat|cotton|linen|kaki|jeans?|"
+    descriptors += r"the thao|cao cap|form|slim|oversize|size|de|ben|gia|budget|trang|den|do|xanh|kem|be|with|for|"
+    descriptors += r"vai|chong|di|mac|kieu|dang|nhieu|mem|day|mong|nhe|thoang|hot|sang|cong so|basic)\b"
+    garment_term = any(
+        re.search(rf"\b{re.escape(term)}\b", norm_tail)
+        for _, terms in CATEGORY_PATTERNS
+        for term in terms
+    )
+    if tail and not garment_term and not re.search(descriptors, norm_tail) and not infer_color(tail):
+        return _brand_candidate(tail)[0]
+    head = message[:item.start()].strip()
+    if head and head[0].isupper() and not any(hint in f" {normalize_vi(head)} " for hint in _SHOPPING_ACTION_HINTS):
+        return _brand_candidate(head)[0]
+    return None
 
 
 def _normalize_money_shorthand(norm_text: str) -> str:
@@ -384,48 +428,27 @@ def _extract_sources(text: str) -> tuple[list[ProductSource], list[ProductSource
     return list(dict.fromkeys(included)), list(dict.fromkeys(excluded))
 
 
-def _parse_money_token(num_str: str, unit: str) -> int:
-    u = unit.lower().strip()
-    if u in ("dong", "vnd", "d") and re.fullmatch(r"\d{1,3}(?:[., ]\d{3})+", num_str):
-        return int(re.sub(r"\D", "", num_str))
-    val = float(num_str.replace(" ", "").replace(",", "."))
-    if u in ("tr", "trieu", "m", "million"):
-        return int(round(val * 1_000_000))
-    if u in ("k", "nghin", "ngan"):
-        return int(round(val * 1_000))
-    return int(round(val))
-
-
-def _extract_prices(norm_text: str) -> tuple[int | None, int | None]:
-    text = _normalize_money_shorthand(norm_text)
-    # Range: "300k den 600k" / "300k - 600k" / "from 300k to 600k"
-    range_match = re.search(
-        rf"{MONEY_PATTERN}\s*(?:den|toi|to|[-–—~])\s*{MONEY_PATTERN}",
-        text,
+def apply_profile_defaults(intent: ParsedIntent, profile: UserProfileContext | None) -> ParsedIntent:
+    if not profile or intent.is_conversational:
+        return intent
+    default_size = None
+    if intent.category == "bottoms":
+        default_size = profile.bottom_size or profile.size
+    elif intent.category in {"tops", "outerwear", "dresses"}:
+        default_size = profile.top_size or profile.size
+    return intent.model_copy(
+        update={
+            "gender": intent.gender or profile.gender,
+            "price_max": profile.default_budget
+            if intent.price_min is None and intent.price_max is None
+            else intent.price_max,
+            "size": intent.size or default_size,
+            "preferred_colors": [color for value in profile.liked_colors if (color := normalize_color(value))],
+            "avoided_colors": [color for value in profile.avoided_colors if (color := normalize_color(value))],
+            "preferred_sources": profile.preferred_sources,
+            "preferred_styles": profile.styles,
+        }
     )
-    if range_match:
-        pmin = _parse_money_token(range_match.group(1), range_match.group(2))
-        pmax = _parse_money_token(range_match.group(3), range_match.group(4))
-        return min(pmin, pmax), max(pmin, pmax)
-
-    # Max price: "duoi 500k", "under 500k", "< 500k", "toi da 1 trieu"
-    max_match = re.search(
-        rf"(?:\b(?:duoi|under|below|up to|toi da|ngan sach|max|tam|khoang)\b|<=?|≤)\s*{MONEY_PATTERN}",
-        text,
-    )
-    # Min price: "tren 500k", "over 500k"
-    min_match = re.search(rf"(?:\b(?:tren|over|tu)\b|>=?|≥)\s*{MONEY_PATTERN}", text)
-    pmin = _parse_money_token(min_match.group(1), min_match.group(2)) if min_match else None
-    pmax = _parse_money_token(max_match.group(1), max_match.group(2)) if max_match else None
-
-    # Bare budget token without prefix (e.g. "áo thun 500k") -> treat as price_max ceiling
-    if pmin is None and pmax is None:
-        bare = re.search(rf"\b{MONEY_PATTERN}", text)
-        if bare:
-            val = _parse_money_token(bare.group(1), bare.group(2))
-            if val >= 20_000:
-                pmax = val
-    return pmin, pmax
 
 
 class IntentParser:
@@ -441,10 +464,18 @@ class IntentParser:
         if intent.brand or intent.is_refinement:
             return intent.brand
         candidate, explicit = _brand_candidate(message)
-        if not candidate or (not explicit and (intent.category or intent.occasion)):
+        if intent.category:
+            candidate = _brand_from_item_query(message)
+            explicit = bool(candidate and re.search(r"\b(?:của|brand|thương hiệu)\b", message, re.I))
+        if not candidate or (not explicit and intent.occasion):
             return None
         norm = normalize_vi(candidate)
-        if not explicit and (norm in _CONVERSATIONAL_EXACT or any(p in f" {norm} " for p in _PROFANITY_OR_VENTING)):
+        if not explicit and (
+            norm in _CONVERSATIONAL_EXACT
+            or norm in _NON_BRAND_TERMS
+            or any(p in f" {norm} " for p in _PROFANITY_OR_VENTING)
+            or any(hint in f" {norm} " for hint in _SHOPPING_ACTION_HINTS)
+        ):
             return None
         if self._find_brand:
             try:
@@ -453,7 +484,7 @@ class IntentParser:
                     return brand
             except Exception:
                 pass
-        return candidate if explicit else None
+        return candidate
 
     async def parse(
         self,
@@ -493,15 +524,11 @@ class IntentParser:
         has_source_instruction = bool(requested_sources or excluded_sources)
         llm_intent, usage = None, TokenUsage()
         if not (rule_intent.brand or answering_clarification or (has_source_instruction and rule_intent.is_refinement)):
-            prompt = (
-                f"User message ({locale}): {message}\n"
-                f"Previous intent: {previous_intent}\n"
-                f"User profile: {profile.model_dump() if profile else None}\n"
-            )
+            prompt = f"User message ({locale}): {message}\nPrevious intent: {previous_intent}\n"
             llm_intent, usage = await self._llm.generate_structured(
                 prompt=prompt,
                 response_model=ParsedIntent,
-                system_instruction=INTENT_SYSTEM_PROMPT,
+                system_instruction=INTENT_SYSTEM_PROMPT + (profile.prompt_context() if profile else ""),
                 temperature=0.0,
             )
         intent = llm_intent or rule_intent
@@ -563,7 +590,8 @@ class IntentParser:
         if candidate and intent.brand and not intent.is_refinement and not intent.category:
             name = normalize_vi(intent.brand)
             entered = normalize_vi(_BRAND_ALIASES.get(normalize_vi(candidate), candidate))
-            if entered.startswith(name) and entered[len(name) :] in {"", " studio", " official", " aesthetic club"}:
+            same_brand = brand_key(entered) == brand_key(name)
+            if same_brand or (entered.startswith(name) and entered[len(name) :] in {" studio", " aesthetic club"}):
                 intent.keywords_vi = [intent.brand]
                 intent.keywords_en = []
 
@@ -580,7 +608,7 @@ class IntentParser:
             intent = intent.model_copy(update={"chips": intent.chips})
             intent = ParsedIntent.model_validate(intent.model_dump())
         if ui_price_min is not None or ui_price_max is not None:
-            explicit_min, explicit_max = _extract_prices(normalize_vi(message))
+            explicit_min, explicit_max = price_bounds(message)
             if ui_price_min is not None:
                 intent.price_min = max(ui_price_min, explicit_min) if explicit_min is not None else ui_price_min
             if ui_price_max is not None:
@@ -588,7 +616,7 @@ class IntentParser:
         if ui_sources:
             intent.include_sources = list(ui_sources)
 
-        return intent, usage
+        return apply_profile_defaults(intent, profile), usage
 
     def parse_deterministic(
         self,
@@ -646,7 +674,7 @@ class IntentParser:
         )
         category = None if is_multi_item else (matched_categories[0] if matched_categories else None)
 
-        price_min, price_max = _extract_prices(norm_raw)
+        price_min, price_max = price_bounds(message)
         requested_sources, omitted_sources = _extract_sources(norm_raw)
         clarification_reply = (
             previous_intent
@@ -716,9 +744,13 @@ class IntentParser:
                 brand = canonical
                 break
         for b in self._brands:
-            if re.search(rf"\b{re.escape(normalize_vi(b))}\b", norm_raw):
+            if mentions_brand(message, b):
                 brand = b
                 break
+
+        brand_only = bool(brand and brand_key(message) == brand_key(brand))
+        if brand_only:
+            category = None
 
         # Prices
         if price_min is None and price_max is None:
@@ -1023,7 +1055,8 @@ class IntentParser:
             "hey",
             "thanks",
         }
-        raw_tokens = [t for t in re.split(r"[\s,./!?&+()-]+", re.sub(r"['’]s\b", "", garment_text.strip())) if t]
+        keyword_text = without_vnd_amounts(garment_text)
+        raw_tokens = [t for t in re.split(r"[\s,./!?&+()-]+", re.sub(r"['’]s\b", "", keyword_text.strip())) if t]
         keywords_vi: list[str] = list(base.get("keywords_vi", [])) if is_refinement else []
         if not is_refinement:
             cleaned = [
@@ -1034,12 +1067,10 @@ class IntentParser:
                 and (t.lower() != "vay" or category in {"dresses", "bottoms"})
                 and not re.fullmatch(r"\d+(?:[.,]\d+)?(?:k|m|tr|trieu|million)(?:\d{1,2})?|\d+", normalize_vi(t))
             ]
-            if has_shorts_phrase(message):
-                keywords_vi.extend(("quần short", "quần đùi", "quần ngắn"))
             if cleaned:
-                phrase = " ".join(cleaned[:5])
-                if phrase not in keywords_vi:
-                    keywords_vi.append(phrase)
+                keywords_vi.append(" ".join(cleaned[:5]))
+            if has_shorts_phrase(message):
+                keywords_vi.extend(phrase for phrase in ("quần short", "quần đùi", "quần ngắn") if phrase not in keywords_vi)
             for tok in cleaned:
                 if len(tok) >= 3 and tok not in keywords_vi:
                     keywords_vi.append(tok)
@@ -1070,6 +1101,9 @@ class IntentParser:
         for k, en_val in en_hints.items():
             if k in norm and en_val not in keywords_en:
                 keywords_en.append(en_val)
+
+        if brand_only and brand:
+            keywords_vi, keywords_en = [brand], []
 
         # Conversational / non-shopping gate: greetings, acknowledgements ('ok', 'ok k'),
         # profanity/venting ('má mày', 'wtf'), or 1-3 word filler with zero shopping signals.

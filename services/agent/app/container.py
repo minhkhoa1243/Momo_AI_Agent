@@ -108,6 +108,12 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         or (brand_shops_enabled and repo.name != "supabase")
     )
 
+    extractor = AgenticWebExtractor(
+        llm=llm,
+        enable_crawl4ai=cfg.enable_crawl4ai,
+        enable_jina_reader=cfg.enable_jina_reader,
+        timeout_seconds=cfg.extractor_timeout_seconds,
+    )
     gemini_db = GeminiDatabaseConnector(
         repo=repo,
         llm=llm,
@@ -145,6 +151,12 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     )
     brand_shops = ShopifyHaravanConnector(enabled_live=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds)
     connectors: list[BaseConnector] = [
+        SerperShoppingConnector(
+            api_key=cfg.all_serper_api_keys[0] if cfg.all_serper_api_keys else "",
+            timeout_seconds=cfg.serper_search_timeout_seconds,
+            key_pool=key_pools.get("serper"),
+            extractor=extractor,
+        ),
         primary_db_connector,
         brand_shops,
         TikiPublicConnector(enabled=auto_live_tiki, timeout_seconds=cfg.source_timeout_seconds),
@@ -155,11 +167,6 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         ),
         RVBStoreConnector(enabled=brand_shops_enabled, timeout_seconds=cfg.source_timeout_seconds),
         HiStoreConnector(enabled=brand_shops_enabled, timeout_seconds=max(cfg.source_timeout_seconds, 9.0)),
-        SerperShoppingConnector(
-            api_key=cfg.all_serper_api_keys[0] if cfg.all_serper_api_keys else "",
-            timeout_seconds=cfg.source_timeout_seconds,
-            key_pool=key_pools.get("serper"),
-        ),
     ]
 
     fallback_connectors: list[BaseConnector] = []
@@ -197,12 +204,6 @@ def build_container(settings: Settings | None = None) -> AppContainer:
             ]
         )
 
-    extractor = AgenticWebExtractor(
-        llm=llm,
-        enable_crawl4ai=cfg.enable_crawl4ai,
-        enable_jina_reader=cfg.enable_jina_reader,
-        timeout_seconds=cfg.extractor_timeout_seconds,
-    )
     intent_parser = IntentParser(llm=llm, find_brand=repo.find_brand)
     search_engine = ParallelSearchEngine(
         connectors=connectors,

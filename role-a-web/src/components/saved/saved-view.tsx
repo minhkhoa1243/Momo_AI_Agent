@@ -3,41 +3,49 @@
  * Tab "Đã lưu" — tủ đồ các outfit đã lưu từ Style Studio (GET/DELETE /api/outfits, Supabase).
  * Mở lại: /studio?outfit=<id> (Studio tự nạp outfit). Khách: mời đăng nhập rồi quay lại đây.
  */
-import { ArrowUpRight, Plus, Trash2 } from "lucide-react";
+import { ArrowUpRight, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CountBadge, SectionHeading } from "@/components/ui/design";
 import { Skeleton } from "@/components/ui/misc";
+import { useCart } from "@/hooks/use-cart";
 import { useViewer } from "@/hooks/use-viewer";
 import { api } from "@/lib/api-client";
+import { guestOutfits } from "@/lib/guest-outfits";
+import { productSlot } from "@/lib/contracts/product";
 import type { SavedOutfit } from "@/lib/store/types";
 import { resolveItemImage } from "@/lib/style-studio/outfit-catalog";
 import { cn, formatVnd } from "@/lib/utils";
 
 export function SavedView() {
   const t = useTranslations("saved");
+  const tc = useTranslations("cart");
+  const cart = useCart();
   const { info } = useViewer();
   const isUser = info?.viewer.kind === "user";
   const [items, setItems] = useState<SavedOutfit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isUser) return;
+    if (!info) return;
     let alive = true;
-    api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" })
+    const source = isUser ? api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" }) : Promise.resolve({ items: guestOutfits.list() });
+    source
       .then((d) => alive && setItems(d.items))
       .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       alive = false;
     };
-  }, [isUser]);
+  }, [info, isUser]);
 
   async function remove(o: SavedOutfit) {
     if (!window.confirm(t("deleteConfirm"))) return;
     try {
-      await api(`/api/outfits/${o.id}`, { method: "DELETE" });
+      if (isUser) await api(`/api/outfits/${o.id}`, { method: "DELETE" });
+      else guestOutfits.remove(o.id);
       setItems((l) => (l ?? []).filter((x) => x.id !== o.id));
       window.dispatchEvent(new Event(SAVED_CHANGED_EVENT));
     } catch (e) {
@@ -46,63 +54,76 @@ export function SavedView() {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-12 pt-8 sm:px-6">
-      <header className="flex flex-col items-center gap-1 text-center">
-        <p className="eyebrow-label">{t("eyebrow")}</p>
-        <h1 className="text-[clamp(30px,4vw,44px)] font-bold leading-snug tracking-tight">{t("title")}</h1>
-        <p className="max-w-md text-sm text-muted-foreground">{t("subtitle")}</p>
-      </header>
+    <main className="wardrobe-page">
+      <SectionHeading eyebrow={t("eyebrow")} title={t("title")} subtitle={t("subtitle")} />
 
-      {!info ? (
-        <Grid>
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="glass h-80 rounded-[28px]" />
-          ))}
-        </Grid>
-      ) : !isUser ? (
-        <div className="glass-strong animate-glass-rise mx-auto flex max-w-md flex-col items-center gap-3 rounded-[32px] p-8 text-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/blender-icons/liquid-glass-box.png" alt="" width={88} height={88} className="momo-float size-22" />
-          <p className="text-2xl font-semibold">{t("guestTitle")}</p>
-          <p className="text-sm text-muted-foreground">{t("guestBody")}</p>
-          <Link href="/login?next=/saved" className={cn(buttonVariants({ size: "lg" }), "mt-1")}>
-            {t("login")}
-          </Link>
+      <section className="system-card system-card--grouped wardrobe-cart" aria-labelledby="cart-heading">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="cart-heading" className="flex items-center gap-2 text-lg font-semibold"><ShoppingBag size={20} aria-hidden />{tc("cart")} <CountBadge>{cart.items.length}</CountBadge></h2>
+          <Link href="/studio?cart=1" className={buttonVariants({ variant: "outline" })}>{tc("manual")}</Link>
         </div>
-      ) : (
-        <>
-          {error && (
-            <p className="glass mx-auto rounded-2xl px-4 py-2.5 text-sm text-destructive" role="alert">
-              {error}
-            </p>
-          )}
+        {cart.failed && <p role="alert" className="mt-2 text-sm text-destructive">{tc("failed")}</p>}
+        {cart.ready && !cart.items.length && <p className="mt-2 text-sm text-muted-foreground">{tc("empty")}</p>}
+        <ul className="wardrobe-grid mt-3">
+          {cart.items.map((item) => {
+            const slot = productSlot(item);
+            return <li key={item.id} className="wardrobe-cart__item flex min-w-0 items-center gap-3 bg-card text-sm">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <div className="wardrobe-cart__thumb">{item.images[0] && <img className="size-full object-cover" src={item.images[0]} alt="" />}</div>
+              <div className="min-w-0 flex-1">
+                <a className="line-clamp-2 font-semibold hover:underline" href={item.affiliate_url || item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
+                <p className="text-muted-foreground">{[formatVnd(item.price), slot && tc(`slots.${slot}`)].filter(Boolean).join(" · ")}</p>
+              </div>
+              <Button variant="ghost" size="icon" className="delete-control" onClick={() => void cart.toggle(item)}
+                disabled={cart.pending.has(item.id)} aria-label={tc("removeItem", { name: item.title })}><Trash2 /></Button>
+            </li>;
+          })}
+        </ul>
+      </section>
+      <section className="flex flex-col gap-3" aria-labelledby="saved-sets-heading">
+        <h2 id="saved-sets-heading" className="text-xl font-semibold">{tc("sets")}</h2>
+        {!isUser && info && <p className="text-sm text-muted-foreground">{tc("guestSets")}</p>}
+        {!info ? (
           <Grid>
-            <Link
-              href="/studio"
-              className="glass group animate-glass-rise flex min-h-80 flex-col items-center justify-center gap-3 rounded-[28px] border-dashed p-6 text-center transition-transform duration-300 hover:-translate-y-1"
-            >
-              <span className="ink-pill grid size-12 place-items-center rounded-full transition-transform group-hover:rotate-90">
-                <Plus className="size-5" />
-              </span>
-              <span className="text-xl font-semibold">{t("newOutfit")}</span>
-              <span className="text-xs text-muted-foreground">{t("newOutfitHint")}</span>
-            </Link>
-            {items === null
-              ? [0, 1].map((i) => <Skeleton key={i} className="glass h-80 rounded-[28px]" />)
-              : items.map((o, i) => <OutfitCard key={o.id} o={o} index={i} onDelete={() => void remove(o)} />)}
+            {[0, 1].map((i) => (
+              <Skeleton key={i} className="wardrobe-skeleton" />
+            ))}
           </Grid>
-          {items?.length === 0 && <p className="text-center text-sm text-muted-foreground">{t("empty")}</p>}
-        </>
-      )}
+        ) : (
+          <>
+            {error && (
+              <p className="surface mx-auto rounded-2xl px-4 py-2.5 text-sm text-destructive" role="alert">
+                {error}
+              </p>
+            )}
+            <Grid>
+              <Link
+                href="/studio"
+                className="wardrobe-create system-card pressable flex flex-col items-center justify-center gap-3 p-6 text-center"
+              >
+                <span className="ink-pill icon-control">
+                  <Plus className="size-5" />
+                </span>
+                <span className="text-xl font-semibold">{t("newOutfit")}</span>
+                <span className="text-xs text-muted-foreground">{t("newOutfitHint")}</span>
+              </Link>
+              {items === null
+                ? [0, 1].map((i) => <Skeleton key={i} className="wardrobe-skeleton" />)
+                : items.map((outfit) => <OutfitCard key={outfit.id} o={outfit} onDelete={() => void remove(outfit)} />)}
+            </Grid>
+            {items?.length === 0 && <p className="text-center text-sm text-muted-foreground">{t("empty")}</p>}
+          </>
+        )}
+      </section>
     </main>
   );
 }
 
 function Grid({ children }: { children: ReactNode }) {
-  return <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{children}</div>;
+  return <div className="wardrobe-grid">{children}</div>;
 }
 
-function OutfitCard({ o, index, onDelete }: { o: SavedOutfit; index: number; onDelete: () => void }) {
+function OutfitCard({ o, onDelete }: { o: SavedOutfit; onDelete: () => void }) {
   const t = useTranslations("saved");
   const to = useTranslations("studio.occasions");
   const images = o.items
@@ -113,13 +134,13 @@ function OutfitCard({ o, index, onDelete }: { o: SavedOutfit; index: number; onD
   const date = new Date(o.createdAt).toLocaleDateString("vi-VN");
 
   return (
-    <article className="glass group animate-glass-rise flex flex-col overflow-hidden rounded-[28px] p-2" style={{ animationDelay: `${80 + index * 60}ms` }}>
-      <div className="grid aspect-[4/3] grid-cols-2 gap-1.5 overflow-hidden rounded-[22px] bg-[#f4f1ee]/80 p-2">
+    <Card className="system-card--elevated wardrobe-outfit flex flex-col">
+      <div className="wardrobe-outfit__frame grid aspect-[4/3] grid-cols-2">
         {images.length ? (
           images.map((src, i) => (
-            <div key={i} className={cn("grid place-items-center overflow-hidden rounded-2xl bg-white/70", images.length === 1 && "col-span-2", images.length === 3 && i === 0 && "row-span-2")}>
+            <div key={i} className={cn("wardrobe-outfit__tile grid min-h-0 min-w-0 place-items-center overflow-hidden bg-card", images.length === 1 && "col-span-2", images.length === 3 && i === 0 && "row-span-2")}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={src} alt="" loading="lazy" className="max-h-full max-w-full object-contain p-2 transition-transform duration-500 group-hover:scale-105" />
+              <img src={src} alt="" loading="lazy" className="size-full object-contain p-2" />
             </div>
           ))
         ) : (
@@ -127,11 +148,11 @@ function OutfitCard({ o, index, onDelete }: { o: SavedOutfit; index: number; onD
         )}
       </div>
       <div className="flex flex-1 flex-col gap-1 px-3 pb-2 pt-3">
-        <p className="eyebrow-label text-[9px]">
+        <p className="eyebrow-label">
           {o.occasion ? to(o.occasion) : t("outfit")} · {t("pieces", { count: o.items.length })}
         </p>
         <h2 className="line-clamp-2 text-lg font-bold leading-snug">{o.reason ?? "Outfit"}</h2>
-        <p className="font-mono text-[13px] tracking-tight">
+        <p className="text-sm font-semibold">
           {o.totalPrice > 0 ? formatVnd(o.totalPrice) : "—"} <span className="text-muted-foreground">· {date}</span>
         </p>
         <div className="mt-3 flex items-center gap-2">
@@ -139,11 +160,11 @@ function OutfitCard({ o, index, onDelete }: { o: SavedOutfit; index: number; onD
             {t("open")}
             <ArrowUpRight />
           </Link>
-          <button type="button" onClick={onDelete} className={buttonVariants({ variant: "ghost", size: "icon-sm" })} aria-label={t("delete")} title={t("delete")}>
+          <Button onClick={onDelete} variant="ghost" size="icon" className="delete-control" aria-label={t("delete")} title={t("delete")}>
             <Trash2 />
-          </button>
+          </Button>
         </div>
       </div>
-    </article>
+    </Card>
   );
 }

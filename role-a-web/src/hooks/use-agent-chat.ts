@@ -118,7 +118,7 @@ export function useAgentChat({ isUser, locale, onConversationCreated, onAction }
           setEvents((list) => [...list, { at: Math.round(performance.now() - t0), event: ev }]);
           switch (ev.type) {
             case "meta":
-              if (ev.conversationId && ev.conversationId !== convId) {
+              if (isUser && ev.conversationId && ev.conversationId !== convId) {
                 convId = ev.conversationId;
                 setConversationId(ev.conversationId);
                 onConversationCreated?.(ev.conversationId);
@@ -177,11 +177,6 @@ export function useAgentChat({ isUser, locale, onConversationCreated, onAction }
       // Khách: lưu lịch sử trên trình duyệt (user: server đã lưu trong pipeline BFF)
       if (!isUser && !ac.signal.aborted) {
         const id = convId ?? newId();
-        if (!convId) {
-          convId = id;
-          setConversationId(id);
-          onConversationCreated?.(id);
-        }
         const prev = guestStore.get(id);
         const now = new Date().toISOString();
         guestStore.upsert({
@@ -194,6 +189,11 @@ export function useAgentChat({ isUser, locale, onConversationCreated, onAction }
           updatedAt: now,
           messages: [...(prev?.messages ?? []), userMsg, { ...finalAsst, pending: undefined }].slice(-200),
         });
+        if (!convId) {
+          // The history route can load immediately after replaceState.
+          setConversationId(id);
+          onConversationCreated?.(id);
+        }
       }
     },
     [conversationId, isUser, lastIntent, locale, messages, onAction, onConversationCreated, phase],
@@ -221,6 +221,6 @@ export function useAgentChat({ isUser, locale, onConversationCreated, onAction }
 }
 
 function guestProfileHint() {
-  const p = guestStore.getProfile();
-  return p.gender || p.size || p.height_cm ? { gender: p.gender ?? null, size: p.size ?? null, height_cm: p.height_cm ?? null, weight_kg: p.weight_kg ?? null } : null;
+  const profile = guestStore.getProfile();
+  return Object.keys(profile).length ? profile : null;
 }

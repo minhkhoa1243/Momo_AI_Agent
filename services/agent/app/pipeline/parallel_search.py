@@ -96,7 +96,7 @@ class ParallelSearchEngine:
             "exclude_sources": [s.value for s in intent.exclude_sources],
         }
         digest = hashlib.sha256(json.dumps(key_payload, sort_keys=True).encode("utf-8")).hexdigest()[:20]
-        return f"momo:search:v3:{digest}"
+        return f"momo:search:v4:{digest}"
 
     async def _run_connector(
         self,

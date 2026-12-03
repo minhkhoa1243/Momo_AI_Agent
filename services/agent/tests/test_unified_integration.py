@@ -206,7 +206,7 @@ def test_woocommerce_yody_and_serper_normalizers():
                 "productId": "sp1",
                 "title": "Áo khoác bomber nam đen Coolmate",
                 "source": "Shopee.vn",
-                "link": "https://shopee.vn/item-1",
+                "link": "https://shopee.vn/ao-bomber-i.123.456",
                 "price": "429.000 ₫",
                 "rating": 4.9,
                 "ratingCount": 520,
@@ -216,7 +216,7 @@ def test_woocommerce_yody_and_serper_normalizers():
                 "productId": "tk1",
                 "title": "Áo khoác bomber nam đen Tiki",
                 "source": "Tiki",
-                "link": "https://tiki.vn/item-1",
+                "link": "https://tiki.vn/ao-bomber-p123.html",
                 "price": "419.000 ₫",
             },
         ]

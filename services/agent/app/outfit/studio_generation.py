@@ -23,35 +23,51 @@ from .providers.loader import HttpImageLoader, to_jpeg_bytes
 from .providers.render import NanoBananaRender
 
 log = logging.getLogger(__name__)
-MESHY_ENDPOINT = "https://api.meshy.ai/openapi/v1/image-to-3d"
+MESHY_ENDPOINT = "https://api.meshy.ai/openapi/v1/multi-image-to-3d"
 MESHY_MODEL = "meshy-7.1"
 MAX_GLB_BYTES = 45 * 1024 * 1024
-IMAGE_VERSION = "boutique-v1"
-MODEL_VERSION = "isolate-v1"
+IMAGE_VERSION = "studio-front-back-v1"
+MODEL_VERSION = "multiview-v1"
 STUDIO_ID = r"^[a-f0-9]{32}$"
 JPEG_PREFIX = "data:image/jpeg;base64,"
 
 PHOTO_PROMPT = """Create a photorealistic portrait-format fashion product photograph.
 A single adult-size matte ivory mannequin with a smooth faceless head wears the exact
 outfit in the attached product reference photos. Use a natural straight standing pose
-with relaxed arms, full head to soles in frame. Set it in a warm, minimalist fashion
-boutique with soft daylight, pale wood and a few out-of-focus garment racks behind it.
+with relaxed arms, in a straight-on, eye-level front view. Show the entire mannequin from
+head to soles, centered with margins. Use a plain warm-gray studio sweep, soft even light,
+and no display stands, props, cast shadows or background objects.
 Use the garments' actual silhouettes, colors, prints, seams, soles and visible details.
-Each photo corresponds to its labeled garment slot. Ignore listing banners, frames,
+Images labeled outfit_reference show the assembled look when no individual reference was supplied for a slot.
+When the assembled look and an individual garment reference disagree, use the individual garment reference.
+Ignore listing banners, frames,
 backgrounds, models and color swatches in the product photos. Do not add other visible
 garments or accessories except minimal neutral layers necessary to cover the mannequin
 where no reference was supplied. No captions, stickers, rendered overlays or watermarks."""
 
-ISOLATE_PROMPT = """Isolate the exact dressed mannequin in the input photograph for 3D
-reconstruction. Keep the same pose, garments, colors and proportions. Retain the entire
-head, both arms, both legs and the shoes. Remove the shop, racks, floor, cast shadows
-and the display pedestal entirely. Center the subject on a plain medium-light gray
-background with room around the silhouette. Return one front view with no text or
-extra objects. Do not redesign or replace any of the clothing."""
+BACK_PROMPT = """Generate a single full-length back view of the exact mannequin in the front
+studio photograph supplied as the first image. Rotate the mannequin 180 degrees around its vertical axis.
+Keep the same ivory body, pose, camera height, framing, lighting, background and outfit.
+Use the labeled garment references to match its rear details when visible. Preserve the colors,
+materials, lengths, shoe shape and accessory placement. Use a plausible plain back for surfaces
+the references do not show. Do not mirror the front, add decorations or change any garment.
+Show the mannequin from head to soles with the same margins and a plain warm-gray studio sweep."""
 
 
 class StudioReference(BaseModel):
-    slot: Literal["top", "bottom", "shoes", "hat", "eyewear", "necklace", "bag"]
+    slot: Literal[
+        "top",
+        "bottom",
+        "outerwear",
+        "shoes",
+        "accessory",
+        "full_body",
+        "hat",
+        "eyewear",
+        "necklace",
+        "bag",
+        "outfit_reference",
+    ]
     title: str = Field(max_length=200)
     image_data: str = Field(max_length=470_000, repr=False)
 
@@ -74,8 +90,11 @@ class StudioRequest(BaseModel):
 
     @model_validator(mode="after")
     def distinct_slots(self):
-        if len({ref.slot for ref in self.references}) != len(self.references):
+        slots = {ref.slot for ref in self.references}
+        if len(slots) != len(self.references):
             raise ValueError("An outfit may have only one reference per slot.")
+        if "full_body" in slots and slots.intersection({"top", "bottom"}):
+            raise ValueError("A full-body garment replaces the top and bottom.")
         return self
 
 
@@ -83,14 +102,35 @@ class StudioJob(BaseModel):
     id: str
     stage: Literal["image", "model", "done", "failed"] = "image"
     photo_url: str | None = None
+    back_photo_url: str | None = None
+    provider: Literal["gemini", "gemini_meshy"] | None = None
     model_url: str | None = None
     progress: int | None = None
     error: (
         Literal[
-            "image_configuration", "image_quota", "image_failed", "model_configuration", "model_quota", "model_failed"
+            "image_configuration",
+            "image_access",
+            "image_billing",
+            "image_quota",
+            "image_failed",
+            "back_image_access",
+            "back_image_billing",
+            "back_image_quota",
+            "back_image_failed",
+            "model_configuration",
+            "model_quota",
+            "model_failed",
         ]
         | None
     ) = None
+
+
+    @property
+    def can_retry(self) -> bool:
+        return self.stage == "failed" or (
+            self.stage == "done"
+            and self.error in {"back_image_failed", "back_image_quota", "model_failed", "model_quota"}
+        )
 
 
 class MeshyTaskFailed(Exception):
@@ -101,13 +141,13 @@ class Meshy:
     def __init__(self, key: str):
         self.key = key
 
-    async def create(self, image: bytes) -> str:
+    async def create(self, front: bytes, back: bytes) -> str:
         async with httpx.AsyncClient(timeout=35) as client:
             response = await client.post(
                 MESHY_ENDPOINT,
                 headers={"Authorization": f"Bearer {self.key}"},
                 json={
-                    "image_url": JPEG_PREFIX + base64.b64encode(image).decode("ascii"),
+                    "image_urls": [JPEG_PREFIX + base64.b64encode(view).decode("ascii") for view in (front, back)],
                     "ai_model": MESHY_MODEL,
                     "should_texture": True,
                     "target_formats": ["glb"],
@@ -242,16 +282,17 @@ class StudioGeneration:
         job_id = hashlib.sha256(
             f"{digest}:{MODEL_VERSION}:{MESHY_MODEL}:{bool(self.meshy)}:{self.image_enabled}".encode()
         ).hexdigest()[:32]
-        job = StudioJob(id=job_id)
+        provider = ("gemini_meshy" if self.meshy else "gemini") if self.image_enabled else None
+        job = StudioJob(id=job_id, provider=provider)
         current = await self.get(job_id)
-        if current and current.stage != "failed":
+        if current and not current.can_retry:
             return current
         lock = f"studio:running:{job_id}"
         if not await self.store.claim(lock, 480):
             return await self.get(job_id) or job
         try:
             current = await self.get(job_id)
-            if current and current.stage != "failed":
+            if current and not current.can_retry:
                 await self.store.release(lock)
                 return current
             await self._save(job, 420)
@@ -263,10 +304,16 @@ class StudioGeneration:
         task.add_done_callback(self.tasks.discard)
         return job
 
-    async def _photo(self, references: list[StudioReference], pictures: list[bytes]) -> bytes:
+    async def _photo(
+        self, references: list[StudioReference], pictures: list[bytes], *, front: bytes | None = None
+    ) -> bytes:
         from google.genai import types
 
-        contents = [PHOTO_PROMPT]
+        contents = (
+            [PHOTO_PROMPT]
+            if front is None
+            else [BACK_PROMPT, types.Part.from_bytes(data=front, mime_type="image/jpeg")]
+        )
         for ref, data in zip(references, pictures, strict=True):
             label = json.dumps({"slot": ref.slot, "product_title": ref.title}, ensure_ascii=False)
             contents.extend(
@@ -276,17 +323,6 @@ class StudioGeneration:
                 ]
             )
         return await asyncio.to_thread(encode_jpeg, await self.gemini.generate_image(contents))
-
-    async def _isolated(self, photo: bytes) -> bytes:
-        from google.genai import types
-
-        result = await self.gemini.generate_image(
-            [
-                ISOLATE_PROMPT,
-                types.Part.from_bytes(data=photo, mime_type="image/jpeg"),
-            ]
-        )
-        return await asyncio.to_thread(encode_jpeg, result)
 
     async def _run(
         self,
@@ -298,11 +334,12 @@ class StudioGeneration:
     ) -> None:
         t0 = time.perf_counter()
         photo_path = f"{directory}/photo.jpg"
+        back_path = f"{directory}/photo-back.jpg"
         model_path = f"{directory}/{MODEL_VERSION}-{MESHY_MODEL}.glb"
         task_key = f"studio:provider:{model_path}"
         try:
             async with asyncio.timeout(390):
-                photo = None
+                photo = back = None
                 if await self.storage.exists(photo_path):
                     job.photo_url = self.storage.public_url(photo_path)
                 elif self.image_enabled:
@@ -310,6 +347,19 @@ class StudioGeneration:
                     job.photo_url = await self.storage.put(photo_path, photo, "image/jpeg")
                 else:
                     job.stage, job.error = "failed", "image_configuration"
+                    await self._save(job)
+                    self._record_trace(job, int((time.perf_counter() - t0) * 1000))
+                    return
+
+                await self._save(job, 420)
+                if await self.storage.exists(back_path):
+                    job.back_photo_url = self.storage.public_url(back_path)
+                elif self.image_enabled:
+                    photo = photo or await self.loader.load_bytes(job.photo_url)
+                    back = await self._photo(references, pictures, front=photo)
+                    job.back_photo_url = await self.storage.put(back_path, back, "image/jpeg")
+                else:
+                    job.stage, job.error = "done", "image_configuration"
                     await self._save(job)
                     self._record_trace(job, int((time.perf_counter() - t0) * 1000))
                     return
@@ -323,13 +373,9 @@ class StudioGeneration:
                     await self._save(job, 420)
                     task_id = await self.store.get(task_key)
                     if not task_id:
-                        if not self.image_enabled:
-                            job.stage, job.error = "done", "image_configuration"
-                            await self._save(job)
-                            self._record_trace(job, int((time.perf_counter() - t0) * 1000))
-                            return
                         photo = photo or await self.loader.load_bytes(job.photo_url)
-                        task_id = await self.meshy.create(await self._isolated(photo))
+                        back = back or await self.loader.load_bytes(job.back_photo_url)
+                        task_id = await self.meshy.create(photo, back)
                         await self.store.set(task_key, task_id, 86_400)
 
                     async def report(progress: int | None):
@@ -358,12 +404,14 @@ class StudioGeneration:
             )
             if isinstance(exc, MeshyTaskFailed):
                 await self.store.release(task_key)
-            if job.photo_url:
+            if job.back_photo_url:
                 job.stage = "done"
                 job.error = "model_quota" if status in (402, 429) else "model_failed"
             else:
-                job.stage = "failed"
-                job.error = "image_quota" if status in (402, 429) else "image_failed"
+                job.stage = "done" if job.photo_url else "failed"
+                prefix = "back_image" if job.photo_url else "image"
+                reason = {401: "access", 403: "access", 402: "billing", 429: "quota"}.get(status, "failed")
+                job.error = f"{prefix}_{reason}"
             await self._save(job, 45)
             self._record_trace(
                 job,

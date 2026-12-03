@@ -24,6 +24,21 @@ export type Source = (typeof SOURCES)[number];
 export const CATEGORIES = ["tops", "bottoms", "outerwear", "dresses", "shoes", "bags", "accessories"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
+export const PRODUCT_SLOTS = ["top", "bottom", "outerwear", "shoes", "accessory", "full_body"] as const;
+export const ProductSlotSchema = z.enum(PRODUCT_SLOTS);
+export type ProductSlot = z.infer<typeof ProductSlotSchema>;
+
+const CATEGORY_SLOTS: Record<Category, ProductSlot> = {
+  tops: "top", bottoms: "bottom", outerwear: "outerwear", shoes: "shoes",
+  bags: "accessory", accessories: "accessory", dresses: "full_body",
+};
+
+export function productSlot(product: { title?: string; category?: string | null; slot?: ProductSlot | null }): ProductSlot | undefined {
+  const category = product.category ?? "";
+  if (category === "dresses" && /(?:chân váy|\bchan vay\b|\bskirts?\b)/i.test(product.title ?? "")) return "bottom";
+  return Object.hasOwn(CATEGORY_SLOTS, category) ? CATEGORY_SLOTS[category as Category] : product.slot ?? undefined;
+}
+
 export const PriceOfferSchema = z.looseObject({
   source: z.string(),
   price: z.number(),
@@ -39,6 +54,7 @@ export const ProductCardSchema = z.looseObject({
   title: z.string(),
   brand: z.string().nullish(),
   category: z.string().nullish(),
+  slot: ProductSlotSchema.nullish(),
   price: z.number(),
   original_price: z.number().nullish(),
   currency: z.string().default("VND"),
@@ -74,6 +90,9 @@ export const IntentSchema = z.looseObject({
   brand: z.string().nullish(),
   gender: z.string().nullish(),
   keywords: z.array(z.string()).nullish(),
+  keywords_vi: z.array(z.string()).nullish(),
+  keywords_en: z.array(z.string()).nullish(),
+  is_refinement: z.boolean().nullish(),
   color: z.string().nullish(),
   price_min: z.number().nullish(),
   price_max: z.number().nullish(),

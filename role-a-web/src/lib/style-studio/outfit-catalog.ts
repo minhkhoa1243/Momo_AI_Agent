@@ -1,5 +1,5 @@
 export type SlotKind = "head" | "top" | "bag" | "bottom" | "shoes";
-export type ItemSubkind = "hat" | "eyewear" | "necklace" | "bag" | "top" | "bottom" | "shoes";
+export type ItemSubkind = "hat" | "eyewear" | "necklace" | "bag" | "top" | "bottom" | "shoes" | "outerwear" | "full_body" | "skirt";
 
 export type GarmentItem = {
   id: string;
@@ -24,8 +24,7 @@ export const FALLBACK_CATALOG: GarmentItem[] = [
 
   // Eyewear & Necklaces (Layer 20 — below Hat, above Top, 100% transparent PNG cutouts)
   { id: "gm_sunglasses", kind: "head", subkind: "eyewear", name: "Lilit 01 Sunglasses", brand: "Gentle Monster", price: "6.400.000 ₫", image: `${PNG_BASE}/sunglasses/small/sunglasses_PNG153.png`, tags: ["kính", "kính râm", "eyewear", "sunglasses", "gentle monster"] },
-  { id: "rb_acetate", kind: "head", subkind: "eyewear", name: "Wayfarer Acetate Black", brand: "Ray-Ban", price: "4.200.000 ₫", image: "/blender-icons/acc-sunglasses-3d.png", tags: ["kính", "kính râm", "rayban", "sunglasses"] },
-  { id: "helios_onyx", kind: "head", subkind: "necklace", name: "Onyx Silver Medallion", brand: "Helios", price: "1.450.000 ₫", image: "/blender-icons/acc-necklace-3d.png", tags: ["dây chuyền", "vòng cổ", "necklace", "bạc", "helios"] },
+  { id: "rb_acetate", kind: "head", subkind: "eyewear", name: "Wayfarer Acetate Black", brand: "Ray-Ban", price: "4.200.000 ₫", image: `${PNG_BASE}/sunglasses/small/sunglasses_PNG153.png`, tags: ["kính", "kính râm", "rayban", "sunglasses"] },
 
   // Tops (100% garment-only transparent PNG cutouts + dedicated un-flipped back views)
   { id: "top_jacket_utility", kind: "top", subkind: "top", name: "Utility Field Jacket", brand: "ICONDENIM", price: "890.000 ₫", image: `${PNG_BASE}/jacket/jacket_PNG8046.png`, backImage: "/garment-backs/back-jacket-utility.webp", tags: ["áo", "khoác", "jacket", "icondenim"] },
@@ -54,102 +53,27 @@ export const OUTFIT_STYLES = [
   {
     id: "weekend",
     eyebrow: "FLAT LAY OUTFIT",
-    title: "Weekend in the city",
-    theme: {
-      id: "weekend",
-      backdropTint: "linear-gradient(180deg, rgba(241,243,238,0.68) 0%, rgba(235,238,231,0.56) 50%, rgba(227,231,222,0.72) 100%)",
-      accent: "#ee765f",
-      ink: "#1f342c",
-      titleFont: "'Playfair Display', Georgia, serif",
-      titleSize: "clamp(24px, 3vw, 35px)",
-      titleWeight: 500,
-      titleStyle: "normal" as const,
-      titleLetterSpacing: "-0.02em",
-      titleTransform: "none" as const,
-      eyebrowFont: "'DM Mono', monospace",
-      eyebrowSize: "9.5px",
-      eyebrowLetterSpacing: "0.18em"
-    }
+    title: "Weekend in the city"
   },
   {
     id: "smart-casual",
     eyebrow: "SMART CASUAL",
-    title: "Saigon coffee date",
-    theme: {
-      id: "smart-casual",
-      backdropTint: "linear-gradient(180deg, rgba(247,242,235,0.72) 0%, rgba(239,231,220,0.60) 50%, rgba(229,218,204,0.74) 100%)",
-      accent: "#c46d46",
-      ink: "#2d241e",
-      titleFont: "'Playfair Display', Didot, Georgia, serif",
-      titleSize: "clamp(26px, 3.2vw, 38px)",
-      titleWeight: 500,
-      titleStyle: "italic" as const,
-      titleLetterSpacing: "-0.015em",
-      titleTransform: "none" as const,
-      eyebrowFont: "'Manrope', sans-serif",
-      eyebrowSize: "10px",
-      eyebrowLetterSpacing: "0.22em"
-    }
+    title: "Saigon coffee date"
   },
   {
     id: "monochrome",
     eyebrow: "URBAN MONOCHROME",
-    title: "Midnight minimal",
-    theme: {
-      id: "monochrome",
-      backdropTint: "linear-gradient(180deg, rgba(235,238,242,0.74) 0%, rgba(224,228,234,0.62) 50%, rgba(212,217,225,0.76) 100%)",
-      accent: "#475569",
-      ink: "#18202c",
-      titleFont: "'Manrope', 'Helvetica Neue', sans-serif",
-      titleSize: "clamp(20px, 2.4vw, 29px)",
-      titleWeight: 800,
-      titleStyle: "normal" as const,
-      titleLetterSpacing: "-0.035em",
-      titleTransform: "uppercase" as const,
-      eyebrowFont: "'DM Mono', monospace",
-      eyebrowSize: "9px",
-      eyebrowLetterSpacing: "0.24em"
-    }
+    title: "Midnight minimal"
   },
   {
     id: "street-denim",
     eyebrow: "STREET DENIM",
-    title: "Sunday errands",
-    theme: {
-      id: "street-denim",
-      backdropTint: "linear-gradient(180deg, rgba(236,241,247,0.72) 0%, rgba(225,233,242,0.58) 50%, rgba(214,224,236,0.74) 100%)",
-      accent: "#3b6ea5",
-      ink: "#1c2c3e",
-      titleFont: "'Futura', 'Manrope', 'Arial Black', sans-serif",
-      titleSize: "clamp(22px, 2.7vw, 33px)",
-      titleWeight: 800,
-      titleStyle: "normal" as const,
-      titleLetterSpacing: "0.04em",
-      titleTransform: "uppercase" as const,
-      eyebrowFont: "'DM Mono', monospace",
-      eyebrowSize: "10px",
-      eyebrowLetterSpacing: "0.16em"
-    }
+    title: "Sunday errands"
   },
   {
     id: "minimal-office",
     eyebrow: "MINIMAL OFFICE",
-    title: "Clean studio day",
-    theme: {
-      id: "minimal-office",
-      backdropTint: "linear-gradient(180deg, rgba(246,246,244,0.74) 0%, rgba(238,238,234,0.60) 50%, rgba(228,229,224,0.74) 100%)",
-      accent: "#4f6f5b",
-      ink: "#1f2e27",
-      titleFont: "'Avenir Next', 'Manrope', sans-serif",
-      titleSize: "clamp(20px, 2.3vw, 28px)",
-      titleWeight: 400,
-      titleStyle: "normal" as const,
-      titleLetterSpacing: "0.12em",
-      titleTransform: "uppercase" as const,
-      eyebrowFont: "'DM Mono', monospace",
-      eyebrowSize: "9px",
-      eyebrowLetterSpacing: "0.26em"
-    }
+    title: "Clean studio day"
   }
 ];
 

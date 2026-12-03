@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 
+from app.connectors.agentic_extractor import AgenticWebExtractor
 from app.connectors.base import BaseConnector
 from app.connectors.normalizers import classify_fashion_title
 from app.connectors.serper_shopping import SerperShoppingConnector
@@ -187,6 +188,117 @@ async def test_serper_targets_requested_markets_and_checks_product_domains(monke
         ("lazada", 220_000),
         ("tiktok_shop", 150_000),
     }
+
+
+@pytest.mark.asyncio
+async def test_serper_queries_all_five_sources_and_checks_product_pages(monkeypatch):
+    listings = {
+        "Shopee": "https://shopee.vn/ao-thun-i.22.33",
+        "Lazada": "https://www.lazada.vn/products/ao-thun-i123.html",
+        "TikTok Shop": "https://www.tiktok.com/shop/vn/pdp/ao-thun/456",
+        "Tiki": "https://tiki.vn/ao-thun-p78.html",
+        "Local Brand": "https://shop.example/products/ao-thun",
+    }
+    calls = []
+
+    async def shopping(*, query, target_source, **kwargs):
+        calls.append((query, target_source))
+        name = next((src for src in listings if query.endswith(src)), "Local Brand")
+        return connector.normalize_shopping_results(
+            [
+                {"title": "Áo thun nam", "link": listings[name], "price": "250.000 ₫"},
+                {"title": "Áo thun nam", "link": "https://shopee.vn/official-store", "price": "200.000 ₫"},
+            ],
+            target_source=target_source,
+        )
+
+    connector = SerperShoppingConnector(api_key="test-only")
+    monkeypatch.setattr(connector, "fetch_by_keyword", shopping)
+    products = await connector.search(ParsedIntent(raw_query="áo thun", category="tops"))
+    assert len(calls) == 5
+    assert {p.source for p in products} == set(ProductSource)
+    assert {p.url for p in products} == set(listings.values())
+
+
+@pytest.mark.asyncio
+async def test_serper_organic_fallback_checks_the_exact_vnd_offer(monkeypatch):
+    listing = "https://shopee.vn/ao-thun-i.22.33"
+    extractor = AgenticWebExtractor(llm=None)
+    requests = []
+
+    async def fetch_offer(link, *, same_store):
+        assert same_store and link == listing
+        return """<script type="application/ld+json">
+        {"@type":"Product","name":"Áo thun nam","offers":{"price":"259000.00","priceCurrency":"VND"}}
+        </script>"""
+
+    def response(request):
+        requests.append((request.url.path, json.loads(request.content)["q"]))
+        if request.url.path == "/shopping":
+            return httpx.Response(200, json={"shopping": []})
+        return httpx.Response(
+            200,
+            json={
+                "organic": [
+                    {"link": "https://shopee.vn/suggested-shop"},
+                    {"link": listing},
+                ]
+            },
+        )
+
+    create_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: create_client(
+            transport=httpx.MockTransport(response),
+            **kwargs,
+        ),
+    )
+    monkeypatch.setattr(extractor, "_safe_http_get", fetch_offer)
+    connector = SerperShoppingConnector(api_key="test-only", extractor=extractor)
+    products = await connector.search(
+        ParsedIntent(
+            raw_query="áo thun nam",
+            category="tops",
+            include_sources=[ProductSource.SHOPEE],
+            price_max=300000,
+        )
+    )
+    assert requests[-1][0] == "/search" and "site:shopee.vn" in requests[-1][1]
+    assert [(item.url, item.price) for item in products] == [(listing, 259000)]
+
+
+
+@pytest.mark.asyncio
+async def test_serper_keeps_fast_marketplaces_when_another_times_out(monkeypatch):
+    clients = set()
+    connector = SerperShoppingConnector(api_key="test-only", timeout_seconds=0.1)
+    listings = {
+        ProductSource.SHOPEE: "https://shopee.vn/ao-thun-i.22.33",
+        ProductSource.LAZADA: "https://www.lazada.vn/products/ao-thun-i123.html",
+    }
+
+    async def shopping(*, client, target_source, **kwargs):
+        clients.add(client)
+        if target_source == ProductSource.TIKTOK_SHOP:
+            await asyncio.Event().wait()
+        return connector.normalize_shopping_results(
+            [{"title": "Áo thun nam", "link": listings[target_source], "price": "259.000 ₫"}],
+            target_source=target_source,
+        )
+
+    monkeypatch.setattr(connector, "fetch_by_keyword", shopping)
+    results = await connector.search(
+        ParsedIntent(
+            raw_query="áo thun nam dưới 300k",
+            category="tops",
+            include_sources=[*listings, ProductSource.TIKTOK_SHOP],
+            price_max=300_000,
+        )
+    )
+    assert len(clients) == 1
+    assert {p.source for p in results} == set(listings)
 
 
 def test_bayesian_rating_prevents_low_sample_5star_manipulation():

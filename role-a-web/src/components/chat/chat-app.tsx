@@ -14,6 +14,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { HistorySidebar } from "@/components/history/sidebar";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { SectionHeading } from "@/components/ui/design";
+import { useCart } from "@/hooks/use-cart";
 import { useAgentChat } from "@/hooks/use-agent-chat";
 import { useAgentHealth } from "@/hooks/use-agent-health";
 import { useViewer } from "@/hooks/use-viewer";
@@ -41,6 +43,8 @@ type ProductsPart = Extract<MessagePart, { type: "products" }>;
 type ActionPart = Extract<MessagePart, { type: "action" }>;
 
 export function ChatApp() {
+  const { failed: cartFailed } = useCart();
+  const tc = useTranslations("cart");
   const t = useTranslations("chat");
   const ta = useTranslations("app");
   const router = useRouter();
@@ -231,15 +235,32 @@ export function ChatApp() {
   const followReply = useRef(true);
   const firstMessage = chat.messages[0]?.id;
   const viewportFirstMessage = useRef(firstMessage);
+  const positionedResult = useRef<string | null>(null);
   const latestMessage = chat.messages.at(-1);
+  const latestResultId = latestMessage?.parts.some((part) => part.type === "products") ? latestMessage.id : null;
   useLayoutEffect(() => {
     if (viewportFirstMessage.current !== firstMessage) {
       viewportFirstMessage.current = firstMessage;
+      positionedResult.current = null;
       followReply.current = true;
     }
     const viewport = messagesViewport.current;
-    if (viewport && followReply.current) viewport.scrollTop = viewport.scrollHeight;
-  }, [firstMessage, latestMessage?.id, latestMessage?.content.length, latestMessage?.parts.length, chat.phase]);
+    if (!viewport || !followReply.current) return;
+    const queries = viewport.querySelectorAll<HTMLElement>("[data-chat-query]");
+    const currentQuery = queries[queries.length - 1];
+    if (latestResultId) {
+      if (positionedResult.current !== latestResultId) {
+        positionedResult.current = latestResultId;
+        currentQuery?.scrollIntoView({ block: "start" });
+      }
+      return;
+    }
+    if (latestMessage?.pending) {
+      currentQuery?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    viewport.scrollTop = viewport.scrollHeight;
+  }, [firstMessage, latestResultId, latestMessage?.id, latestMessage?.pending, latestMessage?.parts.length, chat.phase]);
   const health = useAgentHealth();
   const { load } = chat;
 
@@ -375,7 +396,7 @@ export function ChatApp() {
         method: "POST",
         json: { query: part.query, intent: part.intent, chips: next, limit: Math.max(8, part.items.length) },
       });
-      chat.replaceProducts(target.id, { ...part, items: res.items, priceCompare: res.price_compare ?? part.priceCompare, total: res.total || part.total });
+      chat.replaceProducts(target.id, { ...part, items: res.items, priceCompare: res.price_compare ?? part.priceCompare, total: res.total });
     } catch {
       /* giữ thứ tự cũ */
     } finally {
@@ -398,12 +419,12 @@ export function ChatApp() {
   const agentName = chatTheme?.agentNickname || t("agentLabel");
   const isReplying = chat.phase === "streaming";
   const statusDotClass = isReplying
-    ? "bg-success shadow-[0_0_10px_var(--success)] animate-pulse"
+    ? "bg-success animate-pulse"
     : health.status === "online"
-      ? "bg-success shadow-[0_0_8px_var(--success)]"
+      ? "bg-success"
       : health.status === "offline"
-        ? "bg-destructive shadow-[0_0_8px_var(--destructive)]"
-        : "bg-warning shadow-[0_0_8px_var(--warning)] animate-pulse";
+        ? "bg-destructive"
+        : "bg-warning animate-pulse";
   const statusLabel = isReplying
     ? t("assistantPillReplying", { name: agentName })
     : health.status === "online"
@@ -425,7 +446,7 @@ export function ChatApp() {
           : t("statusHintChecking");
 
   return (
-    <div className="flex h-[calc(100dvh-var(--topbar-h))] gap-3 overflow-hidden lg:p-3" style={themeVars(chatTheme) as CSSProperties}>
+    <div className="chat-workspace flex h-full min-h-0 overflow-hidden" style={themeVars(chatTheme) as CSSProperties}>
       <HistorySidebar
         items={historyItems}
         activeId={chat.conversationId}
@@ -437,11 +458,10 @@ export function ChatApp() {
         onTogglePin={(id, pinned) => void mutate(id, { pinned })}
         onDelete={(id) => void remove(id)}
       />
-      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:rounded-[28px]">
-        {/* Hình nền theme hội thoại: phủ mờ để vẫn thấy nền boutique phía sau */}
-        <div className="pointer-events-none absolute inset-0 opacity-55 transition-[background] duration-700" style={{ background: "var(--chat-wallpaper)" }} aria-hidden />
-        <div className="relative flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen(true)} aria-label={ta("menu")}>
+      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="chat-subbar relative flex min-h-14 shrink-0 items-center gap-2 px-[var(--gutter)]">
+          <Button variant="outline" size="icon" aria-controls="chat-history" aria-expanded={sidebarOpen}
+            onClick={() => setSidebarOpen((open) => !open)} aria-label={ta("history")}>
             <Menu />
           </Button>
           <button
@@ -449,13 +469,13 @@ export function ChatApp() {
             onClick={health.refresh}
             title={statusHint}
             aria-label={statusHint}
-            className="glass-pill flex min-w-0 cursor-pointer items-center gap-2 rounded-full py-1.5 pl-2.5 pr-3.5 text-left transition-opacity hover:opacity-90"
+            className="surface-pill pressable flex min-h-9 min-w-0 cursor-pointer items-center gap-2 px-3 text-left"
           >
             <span className={`size-2 shrink-0 rounded-full transition-colors duration-300 ${statusDotClass}`} aria-hidden />
             {activeTitle ? (
               <span className="truncate text-sm font-semibold">{activeTitle}</span>
             ) : (
-              <span className="eyebrow-label truncate text-[9.5px]">{statusLabel}</span>
+              <span className="eyebrow-label truncate">{statusLabel}</span>
             )}
           </button>
           <div className="ml-auto flex items-center gap-1">
@@ -487,7 +507,7 @@ export function ChatApp() {
             />
           )}
           {chat.phase === "quota" && (
-            <div className="glass mx-auto mb-4 max-w-3xl rounded-3xl p-5 text-sm" role="alert">
+            <div className="surface mx-auto mb-4 max-w-3xl rounded-3xl p-5 text-sm" role="alert">
               <p className="eyebrow-label text-warning">{t("quotaEyebrow")}</p>
               <p className="mt-1 text-lg font-semibold">{t("quotaTitle")}</p>
               <p className="mt-1 text-muted-foreground">
@@ -501,7 +521,8 @@ export function ChatApp() {
           {debug && <DebugPanel events={chat.events} requestId={chat.requestId} />}
         </main>
         {!isUser && info && chat.messages.length > 0 && <p className="relative px-4 pb-1 text-center text-[11px] text-muted-foreground">{t("guestNotice")}</p>}
-        <Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s, image) => void send(s, image)} onStop={chat.stop} streaming={chat.phase === "streaming"} />
+        {cartFailed && <p role="alert" className="shrink-0 px-4 text-center text-sm text-destructive">{tc("failed")}</p>}
+        <div className="shrink-0"><Composer chips={chips} onToggleChip={(c) => void onToggleChip(c)} onSend={(s, image) => void send(s, image)} onStop={chat.stop} streaming={chat.phase === "streaming"} /></div>
       </section>
     </div>
   );
@@ -510,22 +531,18 @@ export function ChatApp() {
 function EmptyState({ suggestions, onPick }: { suggestions: string[]; onPick: (s: string) => void }) {
   const t = useTranslations("chat");
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 pb-8 pt-[10vh]">
-      <header className="flex flex-col gap-1.5 text-center">
-        <h1 className="text-[clamp(22px,3vw,28px)] font-bold leading-snug">{t("emptyTitle")}</h1>
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("emptySubtitle")}</p>
-      </header>
-      {/* Gợi ý: danh sách dòng đơn, không khung/thẻ — chỉ nền mờ khi rê chuột */}
-      <ul className="flex flex-col" aria-label={t("suggestionsLabel")}>
+    <div className="chat-empty mx-auto flex w-full max-w-2xl flex-col">
+      <SectionHeading title={t("emptyTitle")} subtitle={t("emptySubtitle")} />
+      <ul className="chat-prompts mx-auto grid w-full gap-2" aria-label={t("suggestionsLabel")}>
         {suggestions.map((s) => (
           <li key={s}>
             <button
               type="button"
               onClick={() => onPick(s)}
-              className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm leading-normal transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none"
+              className="group surface-pill pressable flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-sm leading-normal"
             >
-              <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-room-accent" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{s}</span>
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" aria-hidden />
+              <span className="min-w-0 flex-1">{s}</span>
             </button>
           </li>
         ))}
@@ -536,7 +553,7 @@ function EmptyState({ suggestions, onPick }: { suggestions: string[]; onPick: (s
 
 function DebugPanel({ events, requestId }: { events: { at: number; event: { type: string } }[]; requestId: string | null }) {
   return (
-    <details open className="glass mx-auto mb-4 max-w-3xl rounded-2xl border-dashed p-3 font-mono text-xs">
+    <details open className="surface mx-auto mb-4 max-w-3xl rounded-2xl border-dashed p-3 font-mono text-xs">
       <summary className="cursor-pointer">
         debug · request {requestId ?? "-"} · {events.length} events
       </summary>

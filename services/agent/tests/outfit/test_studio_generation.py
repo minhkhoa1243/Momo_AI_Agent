@@ -33,7 +33,9 @@ def studio(tmp_path, meshy_api_key=""):
 async def test_photo_is_visible_while_model_is_building_and_jobs_are_deduplicated(tmp_path, monkeypatch):
     service = studio(tmp_path, "test-meshy")
     photo, request = outfit()
-    generate = AsyncMock(return_value=photo)
+    rear = io.BytesIO()
+    Image.new("RGB", (16, 24), "navy").save(rear, "JPEG")
+    generate = AsyncMock(side_effect=[photo, rear.getvalue()])
     monkeypatch.setattr(service.gemini, "generate_image", generate)
     create = AsyncMock(return_value="test-task")
     monkeypatch.setattr(service.meshy, "create", create)
@@ -55,7 +57,7 @@ async def test_photo_is_visible_while_model_is_building_and_jobs_are_deduplicate
         await asyncio.wait_for(reached_meshy.wait(), 2)
         progress = await service.get(first.id)
         assert progress.stage == "model" and progress.progress == 42
-        assert progress.photo_url and not progress.model_url
+        assert progress.photo_url and progress.back_photo_url and not progress.model_url
     finally:
         finish_meshy.set()
         await asyncio.gather(*tasks)
@@ -63,11 +65,14 @@ async def test_photo_is_visible_while_model_is_building_and_jobs_are_deduplicate
     assert completed.stage == "done" and completed.model_url.endswith(".glb")
     assert generate.await_count == 2
     create.assert_awaited_once()
+    front, back = create.await_args.args
+    assert front != back
+    assert generate.await_args.args[0][1].inline_data.data == front
     assert (await service.start(request)).model_url == completed.model_url
 
 
 @pytest.mark.asyncio
-async def test_photo_only_keeps_photo_without_second_gemini_call(tmp_path, monkeypatch):
+async def test_photo_only_keeps_both_views_without_meshy(tmp_path, monkeypatch):
     service = studio(tmp_path)
     photo, request = outfit()
     generate = AsyncMock(return_value=photo)
@@ -76,20 +81,51 @@ async def test_photo_only_keeps_photo_without_second_gemini_call(tmp_path, monke
     await asyncio.gather(*service.tasks)
     completed = await service.get(started.id)
     assert completed.stage == "done"
-    assert completed.photo_url and completed.error == "model_configuration"
-    generate.assert_awaited_once()
+    assert completed.photo_url and completed.back_photo_url and completed.error == "model_configuration"
+    assert generate.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_gemini_quota_is_reported_without_synthetic_output(tmp_path, monkeypatch):
+async def test_back_view_quota_keeps_front_and_skips_meshy(tmp_path, monkeypatch):
     class QuotaError(Exception):
         code = 429
 
-    service = studio(tmp_path)
-    _, request = outfit()
-    monkeypatch.setattr(service.gemini, "generate_image", AsyncMock(side_effect=QuotaError))
+    service = studio(tmp_path, "test-meshy")
+    photo, request = outfit()
+    create = AsyncMock()
+    generate = AsyncMock(side_effect=[photo, QuotaError(), photo])
+    monkeypatch.setattr(service.gemini, "generate_image", generate)
+    monkeypatch.setattr(service.meshy, "create", create)
     started = await service.start(request)
     await asyncio.gather(*service.tasks)
     completed = await service.get(started.id)
-    assert completed.stage == "failed" and completed.error == "image_quota"
+    assert completed.stage == "done" and completed.error == "back_image_quota"
+    assert completed.photo_url and not completed.back_photo_url and not completed.model_url
+    create.assert_not_called()
+
+    monkeypatch.setattr(service.meshy, "wait", AsyncMock(return_value="https://assets.meshy.ai/model.glb"))
+    monkeypatch.setattr(service.meshy, "download", AsyncMock(return_value=b"test-glb"))
+    retried = await service.start(request)
+    assert retried.id == completed.id and retried.stage == "image"
+    await asyncio.gather(*service.tasks)
+    recovered = await service.get(retried.id)
+    assert recovered.photo_url == completed.photo_url
+    assert recovered.back_photo_url and recovered.model_url
+    assert generate.await_count == 3
+    create.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "reason"), [(401, "access"), (403, "access"), (402, "billing"), (429, "quota")])
+async def test_gemini_error_is_reported_without_synthetic_output(tmp_path, monkeypatch, status, reason):
+    class GoogleError(Exception):
+        code = status
+
+    service = studio(tmp_path)
+    _, request = outfit()
+    monkeypatch.setattr(service.gemini, "generate_image", AsyncMock(side_effect=GoogleError))
+    started = await service.start(request)
+    await asyncio.gather(*service.tasks)
+    completed = await service.get(started.id)
+    assert completed.stage == "failed" and completed.error == f"image_{reason}"
     assert completed.photo_url is None and completed.model_url is None

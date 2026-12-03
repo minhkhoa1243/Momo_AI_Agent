@@ -14,6 +14,10 @@ export interface ChatTurn {
 }
 
 export interface ViewerProfile {
+  top_size?: string | null;
+  bottom_size?: string | null;
+  liked_colors?: string[];
+  avoided_colors?: string[];
   gender?: "male" | "female" | null;
   size?: string | null;
   height_cm?: number | null;

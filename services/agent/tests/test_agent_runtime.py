@@ -11,6 +11,7 @@ from app.config import Settings
 from app.connectors.gemini_db import GeminiDatabaseConnector
 from app.connectors.gemini_web_search import GeminiWebSearchConnector
 from app.pipeline.agent_runtime import AgentDecision, MomoAgentRuntime, ToolCallRequest
+from app.pipeline.parallel_search import ParallelSearchResult
 from app.pipeline.ranking import RankingEngine
 from app.providers.database import LocalSQLiteCatalogRepo
 from app.providers.llm import LLMProvider, TokenUsage
@@ -155,6 +156,42 @@ async def test_agent_runtime_rechecks_brand_price_and_footwear_before_rendering(
     chunks = [chunk async for chunk in runtime.run_stream(req, trace_id="trace-hard-filters")]
     products = next(data["items"] for name, data in _parse_sse_events(chunks) if name == "products")
     assert [item["id"] for item in products] == ["local_brand:valid"]
+
+
+@pytest.mark.asyncio
+async def test_agent_browse_exposes_more_than_the_model_shortlist(tmp_path):
+    repo = LocalSQLiteCatalogRepo(tmp_path / "agent_browse.db")
+    matches = [
+        _make_product(f"bomber-{index}", f"Áo khoác bomber nam mẫu {index}", "outerwear", 280_000 + index * 7_000)
+        for index in range(6)
+    ]
+    over_budget = _make_product("over", "Áo khoác bomber nam", "outerwear", 520_000)
+
+    async def search(*args, **kwargs):
+        return ParallelSearchResult(products=[*matches, over_budget])
+
+    llm = ScriptedAgentLLM(
+        [
+            AgentDecision(
+                action="call_tools",
+                tool_calls=[ToolCallRequest(tool="search_live_platforms", query="áo khoác bomber nam")],
+            ),
+            AgentDecision(action="finish", selected_product_ids=[matches[0].id]),
+        ]
+    )
+    runtime = MomoAgentRuntime(
+        llm=llm,
+        repo=repo,
+        ranking_engine=RankingEngine(),
+        observability=ObservabilityService(Settings(_env_file=None), repo),
+        search_engine=SimpleNamespace(search=search),
+    )
+    req = ChatStreamRequest(message="Tìm áo khoác bomber nam dưới 500k", locale="vi", limit=4)
+    events = _parse_sse_events([chunk async for chunk in runtime.run_stream(req, trace_id="trace-browse")])
+    products = next(data for name, data in events if name == "products")
+    assert products["total"] == len(matches)
+    assert len(products["items"]) == req.limit
+    assert all(item["price"] <= 500_000 for item in products["items"])
 
 
 @pytest.mark.asyncio

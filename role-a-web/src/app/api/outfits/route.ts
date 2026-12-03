@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 import { getViewer } from "@/lib/auth/viewer";
-import { CATEGORIES } from "@/lib/contracts/product";
+import { CATEGORIES, ProductSlotSchema, productSlot } from "@/lib/contracts/product";
 import { apiError, readBody } from "@/lib/http";
 import { MAX_SAVED_OUTFITS } from "@/lib/store/types";
 
@@ -19,6 +19,7 @@ const Product = z.looseObject({
   source: z.string().max(60),
   title: z.string().max(300),
   category: z.enum(CATEGORIES),
+  slot: ProductSlotSchema.nullish(),
   price: z.number().nonnegative(),
   url: Url.nullish(),
   affiliate_url: Url.nullish(),
@@ -33,7 +34,11 @@ const Item = z.object({
 });
 const Body = z.object({
   comboId: z.string().min(1).max(80),
-  items: z.array(Item).min(1).max(8),
+  items: z.array(Item).min(1).max(6).refine((items) => {
+    const slots = items.map((item) => productSlot({ title: item.product?.title, category: item.slot }));
+    return new Set(slots).size === slots.length &&
+      !(slots.includes("full_body") && (slots.includes("top") || slots.includes("bottom")));
+  }, "Các món trong bộ bị trùng vị trí"),
   totalPrice: z.number().int().nonnegative(),
   reason: z.string().max(500).nullable(),
   occasion: z.enum(["work", "casual", "date", "party", "sport"]).nullable(),

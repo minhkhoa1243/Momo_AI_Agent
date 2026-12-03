@@ -10,17 +10,17 @@ import type { OutfitSlot } from "./types";
 
 const MannequinStage = dynamic(() => import("./MannequinStage"), { ssr: false });
 const supportedSlots: ReadonlySet<string> = new Set<StudioReferenceSlot>([
-  "top", "bottom", "shoes", "hat", "eyewear", "necklace", "bag",
+  "top", "bottom", "outerwear", "shoes", "accessory", "full_body", "hat", "eyewear", "necklace", "bag",
 ]);
 
 class ReferenceError extends Error {
   constructor(readonly product: string) { super(product); }
 }
 
-async function makeReference({ slotId, item }: OutfitSlot, signal: AbortSignal): Promise<StudioReference> {
+async function makeReference(slot: StudioReferenceSlot, item: OutfitSlot["item"], signal: AbortSignal): Promise<StudioReference> {
   const sources = [...new Set([item.originalImage, item.image])];
   for (const src of sources) {
-    if (!src || src === "/blender-icons/acc-sunglasses-3d.png" && !item.originalImage) continue;
+    if (!src) continue;
     try {
       const image = await loadImageCorsSafe(src, "http://localhost:5173", AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
       const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight));
@@ -35,7 +35,7 @@ async function makeReference({ slotId, item }: OutfitSlot, signal: AbortSignal):
       ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
       let imageData = canvas.toDataURL("image/jpeg", 0.87);
       if (imageData.length > 470_000) imageData = canvas.toDataURL("image/jpeg", 0.69);
-      return { slot: slotId as StudioReferenceSlot, title: item.name.slice(0, 200), image_data: imageData };
+      return { slot, title: item.name.slice(0, 200), image_data: imageData };
     } catch {
       signal.throwIfAborted();
     }
@@ -43,8 +43,9 @@ async function makeReference({ slotId, item }: OutfitSlot, signal: AbortSignal):
   throw new ReferenceError(item.name);
 }
 
-export default function AiOutfitPreview({ slots, yaw, onYawChange, onModelView }: {
+export default function AiOutfitPreview({ slots, referenceImage, yaw, onYawChange, onModelView }: {
   slots: OutfitSlot[];
+  referenceImage?: string;
   yaw: number;
   onYawChange: (angle: number) => void;
   onModelView: (visible: boolean) => void;
@@ -53,9 +54,13 @@ export default function AiOutfitPreview({ slots, yaw, onYawChange, onModelView }
   const [job, setJob] = useState<StudioJob | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState<"photo" | "model" | null>(null);
-  const [photoLoadFailed, setPhotoLoadFailed] = useState(false);
-  const modelView = Boolean(job?.model_url) && view !== "photo";
+  const [view, setView] = useState<"front" | "back" | "model" | null>(null);
+  const [unavailablePhotos, setUnavailablePhotos] = useState<ReadonlySet<string>>(new Set());
+  const modelView = Boolean(job?.model_url) && (view === null || view === "model");
+  const backView = view === "back" && Boolean(job?.back_photo_url);
+  const photo = job?.photo_url ? `/api/outfit/studio-ai/${job.id}/${backView ? "photo-back" : "photo"}` : null;
+  const photoLoadFailed = photo ? unavailablePhotos.has(photo) : false;
+  const retryable = job?.error && ["back_image_failed", "back_image_quota", "model_failed", "model_quota"].includes(job.error);
 
   useEffect(() => {
     onModelView(modelView);
@@ -83,7 +88,11 @@ export default function AiOutfitPreview({ slots, yaw, onYawChange, onModelView }
     void (async () => {
       try {
         const selected = slots.filter(({ slotId }) => supportedSlots.has(slotId));
-        const references = await Promise.all(selected.map((slot) => makeReference(slot, signal)));
+        const inputs = selected.map(({ slotId, item }) => makeReference(slotId as StudioReferenceSlot, item, signal));
+        if (referenceImage) inputs.push(makeReference("outfit_reference", {
+          id: "reference", name: t("referenceImage"), brand: "", image: referenceImage,
+        }, signal));
+        const references = await Promise.all(inputs);
         signal.throwIfAborted();
         const next = await api<StudioJob>("/api/outfit/studio-ai", {
           method: "POST", json: { references }, signal,
@@ -102,7 +111,7 @@ export default function AiOutfitPreview({ slots, yaw, onYawChange, onModelView }
       controller.abort();
       clearTimeout(timer);
     };
-  }, [slots, attempt]);
+  }, [slots, referenceImage, attempt, t]);
 
   const status = failure instanceof ReferenceError ? t("referenceError", { product: failure.product })
     : failure instanceof ApiCallError && failure.code === "STUDIO_AI_UNAVAILABLE" ? t("image_configuration")
@@ -110,7 +119,7 @@ export default function AiOutfitPreview({ slots, yaw, onYawChange, onModelView }
     : failure ? t("requestFailed")
     : job?.error ? t(job.error)
     : !job ? t("preparing")
-    : job.stage === "image" ? t("generatingImage")
+    : job.stage === "image" ? t(job.photo_url ? "generatingBack" : "generatingImage")
     : job.stage === "model" ? t("generatingModel", { progress: job.progress ?? 0 })
     : null;
 
@@ -118,29 +127,34 @@ export default function AiOutfitPreview({ slots, yaw, onYawChange, onModelView }
     <div className="studio-ai-preview">
       {modelView && job ? (
         <MannequinStage key={job.id} modelUrl={`/api/outfit/studio-ai/${job.id}/model`} yaw={yaw} onYawChange={onYawChange} />
-      ) : job?.photo_url && !photoLoadFailed ? (
+      ) : photo && !photoLoadFailed ? (
+        // Backend serves the generated images through the allowlisted asset proxy.
+        // eslint-disable-next-line @next/next/no-img-element
         <img
+          key={photo}
           className="studio-ai-preview__photo"
-          src={`/api/outfit/studio-ai/${job.id}/photo`}
-          alt={t("photoAlt")}
-          onError={() => setPhotoLoadFailed(true)}
+          src={photo}
+          alt={t(backView ? "backPhotoAlt" : "photoAlt")}
+          onError={() => setUnavailablePhotos((current) => new Set([...current, photo]))}
         />
       ) : null}
       <div className="studio-ai-preview__panel">
-        {job?.photo_url && job.model_url ? (
+        {job?.photo_url && (job.back_photo_url || job.model_url) ? (
           <div className="sharp-toggle" role="group" aria-label={t("previewLabel")}>
-            <button type="button" className={!modelView ? "active" : ""} aria-pressed={!modelView} onClick={() => setView("photo")}>{t("photo")}</button>
-            <button type="button" className={modelView ? "active" : ""} aria-pressed={modelView} onClick={() => setView("model")}>{t("model")}</button>
+            <button type="button" className={!modelView && !backView ? "active" : ""} aria-pressed={!modelView && !backView} onClick={() => setView("front")}>{t("frontPhoto")}</button>
+            {job.back_photo_url && <button type="button" className={backView ? "active" : ""} aria-pressed={backView} onClick={() => setView("back")}>{t("backPhoto")}</button>}
+            {job.model_url && <button type="button" className={modelView ? "active" : ""} aria-pressed={modelView} onClick={() => setView("model")}>{t("model")}</button>}
           </div>
         ) : null}
         {job?.photo_url ? <span className="studio-ai-preview__label">{t("generatedLabel")}</span> : null}
         {status ? <p className="studio-ai-preview__status" role="status">{status}</p> : null}
         {photoLoadFailed && !modelView ? <p className="studio-ai-preview__status" role="status">{t("photoLoadFailed")}</p> : null}
-        {failure || job?.stage === "failed" || job?.error === "model_failed" || job?.error === "model_quota" ? (
+        {failure || job?.stage === "failed" || retryable ? (
           <button type="button" className="orbit-full3d-btn" onClick={() => {
             setFailure(null);
             setJob(null);
-            setPhotoLoadFailed(false);
+            setUnavailablePhotos(new Set());
+            setView(null);
             setAttempt((previous) => previous + 1);
           }}>{t("retry")}</button>
         ) : null}

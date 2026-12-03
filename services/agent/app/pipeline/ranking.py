@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import UTC, datetime
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from app.connectors.context_enrichment import check_context_compatibility, infer_subcategory
 from app.connectors.gemini_db import is_unrequested_intimate_or_swim
@@ -16,6 +17,7 @@ from app.connectors.normalizers import (
 from app.providers.database import normalize_vi
 from app.schemas.intent import ChipType, ParsedIntent
 from app.schemas.product import Product, ProductCard
+from app.search_constraints import brand_evidence, brand_key, matches_garment_scope, words
 
 # Overview §3.3 Bayesian rating prior
 BAYESIAN_C = 20.0
@@ -35,6 +37,32 @@ def cover_product_sources(cards: list[ProductCard], limit: int) -> list[ProductC
         else:
             remaining.append(card)
     return [*first, *remaining][:limit]
+
+
+def dedupe_ranked_cards(cards: list[ProductCard]) -> list[ProductCard]:
+    """Keep the first ranked listing across tracked URLs or repeated shop offers."""
+    links, offers = set(), set()
+    unique = []
+    for card in cards:
+        try:
+            parsed = urlsplit(card.url)
+        except ValueError:
+            unique.append(card)
+            continue
+        query = urlencode(sorted(
+            (key, value) for key, value in parse_qsl(parsed.query)
+            if not key.lower().startswith("utm_") and key.lower() not in {"spm", "fbclid", "gclid", "ref", "source"}
+        ))
+        host = (parsed.hostname or "").removeprefix("www.")
+        link = (host, parsed.path.rstrip("/"), query)
+        title = " ".join(words(card.title))
+        offer = (card.source, title, brand_key(card.shop_name))
+        if link in links or (offer[2] and offer in offers):
+            continue
+        links.add(link)
+        offers.add(offer)
+        unique.append(card)
+    return unique
 
 
 # Color keyword synonyms so Vietnamese product titles match canonical English colors (B + C).
@@ -322,7 +350,10 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         return 0.0
 
     # Hard brand gate when explicitly requested
-    brand_match = bool(intent.brand and _pad_tokens(intent.brand) in _pad_tokens(brand_norm or title_norm))
+    brand_match = (
+        brand_evidence(intent.brand, brand=product.brand or "", title=product.title, shop=product.shop_name or "", url=product.url)
+        if intent.brand else 0.0
+    )
     if intent.brand and not brand_match:
         return 0.0
 
@@ -341,7 +372,7 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
     query = intent.raw_query
     if intent.is_refinement:
         query = " ".join([query, *intent.keywords_vi, *intent.keywords_en])
-    if has_shorts_phrase(query) and not has_shorts_phrase(product.title):
+    if not matches_garment_scope(query, product.title, product.category):
         return 0.0
     padded_query = _pad_tokens(query)
     if (
@@ -399,7 +430,7 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         generic |= set(_pad_tokens(intent.brand or "").split())
         if intent.category != "shoes":
             generic |= {"dep"}
-        specific_tokens = [t for t in token_set if t not in generic]
+        specific_tokens = [t for t in token_set if t not in generic and (not intent.brand or brand_key(t) != brand_key(intent.brand))]
         if specific_tokens:
             matched_tokens = [
                 t
@@ -484,7 +515,7 @@ def compute_relevance(product: Product, intent: ParsedIntent) -> float:
         score += 0.06
 
     if brand_match:
-        score += 0.08
+        score += 0.08 * brand_match
 
     return max(0.0, min(1.0, round(score, 4)))
 
@@ -616,7 +647,23 @@ class RankingEngine:
                 s_sold = 0.0
 
             # Overview §3.3 core formula: score = R * (w_p * S_price + w_r * S_rating + w_s * S_sold)
-            final_score = round(rel * (wp * s_price + wr * s_rating + ws * s_sold), 4)
+            color = normalize_color(str(p.attributes.get("color") or "")) or infer_color(p.title)
+            color_fit = 0.0
+            if color and (not intent.color or color == intent.color):
+                if color in intent.avoided_colors and color != intent.color:
+                    color_fit = -0.08
+                elif color in intent.preferred_colors:
+                    color_fit = 0.06
+            raw_sizes = p.attributes.get("sizes")
+            size_fit = bool(
+                intent.size
+                and isinstance(raw_sizes, list)
+                and any(str(size).strip().casefold() == intent.size.casefold() for size in raw_sizes)
+            )
+            style = str(p.attributes.get("style") or "")
+            style_fit = style in intent.preferred_styles and (not intent.style or style == intent.style)
+            preference = color_fit + 0.03 * size_fit + 0.02 * (p.source in intent.preferred_sources) + 0.03 * style_fit
+            final_score = round(max(0.0, rel * (wp * s_price + wr * s_rating + ws * s_sold + preference)), 4)
 
             fetched = p.fetched_at if p.fetched_at.tzinfo else p.fetched_at.replace(tzinfo=UTC)
             updated_mins = max(0, int((now - fetched).total_seconds() // 60))

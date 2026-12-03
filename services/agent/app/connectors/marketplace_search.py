@@ -21,6 +21,7 @@ from app.connectors.gemini_web_search import (
     _sanitize_public_http_url,
     verify_or_hydrate_product_image,
 )
+from app.connectors.marketplace_urls import listing_source, unwrap_search_result_url
 from app.connectors.normalizers import (
     classify_fashion_title,
     infer_category,
@@ -36,6 +37,7 @@ from app.providers.api_keys import ApiKeyPool, build_gemini_client, should_retry
 from app.providers.database import normalize_vi
 from app.schemas.intent import ParsedIntent
 from app.schemas.product import Product, ProductSource
+from app.search_constraints import brand_evidence, matches_garment_scope
 
 logger = logging.getLogger(__name__)
 
@@ -400,11 +402,8 @@ class MarketplacePublicSearchConnector(BaseConnector):
         for row in rows:
             if len(out) >= limit:
                 break
-            link = _sanitize_public_http_url(str(row.get("link") or ""))
-            if not link or link in seen_urls:
-                continue
-            src = infer_marketplace_source(link, target_source=None)
-            if src != target:
+            link = unwrap_search_result_url(str(row.get("link") or ""))
+            if not link or link in seen_urls or listing_source(link) != target:
                 continue
             raw_title = str(row.get("title") or "").strip()
             title = re.sub(r"\s*[\|\-–]\s*(?:Shopee Việt Nam|Shopee|TikTok Shop).*$", "", raw_title, flags=re.I).strip()
@@ -415,6 +414,10 @@ class MarketplacePublicSearchConnector(BaseConnector):
             if not category or (intent.category and category != intent.category):
                 continue
 
+            if not matches_garment_scope(intent.raw_query, title, category):
+                continue
+            if intent.brand and not brand_evidence(intent.brand, title=title, url=link):
+                continue
             snippet = str(row.get("snippet") or "")
             price = _parse_vnd_price(row.get("price") or row.get("priceRange")) or _extract_price_from_snippet(
                 f"{raw_title} {snippet}"

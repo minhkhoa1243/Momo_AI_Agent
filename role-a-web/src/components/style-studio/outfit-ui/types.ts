@@ -36,39 +36,9 @@ export type OutfitSlot = {
   weight?: number;
 };
 
-export type OutfitStageTheme = {
-  id: string;
-  /** Ambient studio backdrop tint chosen by the AI agent or rule set for this outfit style. */
-  backdropTint: string;
-  /** Accent color (used for subtle dots, active pills, and highlights). */
-  accent: string;
-  /** Primary ink color for headings & icons. */
-  ink?: string;
-  /** Heading font family chosen by AI agent or rule set for this outfit style. */
-  titleFont?: string;
-  /** Heading CSS font-size (supports clamp/px/rem). */
-  titleSize?: string;
-  /** Heading font-weight (e.g., 400, 500, 700, 800). */
-  titleWeight?: number;
-  /** Heading font-style ("normal" | "italic"). */
-  titleStyle?: "normal" | "italic";
-  /** Heading letter-spacing (e.g., "-0.03em", "0.08em"). */
-  titleLetterSpacing?: string;
-  /** Heading text-transform ("none" | "uppercase" | "capitalize"). */
-  titleTransform?: "none" | "uppercase" | "capitalize";
-  /** Eyebrow font family. */
-  eyebrowFont?: string;
-  /** Eyebrow font-size. */
-  eyebrowSize?: string;
-  /** Eyebrow letter-spacing. */
-  eyebrowLetterSpacing?: string;
-};
-
 export type OutfitStageProps = {
   eyebrow: string;
   title: string;
-  /** Optional style theme supplied by the AI agent or rule set. */
-  theme?: OutfitStageTheme;
   slots: OutfitSlot[];
   getSlotRecommendations: (slot: OutfitSlot, query: string) => OutfitItemData[];
   getGapRecommendations: (afterLayer: number, beforeLayer: number, query: string) => OutfitItemData[];

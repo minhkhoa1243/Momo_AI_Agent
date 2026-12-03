@@ -6,8 +6,9 @@ import { z } from "zod";
 import { getViewer } from "@/lib/auth/viewer";
 import { apiError, readBody } from "@/lib/http";
 import { SOURCES } from "@/lib/contracts/product";
+import { UserPreferencesSchema } from "@/lib/contracts/profile";
 
-const Profile = z.object({
+const Profile = UserPreferencesSchema.extend({
   gender: z.enum(["male", "female"]).nullable(),
   size: z.enum(["S", "M", "L", "XL"]).nullable(),
   height_cm: z.number().min(120).max(220).nullable(),

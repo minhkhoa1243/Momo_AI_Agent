@@ -1,213 +1,85 @@
 @import "tailwindcss";
 
-/* Chế độ tối theo class (next-themes đặt class "dark" trên <html>) */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/*
- * DESIGN TOKENS — một ngôn ngữ Apple Liquid Glass cho MỌI tab (Chat · Style studio · Đã lưu · Đăng nhập),
- * cùng bảng màu với Style Studio: ink xanh rêu #1f342c, sage #8bb395, coral #ee765f, nền kem.
- * Tên biến theo shadcn/ui để component có sẵn dùng được ngay. Sáng/tối và theme hội thoại chỉ là các bộ giá trị.
- */
-
-/*
- * "Phòng" (room) — mỗi tab là một khu của cùng 1 boutique dựng bằng Blender (tools/blender_boutique_backdrops.py).
- * Màu phòng đăng ký bằng @property nên đổi tab là màu CHUYỂN DẦN (nội suy), không nhảy.
- * <html data-room="…"> được đặt trước khi vẽ (script trong layout) và cập nhật khi điều hướng (RoomSync).
- */
-@property --room-top {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #f1f3ee;
-}
-@property --room-bottom {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #e3e7de;
-}
-@property --room-accent {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #ee765f;
-}
-@property --room-ink {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #1f342c;
-}
-@property --room-glow {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: rgba(139, 179, 149, 0.22);
-}
-
 :root {
-  /* Một bộ chữ duy nhất cho toàn app (font hệ thống, đủ dấu tiếng Việt). Các tên cũ trỏ về cùng font để CSS cũ vẫn chạy. */
-  --font-app: Arial, Helvetica, sans-serif;
-  --font-display-serif: var(--font-app);
-  --font-label-mono: var(--font-app);
-  --topbar-h: 58px;
-  --room-ease: cubic-bezier(0.4, 0, 0.2, 1);
-  /* 450ms (trước 900ms): mỗi khung hình chuyển màu, cả trang phải tính lại style + vẽ lại → ngắn = đỡ giật */
-  --room-duration: 450ms;
-
-  /* tên cũ giữ lại cho tương thích */
-  --brand-plum: #70164d;
-  --brand-rust: #b6460e;
-  --brand-red: #b60e0e;
-  --brand-ink: #1f342c;
-  --brand-gradient: linear-gradient(135deg, #1f342c, #4f6f5b);
-
-  --sage: #8bb395;
-  --coral: #ee765f;
-
-  --background: #f4f3ef;
-  --foreground: #1f342c;
-  --card: rgba(255, 255, 255, 0.62);
-  --card-foreground: #1f342c;
-  --popover: rgba(252, 252, 249, 0.86);
-  --muted: rgba(31, 52, 44, 0.06);
-  --muted-foreground: #5a6d62;
-  --accent: rgba(255, 255, 255, 0.6);
-  --accent-foreground: #1f342c;
-  --primary: #1f342c;
-  --primary-foreground: #fffef9;
-  --secondary: rgba(139, 179, 149, 0.2);
-  --secondary-foreground: #1f342c;
-  --destructive: #c2412d;
-  --success: #2f7d4f;
-  --warning: #b6560e;
-  --border: rgba(31, 52, 44, 0.11);
-  --input: rgba(31, 52, 44, 0.14);
-  --ring: #ee765f;
-  --sidebar: #1f342c;
-  --sidebar-foreground: #f4f6f2;
-  --sidebar-muted: #a7b6ac;
-  --sidebar-accent: #2c4239;
-  --canvas: #e9ece6;
-  --paper: #f4f1ee;
-
-  /* Liquid Glass — cùng công thức với thanh xoay / turntable của Style Studio */
-  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(246, 248, 244, 0.4) 55%, rgba(236, 241, 237, 0.48) 100%);
-  --glass-bg-strong: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, rgba(248, 250, 246, 0.64) 100%);
-  --glass-border: rgba(255, 255, 255, 0.74);
-  --glass-highlight: rgba(255, 255, 255, 0.94);
-  --glass-shadow:
-    inset 0 1px 0.5px var(--glass-highlight),
-    inset 0 -1px 1px rgba(31, 52, 44, 0.07),
-    0 14px 32px -12px rgba(20, 34, 28, 0.22),
-    0 2px 6px rgba(20, 34, 28, 0.06);
-  --glass-shadow-sm:
-    inset 0 1px 0 var(--glass-highlight),
-    0 6px 16px -6px rgba(20, 34, 28, 0.18);
-  /* Blur nhỏ hơn + saturate nhẹ hơn: nhìn gần như cũ nhưng GPU đỡ tốn hơn nhiều (blur lớn = lấy mẫu nhiều điểm hơn). */
-  --glass-blur: blur(16px) saturate(150%);
-  /* Kính "lite" — KHÔNG backdrop-filter: dùng cho phần tử nằm trong vùng cuộn (thẻ sản phẩm, bong bóng chat),
-     vì mỗi khung hình cuộn trình duyệt phải làm mờ lại toàn bộ phía sau từng phần tử. Nền đặc hơn để bù. */
-  --glass-bg-lite: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 250, 246, 0.8) 55%, rgba(240, 244, 240, 0.84) 100%);
-
-  /* theme cuộc trò chuyện — ghi đè theo hội thoại bằng lib/theme.ts → themeVars() */
-  --bubble-user-bg: #1f342c;
-  --bubble-user-fg: #ffffff;
-  --bubble-agent-bg: rgba(255, 255, 255, 0.62);
-  --chat-wallpaper: transparent;
-
-  /* Ảnh nền boutique: sáng = nguyên bản; tối = "boutique ban đêm" */
-  --backdrop-veil: 0.5;
-}
-
-/* ---------- Bảng màu từng phòng (chuyển dần nhờ @property ở trên) ---------- */
-:root,
-:root[data-room="studio"] {
-  --room-top: #f1f3ee;
-  --room-bottom: #e3e7de;
-  --room-accent: #ee765f;
-  --room-ink: #1f342c;
-  --room-glow: rgba(139, 179, 149, 0.22);
-}
-:root[data-room="chat"] {
-  --room-top: #f2f2ec;
-  --room-bottom: #e5e9e1;
-  --room-accent: #ee765f;
-  --room-ink: #1f342c;
-  --room-glow: rgba(139, 179, 149, 0.26);
-}
-:root[data-room="saved"] {
-  --room-top: #f6f1ea;
-  --room-bottom: #ebe2d8;
-  --room-accent: #c46d46;
-  --room-ink: #2d241e;
-  --room-glow: rgba(214, 160, 128, 0.22);
-}
-:root[data-room="login"] {
-  --room-top: #f4efec;
-  --room-bottom: #e8e3e2;
-  --room-accent: #d4776a;
-  --room-ink: #2a2a2c;
-  --room-glow: rgba(228, 178, 168, 0.24);
-}
-:root[data-room="search"] {
-  --room-top: #eef2f4;
-  --room-bottom: #e0e7ea;
-  --room-accent: #3b6ea5;
-  --room-ink: #1c2c3e;
-  --room-glow: rgba(136, 170, 200, 0.2);
-}
-
-:root {
-  transition:
-    --room-top var(--room-duration) var(--room-ease),
-    --room-bottom var(--room-duration) var(--room-ease),
-    --room-accent var(--room-duration) var(--room-ease),
-    --room-ink var(--room-duration) var(--room-ease),
-    --room-glow var(--room-duration) var(--room-ease);
+  color-scheme: light;
+  --font-app: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --background: #f5f6f8;
+  --foreground: #202530;
+  --muted-foreground: #565f72;
+  --card: #fff;
+  --grouped: #ebedf2;
+  --hairline: #d6dae3;
+  --input: #858da0;
+  --accent: #e4ebfa;
+  --primary: #2855b9;
+  --primary-foreground: #fff;
+  --destructive: #ac2d3b;
+  --success: #24714f;
+  --warning: #8c4a16;
+  --scrim: rgb(23 30 45 / 40%);
+  --ring: var(--primary);
+  --border: var(--hairline);
+  --muted: var(--grouped);
+  --secondary: var(--grouped);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --sidebar: var(--grouped);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-muted: var(--muted-foreground);
+  --sidebar-accent: var(--accent);
+  --canvas: var(--background);
+  --paper: var(--grouped);
+  --bubble-user-bg: var(--primary);
+  --bubble-user-fg: var(--primary-foreground);
+  --badge-bg: var(--primary);
+  --badge-fg: var(--primary-foreground);
+  --frost: color-mix(in srgb, var(--card) 86%, transparent);
+  --frost-blur: blur(18px) saturate(130%);
+  --elevation: 0 8px 24px rgb(30 42 70 / 8%);
+  --lift: 0 2px 5px rgb(30 42 70 / 12%);
+  --radius-sm: .625rem;
+  --radius-md: .875rem;
+  --radius-lg: 1.25rem;
+  --radius-xl: 1.5rem;
+  --radius-pill: 999px;
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --gutter: clamp(1rem, 3.2vw, 2.5rem);
+  --content-width: 76rem;
+  --topbar-h: 4rem;
+  --label-size: .75rem;
+  --title-size: clamp(1.75rem, 3.8vw, 2.75rem);
+  --title-tracking: -.04em;
+  --ease-out: cubic-bezier(.2, .75, .25, 1);
+  --motion-fast: 140ms;
 }
 
 .dark {
-  --background: #121815;
-  --foreground: #eef2ee;
-  --card: rgba(30, 38, 34, 0.62);
-  --card-foreground: #eef2ee;
-  --popover: rgba(26, 33, 30, 0.9);
-  --muted: rgba(255, 255, 255, 0.06);
-  --muted-foreground: #a7b6ac;
-  --accent: rgba(255, 255, 255, 0.09);
-  --accent-foreground: #eef2ee;
-  --primary: #eaf1ea;
-  --primary-foreground: #14201a;
-  --secondary: rgba(139, 179, 149, 0.18);
-  --secondary-foreground: #d6e7da;
-  --destructive: #f07062;
-  --success: #5fd08f;
-  --warning: #f0a060;
-  --border: rgba(255, 255, 255, 0.1);
-  --input: rgba(255, 255, 255, 0.15);
-  --ring: #ee765f;
-  --sidebar: #0d1210;
-  --sidebar-accent: #1d2823;
-  --canvas: #121815;
-
-  --glass-bg: linear-gradient(180deg, rgba(46, 56, 51, 0.62) 0%, rgba(28, 35, 32, 0.5) 55%, rgba(22, 28, 25, 0.58) 100%);
-  --glass-bg-strong: linear-gradient(180deg, rgba(52, 63, 57, 0.82) 0%, rgba(30, 38, 34, 0.74) 100%);
-  --glass-bg-lite: linear-gradient(180deg, rgba(44, 54, 49, 0.92) 0%, rgba(31, 39, 35, 0.88) 55%, rgba(26, 33, 30, 0.9) 100%);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-highlight: rgba(255, 255, 255, 0.14);
-  --glass-shadow:
-    inset 0 1px 0.5px var(--glass-highlight),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.3),
-    0 18px 40px -14px rgba(0, 0, 0, 0.6),
-    0 2px 6px rgba(0, 0, 0, 0.25);
-  --glass-shadow-sm:
-    inset 0 1px 0 var(--glass-highlight),
-    0 8px 18px -8px rgba(0, 0, 0, 0.5);
-
-  --bubble-agent-bg: rgba(40, 50, 45, 0.7);
-  --backdrop-veil: 0.55;
-}
-.dark:root,
-.dark[data-room] {
-  --room-top: #18201c;
-  --room-bottom: #0f1412;
-  --room-ink: #eef2ee;
+  color-scheme: dark;
+  --background: #171a21;
+  --foreground: #f2f4f9;
+  --muted-foreground: #b3bdd0;
+  --card: #242934;
+  --grouped: #20242e;
+  --hairline: #3d4657;
+  --input: #7f8ba3;
+  --accent: #303e5e;
+  --primary: #adc6ff;
+  --primary-foreground: #142547;
+  --destructive: #ff9eaa;
+  --success: #82dbad;
+  --warning: #f5b77f;
+  --scrim: rgb(0 0 0 / 52%);
+  --elevation: 0 8px 24px rgb(0 0 0 / 21%);
+  --lift: 0 2px 5px rgb(0 0 0 / 24%);
 }
 
 @theme inline {
@@ -236,491 +108,283 @@
   --color-sidebar-accent: var(--sidebar-accent);
   --color-canvas: var(--canvas);
   --color-paper: var(--paper);
-  --color-ink: var(--brand-ink);
-  --color-sage: var(--sage);
-  --color-coral: var(--coral);
-  --color-room-accent: var(--room-accent);
-  --color-plum: var(--brand-plum);
-  --color-rust: var(--brand-rust);
-  --font-sans: Arial, Helvetica, sans-serif;
-  --font-display: Arial, Helvetica, sans-serif;
-  --font-mono: Arial, Helvetica, sans-serif;
+  --color-ink: var(--foreground);
+  --font-sans: var(--font-app);
+  --font-display: var(--font-app);
 }
 
-html {
-  background: var(--room-bottom);
-}
-
+html, body { background: var(--background); }
 body {
-  background: transparent;
   color: var(--foreground);
   font-family: var(--font-app);
-  /* Dấu tiếng Việt chồng tầng (ớ, ệ, ụ, ẫ) cần khoảng dòng ≥ 1.5 để không bị cắt mép trên/dưới */
   line-height: 1.5;
+  font-optical-sizing: auto;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Không dùng chữ nghiêng trang trí: tiêu đề, nhãn đều chữ đứng cùng một font */
-.italic,
-.font-display {
-  font-style: normal;
-}
-
-/* Style Studio là CSS sinh tự động (tools/scope_css.py) có gắn tên font riêng → ép về cùng bộ chữ của app */
-.momo-style-studio,
-.momo-style-studio * {
-  --title-font: var(--font-app);
-  --eyebrow-font: var(--font-app);
-  font-family: var(--font-app) !important;
-  font-style: normal !important;
-}
-
-/* ================= Nền boutique (AmbientBackdrop) ================= */
-.momo-ambient {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  contain: strict;
-  transform: translate3d(0, 0, 0);
-  background: linear-gradient(180deg, var(--room-top) 0%, var(--room-bottom) 100%);
-  view-transition-name: momo-ambient;
-  pointer-events: none;
-}
-.momo-ambient__room {
-  position: absolute;
-  inset: -2%;
-  background-size: cover;
-  background-position: center 62%;
-  opacity: 0;
-  /* Phòng đang ẩn: visibility hidden SAU khi mờ xong → trình duyệt không phải ghép 4 ảnh toàn màn hình mỗi khung hình */
-  visibility: hidden;
-  transform: translate3d(0, 0, 0) scale(1.03);
-  backface-visibility: hidden;
-  will-change: opacity, transform;
-  transition:
-    opacity var(--room-duration) var(--room-ease),
-    transform 1400ms var(--room-ease),
-    visibility 0s linear var(--room-duration);
-}
-.momo-ambient__room--studio {
-  background-image: url("/blender-icons/store-backdrop-3d.webp");
-}
-.momo-ambient__room--chat {
-  background-image: url("/blender-icons/chat-lounge-3d.webp");
-  background-position: center 58%;
-}
-.momo-ambient__room--saved {
-  background-image: url("/blender-icons/saved-wardrobe-3d.webp");
-}
-.momo-ambient__room--login {
-  background-image: url("/blender-icons/login-entrance-3d.webp");
-  background-position: center 55%;
-}
-:root:not([data-room]) .momo-ambient__room--studio,
-:root[data-room="studio"] .momo-ambient__room--studio,
-:root[data-room="search"] .momo-ambient__room--studio,
-:root[data-room="chat"] .momo-ambient__room--chat,
-:root[data-room="saved"] .momo-ambient__room--saved,
-:root[data-room="login"] .momo-ambient__room--login {
-  opacity: 1;
-  visibility: visible;
-  transform: translate3d(0, 0, 0) scale(1);
-  transition-delay: 0s;
-}
-/* Chế độ tối: ảnh đã làm tối sẵn (saturate 0.6 · brightness 0.32 · contrast 1.1 — trước đây là CSS filter chạy
-   trên ảnh toàn màn hình mỗi khung hình). Tạo lại: xem public/blender-icons/*-dark.webp. */
-.dark .momo-ambient__room--studio {
-  background-image: url("/blender-icons/store-backdrop-3d-dark.webp");
-}
-.dark .momo-ambient__room--chat {
-  background-image: url("/blender-icons/chat-lounge-3d-dark.webp");
-}
-.dark .momo-ambient__room--saved {
-  background-image: url("/blender-icons/saved-wardrobe-3d-dark.webp");
-}
-.dark .momo-ambient__room--login {
-  background-image: url("/blender-icons/login-entrance-3d-dark.webp");
-}
-/* Màn sương màu phòng phủ lên ảnh — đổi màu dần theo --room-* */
-.momo-ambient__veil {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(120% 70% at 50% 0%, var(--room-glow) 0%, transparent 60%),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--room-top) 72%, transparent) 0%,
-      color-mix(in srgb, var(--room-top) 50%, transparent) 45%,
-      color-mix(in srgb, var(--room-bottom) 74%, transparent) 100%
-    );
-  opacity: var(--backdrop-veil);
-}
-.dark .momo-ambient__veil {
-  opacity: 0.8;
+:where(a, button, summary, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }
 
 @layer components {
-/* ================= Liquid Glass primitives ================= */
-.glass {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-}
-.glass-strong {
-  background: var(--glass-bg-strong);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-}
-/* Kính lite: cùng viền + bóng, không làm mờ phía sau (xem --glass-bg-lite) */
-.glass-lite,
-.scroll-thin .glass,
-.scroll-thin .glass-strong,
-.scroll-thin .glass-pill {
-  background: var(--glass-bg-lite);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-}
-/* Người dùng bật "giảm trong suốt" trong hệ điều hành → bỏ hẳn làm mờ */
-@media (prefers-reduced-transparency: reduce) {
-  .glass,
-  .glass-strong,
-  .glass-pill,
-  .momo-topbar {
-    background: var(--glass-bg-lite);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+  .surface, .surface-lite, .surface-strong, .system-card {
+    border: 1px solid var(--hairline);
+    background: var(--card);
   }
-}
-.glass-pill {
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
-}
-/* Nút tối kiểu "3D CẢ OUTFIT" của Studio */
-.ink-pill {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 88%, white 6%) 0%, var(--primary) 100%);
-  color: var(--primary-foreground);
-  border: 1px solid color-mix(in srgb, var(--primary) 70%, white 30%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 10px 22px -10px rgba(15, 26, 21, 0.55);
-}
-/* Nhãn nhỏ kiểu "SMART CASUAL" của Studio */
-.eyebrow-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 400;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-}
+  .surface-strong, .system-card--elevated { box-shadow: var(--elevation); }
+  .system-card { border-radius: var(--radius-lg); }
+  .system-card--grouped { background: var(--grouped); }
+  .surface-pill, .glass-pill {
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-pill);
+    background: var(--card);
+    color: var(--foreground);
+  }
+  .ink-pill {
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .surface-pill:where(a, button, summary):hover, .glass-pill:hover { background: var(--accent); }
+  .ink-pill:hover:not(:disabled) { filter: brightness(.92); }
+  .pressable {
+    transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out),
+      opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+  }
+  .pressable:active:not(:disabled) { transform: scale(.97); transition-duration: 80ms; }
+  .icon-control {
+    display: inline-grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    flex: none;
+    padding: 0;
+    border-radius: var(--radius-pill);
+  }
+  .icon-control svg { width: 1.125rem; height: 1.125rem; }
+  .icon-control--small { width: 2.25rem; height: 2.25rem; }
+  .glass-toolbar {
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-xl);
+    background: var(--card);
+    box-shadow: var(--elevation);
+  }
+  .eyebrow-label {
+    color: var(--muted-foreground);
+    font-size: var(--label-size);
+    font-weight: 650;
+    line-height: 1.5;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+  .section-heading { display: grid; justify-items: center; gap: var(--space-1); text-align: center; }
+  .section-heading__title {
+    color: var(--foreground);
+    font-size: var(--title-size);
+    font-weight: 700;
+    letter-spacing: var(--title-tracking);
+    line-height: 1.17;
+    overflow-wrap: anywhere;
+  }
+  .section-heading__subtitle { max-width: 47ch; color: var(--muted-foreground); font-size: .9375rem; }
+  .count-badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.25rem;
+    min-height: 1.25rem;
+    padding: 0 .3125rem;
+    border-radius: var(--radius-pill);
+    background: var(--badge-bg);
+    color: var(--badge-fg);
+    font-size: .6875rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .segmented {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-pill);
+    background: var(--grouped);
+  }
+  .segmented__item {
+    display: inline-flex;
+    min-height: 2.25rem;
+    min-width: 0;
+    align-items: center;
+    justify-content: center;
+    gap: .375rem;
+    padding: .25rem .75rem;
+    border-radius: var(--radius-pill);
+    color: var(--muted-foreground);
+    font-size: .8125rem;
+    font-weight: 650;
+    text-align: center;
+    text-decoration: none;
+  }
+  .segmented__item:hover { color: var(--foreground); }
+  .segmented__item:is([aria-current="page"], [aria-pressed="true"]) { background: var(--card); color: var(--primary); box-shadow: var(--lift); }
 }
 
-/* ================= Thanh tab cố định (GlassTopbar) ================= */
+@supports (backdrop-filter: blur(1px)) {
+  .glass-toolbar, .momo-topbar, .frost-control { background: var(--frost); backdrop-filter: var(--frost-blur); }
+}
+
 .momo-topbar {
-  position: fixed;
-  inset: 0 0 auto 0;
+  position: relative;
   z-index: 60;
-  height: var(--topbar-h);
+  flex: none;
+  min-height: var(--topbar-h);
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  padding: 0 clamp(12px, 4.5vw, 84px);
-  background: color-mix(in srgb, var(--room-top) 46%, transparent);
-  border-bottom: 1px solid var(--glass-border);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  transform: translate3d(0, 0, 0);
-  contain: layout style;
-  view-transition-name: momo-topbar;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--gutter);
+  border-bottom: 1px solid var(--hairline);
+  background-color: var(--frost);
 }
 .momo-brand {
   justify-self: start;
-  font-size: 23px;
-  font-weight: 700;
-  letter-spacing: -1.6px;
-  line-height: 1;
-  color: var(--room-ink);
+  font-size: 1.5rem;
+  font-weight: 750;
+  letter-spacing: -.065em;
+  color: var(--foreground);
   text-decoration: none;
-  font-family: var(--font-app), sans-serif;
-  white-space: nowrap;
 }
-.momo-brand span {
-  margin-left: 3px;
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: -0.5px;
-  color: var(--room-accent);
+.momo-nav { justify-self: center; }
+.momo-nav .segmented { width: 100%; }
+.momo-nav .segmented__item { min-height: 2.5rem; padding-inline: clamp(.65rem, 1.6vw, 1.125rem); }
+.momo-topbar__right { justify-self: end; display: flex; align-items: center; gap: var(--space-2); }
+.momo-account { font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.momo-page { flex: 1; min-height: 0; overflow-y: auto; }
+:root:is([data-room="chat"], [data-room="studio"]) .momo-page { overflow: hidden; }
+
+@media (max-width: 56rem) { .momo-topbar__right .momo-hide-sm { display: none; } }
+@media (max-width: 34rem) {
+  .momo-topbar { grid-template-columns: 1fr auto; gap: var(--space-2); padding-block: var(--space-2); }
+  .momo-nav { grid-area: 2 / 1 / 3 / -1; justify-self: stretch; }
+  .momo-nav .segmented__item { flex: 1 1 auto; min-height: 2.75rem; padding: .25rem .35rem; }
 }
-.momo-nav {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-}
-.momo-nav__item {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 16px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 700;
-  color: color-mix(in srgb, var(--room-ink) 62%, transparent);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: color 320ms var(--room-ease);
-}
-.momo-nav__item:hover,
-.momo-nav__item[aria-current="page"] {
-  color: var(--room-ink);
-}
-.momo-nav__item:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.momo-nav__count {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  display: inline-grid;
-  place-items: center;
-  border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 400;
-  color: var(--primary-foreground);
-  background: var(--room-accent);
-}
-/* Viên kính trượt dưới tab đang mở + chấm coral (giống Studio), di chuyển kiểu lò xo */
-.momo-nav__indicator {
-  position: absolute;
-  z-index: 0;
-  top: 4px;
-  left: 0;
-  height: 34px;
-  width: var(--ind-w, 0px);
-  transform: translate3d(var(--ind-x, 0px), 0, 0);
-  will-change: transform, width;
-  border-radius: 999px;
-  opacity: var(--ind-o, 0);
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
-  transition:
-    transform 560ms cubic-bezier(0.34, 1.32, 0.5, 1),
-    width 560ms cubic-bezier(0.34, 1.32, 0.5, 1),
-    opacity 300ms ease;
-}
-.momo-nav__indicator::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: -9px;
-  width: 5px;
-  height: 5px;
-  margin-left: -2.5px;
-  border-radius: 50%;
-  background: var(--room-accent);
-}
-.momo-nav[data-ready="false"] .momo-nav__indicator {
-  transition: none;
-}
-.momo-topbar__right {
-  justify-self: end;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.momo-icon-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  color: var(--room-ink);
-  transition: transform 160ms ease, background 200ms ease;
-}
-.momo-icon-btn:hover {
-  transform: translateY(-1px);
-}
-.momo-icon-btn svg {
-  width: 16px;
-  height: 16px;
-}
-.momo-account {
-  display: inline-flex;
-  align-items: center;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 400;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  color: var(--room-ink);
-  text-decoration: none;
-  transition: transform 160ms ease;
-}
-.momo-account:hover {
-  transform: translateY(-1px);
-}
-.momo-avatar {
+
+.scroll-thin { scrollbar-width: thin; scrollbar-color: var(--hairline) transparent; overscroll-behavior: contain; }
+@keyframes surface-rise { from { opacity: 0; transform: translateY(4px) scale(.99); } }
+.animate-surface-rise { animation: surface-rise 180ms var(--ease-out) both; }
+.product-grid {
   display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  font-size: 11px;
-  font-weight: 700;
-  color: #416043;
-  background: radial-gradient(circle at 30% 25%, #e9f3e9 0%, rgba(199, 220, 199, 0.9) 60%, rgba(160, 196, 165, 0.9) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: var(--glass-shadow-sm);
-  text-decoration: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(.75rem, 2vw, 1.375rem);
 }
-@media (max-width: 720px) {
-  .momo-topbar {
-    grid-template-columns: auto 1fr auto;
-    gap: 6px;
-  }
-  .momo-brand {
-    font-size: 19px;
-  }
-  .momo-brand span {
-    display: none;
-  }
-  .momo-nav {
-    justify-self: center;
-  }
-  .momo-nav__item {
-    padding: 0 10px;
-    font-size: 12px;
-  }
-  .momo-topbar__right .momo-hide-sm {
-    display: none;
-  }
-}
+@container products (min-width: 35rem) { .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container products (min-width: 54rem) { .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.product-grid-frame { container: products / inline-size; }
+@media (max-width: 25rem) { .momo-topbar { --gutter: .75rem; } }
+@media (min-width: 64rem) { .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
-/* Nội dung trang nằm dưới thanh tab cố định */
-.momo-page {
-  min-height: 100dvh;
-  padding-top: var(--topbar-h);
+.chat-workspace { position: relative; }
+.chat-subbar { z-index: 6; border-bottom: 1px solid var(--hairline); }
+.chat-content { width: 100%; max-width: var(--content-width); margin-inline: auto; padding: var(--space-6) var(--gutter) var(--space-8); }
+.chat-query { border-radius: var(--radius-lg); overflow-wrap: anywhere; }
+[data-chat-query] { scroll-margin-top: var(--space-4); }
+.chat-empty { gap: var(--space-6); padding: clamp(1.5rem, 8vh, 6rem) var(--gutter) var(--space-6); }
+.chat-prompts { max-width: 31rem; }
+.chat-dock { margin-inline: auto; max-width: 55rem; padding: var(--space-1) var(--gutter) calc(var(--space-3) + env(safe-area-inset-bottom)); }
+.chat-dock__surface { display: grid; gap: var(--space-2); padding: var(--space-2); }
+.chat-composer { border: 1px solid var(--input); border-radius: calc(var(--radius-xl) - var(--space-2)); background: var(--card); padding: var(--space-1); }
+.chat-composer:focus-within { border-color: var(--ring); }
+.chat-composer textarea:focus-visible { outline: none; }
+.chat-search-options > summary, .product-tile__menu > summary { list-style: none; }
+.chat-search-options > summary::-webkit-details-marker, .product-tile__menu > summary::-webkit-details-marker { display: none; }
+.product-tile__media {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--grouped);
 }
+.product-tile__media > a { overflow: hidden; border-radius: inherit; }
+.product-tile__media img { object-position: center; }
+.product-tile__menu, .product-tile__heart { position: absolute; top: var(--space-2); }
+.product-tile__menu { left: var(--space-2); }
+.product-tile__menu > summary { cursor: pointer; }
+.product-tile__heart { right: var(--space-2); }
+.product-tile__heart:disabled { opacity: .55; cursor: wait; }
+.product-tile__media :is(summary, .product-tile__heart):hover { background: var(--card); }
+.product-tile__actions {
+  position: absolute;
+  inset: calc(100% + var(--space-1)) auto auto 0;
+  z-index: 4;
+  width: max-content;
+  max-width: min(13rem, calc(50vw - var(--gutter) - var(--space-2)));
+  border-radius: var(--radius-md);
+  padding: var(--space-1);
+}
+.product-tile__actions :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 2.5rem;
+  padding: var(--space-2);
+  border-radius: calc(var(--radius-md) - var(--space-1));
+  font-size: .8125rem;
+  text-align: start;
+}
+.product-tile__actions :is(a, button):hover { background: var(--accent); }
+.product-tile__actions svg { width: 1rem; height: 1rem; flex: none; }
+.product-tile__metadata { padding: var(--space-2) var(--space-1) 0; }
+.product-tile__metadata > * { line-height: 1.5; }
 
-/* ================= Chuyển trang (React <ViewTransition>) =================
- * Thanh tab và nền KHÔNG chụp ảnh tĩnh: hiện "live" để viên kính trượt và màu phòng chuyển dần theo CSS.
- * Chỉ nội dung trang cross-fade + nhòe nhẹ, như đi từ khu này sang khu khác trong cùng cửa hàng. */
-::view-transition-old(momo-topbar),
-::view-transition-old(momo-ambient) {
-  display: none;
+.wardrobe-page {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 66rem;
+  margin-inline: auto;
+  gap: var(--space-6);
+  padding: var(--space-8) var(--gutter) max(3rem, env(safe-area-inset-bottom));
 }
-::view-transition-new(momo-topbar),
-::view-transition-new(momo-ambient) {
-  animation: none;
+.wardrobe-grid { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
+.wardrobe-cart { padding: var(--space-4); }
+.wardrobe-cart__item { padding: var(--space-2); border-radius: calc(var(--radius-lg) - var(--space-2)); }
+.wardrobe-cart__thumb {
+  flex: none;
+  width: 3.25rem;
+  height: 3.25rem;
+  overflow: hidden;
+  border-radius: calc(var(--radius-lg) - var(--space-3));
+  background: var(--grouped);
 }
-::view-transition-group(momo-topbar) {
-  z-index: 10;
+.wardrobe-outfit, .wardrobe-outfit__frame { padding: var(--space-2); }
+.wardrobe-outfit__frame {
+  gap: var(--space-1);
+  grid-auto-rows: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--grouped);
+  border-radius: calc(var(--radius-lg) - var(--space-2));
 }
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-}
-::view-transition-old(root) {
-  display: none;
-}
-::view-transition-old(.room-swap) {
-  animation: room-out 260ms var(--room-ease) both;
-}
-::view-transition-new(.room-swap) {
-  animation: room-in 520ms var(--room-ease) 120ms both;
-}
-::view-transition-group(.room-swap) {
-  animation-duration: 0s;
-}
-@keyframes room-out {
-  to {
-    opacity: 0;
-    transform: translate3d(0, 0, 0) scale(0.985);
-  }
-}
-@keyframes room-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(1.01);
-  }
-}
+.wardrobe-outfit__tile { border-radius: calc(var(--radius-lg) - var(--space-3)); }
+.wardrobe-create, .wardrobe-skeleton { min-height: 15rem; border-radius: var(--radius-lg); }
+.wardrobe-create { border-style: dashed; border-color: var(--input); background-color: var(--grouped); }
+.wardrobe-create:hover { background-color: var(--accent); }
+.delete-control { color: var(--muted-foreground); }
+.delete-control:hover { color: var(--destructive); background: color-mix(in srgb, var(--destructive) 9%, transparent); }
 
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --room-duration: 0ms;
-  }
-  ::view-transition-old(.room-swap),
-  ::view-transition-new(.room-swap) {
-    animation: none;
-  }
-  .momo-nav__indicator {
-    transition: none;
-  }
-}
+@media (min-width: 40rem) { .wardrobe-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* Nền gradient thương hiệu */
-.bg-brand-gradient {
-  background-image: var(--brand-gradient);
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root, .dark { --frost: var(--card); --frost-blur: none; }
 }
-
-/* Thanh cuộn ngang mảnh cho carousel thẻ sản phẩm */
-.scroll-thin {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
-  contain: layout style;
-  overscroll-behavior: contain;
-}
-
-/* Hiện dần khi vào (thẻ sản phẩm, tin nhắn) — thuần GPU transform+opacity, bỏ filter:blur tốn rasterize */
-@keyframes glass-rise {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-.animate-glass-rise {
-  will-change: transform, opacity;
-  animation: glass-rise 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* Icon Blender lơ lửng nhẹ */
-@keyframes momo-float {
-  50% {
-    transform: translate3d(0, -6px, 0) rotate(-2deg);
-  }
-}
-.momo-float {
-  will-change: transform;
-  animation: momo-float 5.5s ease-in-out infinite;
+@media (prefers-contrast: more) {
+  :root, .dark { --hairline: var(--muted-foreground); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .momo-float {
-    animation: none;
-  }
+  *, *::before, *::after { scroll-behavior: auto !important; }
+  .animate-surface-rise, .animate-pulse, .animate-spin { animation: none !important; }
+  .pressable { transition: none; }
+  .pressable:active:not(:disabled) { transform: none; }
 }

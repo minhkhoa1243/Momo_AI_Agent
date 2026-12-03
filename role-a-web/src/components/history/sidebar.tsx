@@ -13,7 +13,7 @@ interface Props {
   items: HistoryItem[];
   activeId: string | null;
   guest: boolean;
-  open: boolean;
+  open?: boolean;
   onClose: () => void;
   onNew: () => void;
   onRename: (id: string, title: string) => void;
@@ -35,11 +35,11 @@ export function HistorySidebar({ items, activeId, guest, open, onClose, onNew, o
 
   return (
     <>
-      {open && <div className="fixed inset-0 top-[var(--topbar-h)] z-30 bg-black/20 backdrop-blur-[2px] lg:hidden" onClick={onClose} aria-hidden />}
-      <aside
+      {open && <div className="absolute inset-0 z-30 bg-[var(--scrim)] lg:hidden" onClick={onClose} aria-hidden />}
+      <aside id="chat-history"
         className={cn(
-          "glass-strong fixed bottom-2 left-2 top-[calc(var(--topbar-h)+8px)] z-40 flex w-72 max-lg:bg-background/85 flex-col rounded-[28px] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:static lg:z-auto lg:translate-x-0",
-          open ? "translate-x-0" : "-translate-x-[calc(100%+16px)]",
+          "chat-history absolute inset-y-0 left-0 z-40 w-64 max-w-[85vw] shrink-0 flex-col border-r border-border bg-sidebar lg:static lg:z-auto",
+          open === true ? "flex" : open === false ? "hidden" : "hidden lg:flex",
         )}
         aria-label={ta("history")}
       >
@@ -47,7 +47,7 @@ export function HistorySidebar({ items, activeId, guest, open, onClose, onNew, o
           <Button className="flex-1" onClick={onNew}>
             <MessageSquarePlus /> {ta("newChat")}
           </Button>
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={onClose} aria-label={ta("close")}>
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label={ta("close")}>
             <X />
           </Button>
         </div>
@@ -63,7 +63,7 @@ export function HistorySidebar({ items, activeId, guest, open, onClose, onNew, o
                 <h3 className="eyebrow-label px-3 py-1.5 text-[9.5px]">{label}</h3>
                 <ul>
                   {list.map((it) => (
-                    <li key={it.id} className={cn("group flex items-center rounded-2xl transition-colors", it.id === activeId ? "glass-pill" : "hover:bg-accent")}>
+                    <li key={it.id} className={cn("group flex items-center rounded-2xl transition-colors", it.id === activeId ? "surface-pill" : "hover:bg-accent")}>
                       <Link href={`/c/${it.id}`} onClick={onClose} className="min-w-0 flex-1 truncate px-3 py-2 text-sm" title={it.title}>
                         {it.title}
                       </Link>
@@ -101,7 +101,7 @@ export function HistorySidebar({ items, activeId, guest, open, onClose, onNew, o
           )}
         </nav>
         {guest && (
-          <Link href="/login" className="glass-pill m-3 rounded-2xl px-3.5 py-2.5 text-xs text-secondary-foreground transition-transform hover:-translate-y-px">
+          <Link href="/login" className="surface-pill m-3 rounded-2xl px-3.5 py-2.5 text-xs text-secondary-foreground transition-transform hover:-translate-y-px">
             {t("guestHint")}
           </Link>
         )}

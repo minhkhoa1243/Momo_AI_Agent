@@ -153,9 +153,9 @@ export function LoginView() {
           </ul>
         </section>
 
-        <section className="glass-strong animate-glass-rise mx-auto flex w-full max-w-[400px] flex-col gap-4 rounded-[32px] p-6 sm:p-7" aria-labelledby="login-title">
+        <section className="surface-strong animate-surface-rise mx-auto flex w-full max-w-[400px] flex-col gap-4 rounded-[32px] p-6 sm:p-7" aria-labelledby="login-title">
           <header className="flex flex-col items-center gap-1 text-center">
-            <span className="mb-1 grid size-12 place-items-center rounded-full bg-[radial-gradient(circle_at_32%_28%,#ffffff_0%,#e7f1e9_45%,#a9c9b1_100%)] text-xl font-semibold text-[#1f342c] shadow-[inset_0_1px_0_#fff,0_10px_22px_-10px_rgba(20,34,28,0.45)]">
+            <span className="mb-1 grid size-12 place-items-center rounded-full bg-muted text-xl font-semibold text-primary">
               m
             </span>
             <h1 id="login-title" className="text-[28px] font-bold leading-snug">
@@ -180,7 +180,7 @@ export function LoginView() {
               </form>
             ) : (
               <div className="flex flex-col gap-3">
-                <p className="glass-pill rounded-2xl px-4 py-3 text-center text-sm text-muted-foreground">{t("resetNeedsLink")}</p>
+                <p className="surface-pill rounded-2xl px-4 py-3 text-center text-sm text-muted-foreground">{t("resetNeedsLink")}</p>
                 <Button variant="outline" size="lg" className="w-full" onClick={() => switchMode("signin")}>
                   {t("backToSignIn")}
                 </Button>
@@ -282,7 +282,7 @@ export function LoginView() {
             </form>
           )}
 
-          {info?.auth === "none" && !user && <p className="glass-pill rounded-2xl px-4 py-3 text-center text-sm text-muted-foreground">{t("unavailable")}</p>}
+          {info?.auth === "none" && !user && <p className="surface-pill rounded-2xl px-4 py-3 text-center text-sm text-muted-foreground">{t("unavailable")}</p>}
           {msg && (
             <div className={cn("flex flex-col gap-2 rounded-2xl px-3.5 py-2.5 text-sm", msg.ok ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive")} role={msg.ok ? "status" : "alert"}>
               <p>{msg.text}</p>
@@ -351,9 +351,9 @@ function PasswordField(props: {
 type SwitchMode = Exclude<Mode, "reset">;
 function ModeSwitch({ mode, onChange, labels }: { mode: SwitchMode; onChange: (m: SwitchMode) => void; labels: Record<SwitchMode, string> }) {
   return (
-    <div className="relative grid grid-cols-2 rounded-full bg-muted p-1 shadow-[inset_0_1px_3px_rgba(20,34,28,0.1)]" role="tablist">
+    <div className="relative grid grid-cols-2 rounded-full bg-muted p-1" role="tablist">
       <span
-        className="glass-strong absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full transition-transform duration-500 ease-[cubic-bezier(0.34,1.32,0.5,1)]"
+        className="surface-strong absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full transition-transform duration-500 ease-[cubic-bezier(0.34,1.32,0.5,1)]"
         style={{ transform: mode === "signup" ? "translateX(100%)" : "translateX(0)" }}
         aria-hidden
       />
@@ -394,7 +394,7 @@ function Divider({ label }: { label: string }) {
 
 function Perk({ icon, text, delay }: { icon: ReactNode; text: string; delay: number }) {
   return (
-    <li className="glass-pill animate-glass-rise flex items-center gap-3 self-start rounded-full py-2 pl-2 pr-4 text-sm" style={{ animationDelay: `${delay}ms` }}>
+    <li className="surface-pill animate-surface-rise flex items-center gap-3 self-start rounded-full py-2 pl-2 pr-4 text-sm" style={{ animationDelay: `${delay}ms` }}>
       <span className="grid size-7 place-items-center rounded-full bg-secondary text-foreground [&>svg]:size-3.5">{icon}</span>
       {text}
     </li>

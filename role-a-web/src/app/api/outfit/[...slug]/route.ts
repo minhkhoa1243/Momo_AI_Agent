@@ -12,6 +12,8 @@
  * để gọi tới chỗ khác bằng token của server (mẫu "Proxying to a backend" trong docs Next.js).
  */
 import { getOutfit } from "@/lib/agent";
+import { toAgentProfile } from "@/lib/agent/http";
+import { UserPreferencesSchema } from "@/lib/contracts/profile";
 import { clientIp, getViewer } from "@/lib/auth/viewer";
 import { getConfig } from "@/lib/config";
 import { MANNEQUIN_QUERY_KEYS, resolveOutfitEndpoint, STUDIO_JOB_ID, type StudioJob } from "@/lib/contracts/outfit";
@@ -24,17 +26,17 @@ export const maxDuration = 120;
 // Ảnh gửi dạng data URL chỉ dùng ở local; trên Vercel body tối đa ~4.5 MB → dùng /api/upload (Supabase).
 const MAX_BODY = 8 * 1024 * 1024;
 
-async function studioAsset(jobId: string, asset: "photo" | "model", request: Request) {
+async function studioAsset(jobId: string, asset: "photo" | "photo-back" | "model", request: Request) {
   const endpoint = resolveOutfitEndpoint(["studio-ai", jobId], "GET")!;
   const requestId = requestIdFrom(request.headers);
   try {
     const status = await getOutfit().call({ endpoint, requestId }, request.signal);
     const job = status.body as StudioJob;
-    const rawUrl = asset === "photo" ? job.photo_url : job.model_url;
+    const rawUrl = { photo: job.photo_url, "photo-back": job.back_photo_url, model: job.model_url }[asset];
     if (status.status !== 200 || !rawUrl) return apiError(404, "NOT_FOUND", "Chưa có ảnh hoặc mô hình outfit");
     const config = getConfig();
     const url = new URL(rawUrl);
-    const expectedName = asset === "photo" ? /\/photo\.jpg$/ : /\/[a-z0-9.-]+\.glb$/;
+    const expectedName = { photo: /\/photo\.jpg$/, "photo-back": /\/photo-back\.jpg$/, model: /\/[a-z0-9.-]+\.glb$/ }[asset];
     const path = url.pathname;
     const allowedStorage =
       (url.origin === new URL(config.outfitUrl).origin && path.startsWith("/static/studio-ai/")) ||
@@ -45,7 +47,7 @@ async function studioAsset(jobId: string, asset: "photo" | "model", request: Req
     const upstream = await fetch(url, { signal: request.signal, redirect: "error", cache: "no-store" });
     if (!upstream.ok || !upstream.body) return apiError(502, "OUTFIT_ASSET_FAILED", "Không tải được ảnh hoặc mô hình");
     return new Response(upstream.body, { headers: {
-      "Content-Type": asset === "photo" ? "image/jpeg" : "model/gltf-binary",
+      "Content-Type": asset === "model" ? "model/gltf-binary" : "image/jpeg",
       "Cache-Control": "private, max-age=300",
       "X-Content-Type-Options": "nosniff",
     } });
@@ -57,7 +59,7 @@ async function studioAsset(jobId: string, asset: "photo" | "model", request: Req
 async function handle(request: Request, ctx: RouteContext<"/api/outfit/[...slug]">) {
   const { slug } = await ctx.params;
   if (request.method === "GET" && slug.length === 3 && slug[0] === "studio-ai" &&
-      STUDIO_JOB_ID.test(slug[1]) && (slug[2] === "photo" || slug[2] === "model"))
+      STUDIO_JOB_ID.test(slug[1]) && (slug[2] === "photo" || slug[2] === "photo-back" || slug[2] === "model"))
     return studioAsset(slug[1], slug[2], request);
   const endpoint = resolveOutfitEndpoint(slug, request.method);
   if (!endpoint) return apiError(404, "NOT_FOUND", "Endpoint outfit không tồn tại");
@@ -92,6 +94,15 @@ async function handle(request: Request, ctx: RouteContext<"/api/outfit/[...slug]
         { requestId },
       );
     }
+  }
+
+  if (endpoint.name === "compose" && body && typeof body === "object" && !Array.isArray(body)) {
+    const { viewer, store } = await tr.step("auth", getViewer);
+    const provided = UserPreferencesSchema.nullish().safeParse("user_preferences" in body ? body.user_preferences : undefined);
+    if (viewer.kind === "guest" && !provided.success)
+      return apiError(400, "INVALID_PROFILE", "Thông tin cá nhân hóa không hợp lệ", { requestId });
+    const profile = viewer.kind === "user" ? await store.getProfile(viewer.id) : provided.data;
+    body = { ...body, user_preferences: toAgentProfile(profile) };
   }
 
   let query: URLSearchParams | undefined;

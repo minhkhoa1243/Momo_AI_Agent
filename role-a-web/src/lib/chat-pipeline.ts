@@ -72,7 +72,7 @@ export async function loadContext(input: ChatInput, ctx: ChatContext) {
     history: messages.slice(-HISTORY_TURNS).map((m) => ({ role: m.role, content: m.content })),
     previousIntent: conv.lastIntent,
     previousProducts: extractRecentProducts(messages),
-    profile: { gender: profile.gender, size: profile.size, height_cm: profile.height_cm, weight_kg: profile.weight_kg, styles: profile.styles, default_budget: profile.default_budget, preferred_sources: profile.preferred_sources },
+    profile,
     notFound: false,
   };
 }

@@ -44,6 +44,11 @@ export function SearchView() {
     async (from: string | null) => {
       if (!query) return;
       const seq = ++reqSeq.current;
+      if (!from) {
+        setItems([]);
+        setCursor(null);
+        setTotal(0);
+      }
       setLoading(true);
       setError(null);
       try {
@@ -119,7 +124,7 @@ export function SearchView() {
       </fieldset>
       <label>
         {t("minRating")}
-        <select className="glass-pill mt-1 h-9 w-full rounded-full px-3" value={draft.min_rating ?? ""} onChange={(e) => setDraft({ ...draft, min_rating: e.target.value ? Number(e.target.value) : undefined })}>
+        <select className="surface-pill mt-1 h-9 w-full rounded-full px-3" value={draft.min_rating ?? ""} onChange={(e) => setDraft({ ...draft, min_rating: e.target.value ? Number(e.target.value) : undefined })}>
           <option value="">{t("any")}</option>
           {[4, 4.5, 4.8].map((r) => (
             <option key={r} value={r}>
@@ -130,7 +135,7 @@ export function SearchView() {
       </label>
       <label>
         {t("minSold")}
-        <select className="glass-pill mt-1 h-9 w-full rounded-full px-3" value={draft.min_sold ?? ""} onChange={(e) => setDraft({ ...draft, min_sold: e.target.value ? Number(e.target.value) : undefined })}>
+        <select className="surface-pill mt-1 h-9 w-full rounded-full px-3" value={draft.min_sold ?? ""} onChange={(e) => setDraft({ ...draft, min_sold: e.target.value ? Number(e.target.value) : undefined })}>
           <option value="">{t("any")}</option>
           {[100, 1000, 10000].map((n) => (
             <option key={n} value={n}>
@@ -149,11 +154,11 @@ export function SearchView() {
     <div className="flex flex-col">
       <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 lg:flex-row">
         {/* Điện thoại: bộ lọc gập sẵn để kết quả nằm ngay màn hình đầu. Desktop: luôn hiện ở cột trái. */}
-        <details className="glass rounded-3xl p-4 lg:hidden">
+        <details className="surface rounded-3xl p-4 lg:hidden">
           <summary className="cursor-pointer text-sm font-semibold">{t("filters")}</summary>
           <div className="mt-3">{filterPanel}</div>
         </details>
-        <aside className="glass hidden rounded-[28px] p-4 lg:sticky lg:top-[calc(var(--topbar-h)+16px)] lg:block lg:w-64 lg:shrink-0 lg:self-start">
+        <aside className="surface hidden rounded-[28px] p-4 lg:sticky lg:top-[calc(var(--topbar-h)+16px)] lg:block lg:w-64 lg:shrink-0 lg:self-start">
           <h2 className="mb-3 text-sm font-semibold">{t("filters")}</h2>
           {filterPanel}
         </aside>
@@ -185,7 +190,7 @@ export function SearchView() {
             </div>
             <label className="flex items-center gap-2 text-sm">
               {t("sort")}
-              <select className="glass-pill h-9 rounded-full px-3" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+              <select className="surface-pill h-9 rounded-full px-3" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                 {SORTS.map((s) => (
                   <option key={s} value={s}>
                     {t(`sorts.${s}`)}
@@ -203,16 +208,16 @@ export function SearchView() {
             </p>
           )}
           {error && (
-            <p className="glass rounded-2xl p-3 text-sm text-destructive" role="alert">
+            <p className="surface rounded-2xl p-3 text-sm text-destructive" role="alert">
               {error}
             </p>
           )}
           {query && !loading && !error && items.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{t("empty")}</p>}
-          <div className="grid gap-0.5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="product-grid-frame"><div className="product-grid">
             {items.map((p) => (
               <ProductCard key={p.id} p={p} />
             ))}
-          </div>
+          </div></div>
           <div ref={sentinel} className="flex h-16 items-center justify-center text-sm text-muted-foreground">
             {loading ? <Loader2 className="size-5 animate-spin" /> : items.length > 0 && !cursor ? t("end") : null}
           </div>

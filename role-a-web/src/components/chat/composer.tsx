@@ -4,7 +4,9 @@ import { ArrowUp, ImagePlus, Square, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRef, useState, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
+import { GlassToolbar } from "@/components/ui/design";
 import { Chip } from "@/components/ui/misc";
+import { clipboardImage } from "@/lib/clipboard-image";
 import { CHAT_IMAGE_MAX_LENGTH } from "@/lib/contracts/chat-image";
 import { CHIPS, type Chip as ChipId } from "@/lib/contracts/product";
 
@@ -71,65 +73,73 @@ export function Composer({ chips, onToggleChip, onSend, onStop, streaming, disab
   }
 
   return (
-    <div className="relative mx-auto w-full max-w-3xl px-3 pb-3 sm:px-4">
-      <div className="scroll-thin -mx-1 mb-2 flex gap-2 overflow-x-auto px-1 py-1" role="group" aria-label={tc("label")}>
-        {CHIPS.map((c) => (
-          <Chip key={c} active={chips.includes(c)} onClick={() => onToggleChip(c)}>
-            {tc(c)}
-          </Chip>
-        ))}
-      </div>
-      {imageData && (
-        <div className="mb-2 flex items-center gap-2 rounded-2xl bg-muted/60 p-2 text-xs">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={imageData} alt={t("imagePreview")} className="size-12 rounded-lg object-cover" />
-          <span className="flex-1">{t("imagePreview")}</span>
-          <Button type="button" variant="ghost" size="icon-sm" disabled={readingImage} onClick={() => setImageData(undefined)} aria-label={t("removeImage")}><X /></Button>
+    <div className="chat-dock">
+      <GlassToolbar className="chat-dock__surface">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={tc("label")}>
+          {CHIPS.map((c) => (
+            <Chip key={c} active={chips.includes(c)} onClick={() => onToggleChip(c)}>
+              {tc(c)}
+            </Chip>
+          ))}
         </div>
-      )}
-      {imageError && <p className="mb-2 px-2 text-sm text-destructive" role="alert">{imageError}</p>}
-      <form
-        className="glass-strong flex items-end gap-1.5 rounded-[28px] p-2 transition-shadow focus-within:ring-2 focus-within:ring-ring/60"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (file) void attach(file);
-        }} />
-        <Button type="button" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground" aria-label={t("attach")} title={t("attach")} disabled={streaming || disabled || readingImage} onClick={() => fileInput.current?.click()}>
-          <ImagePlus />
-        </Button>
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          rows={1}
-          maxLength={2000}
-          placeholder={t("placeholder")}
-          aria-label={t("placeholder")}
-          className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-1 py-2.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
-          style={{ fieldSizing: "content" } as CSSProperties}
-          disabled={disabled}
-        />
-        {streaming ? (
-          <Button size="icon" type="button" variant="secondary" onClick={onStop} aria-label={t("stop")}>
-            <Square className="fill-current" />
-          </Button>
-        ) : (
-          <Button size="icon" type="submit" disabled={(!text.trim() && !imageData) || readingImage || disabled} aria-label={t("send")}>
-            <ArrowUp />
-          </Button>
+        {imageData && (
+          <div className="flex items-center gap-2 rounded-[var(--radius-md)] bg-muted p-2 text-xs">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={imageData} alt={t("imagePreview")} className="size-12 rounded-lg object-cover" />
+            <span className="flex-1">{t("imagePreview")}</span>
+            <Button type="button" variant="ghost" size="icon-sm" disabled={readingImage} onClick={() => setImageData(undefined)} aria-label={t("removeImage")}><X /></Button>
+          </div>
         )}
-      </form>
+        {imageError && <p className="px-2 text-sm text-destructive" role="alert">{imageError}</p>}
+        <form
+          className="chat-composer flex items-end gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void attach(file);
+          }} />
+          <Button type="button" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground" aria-label={t("attach")} title={t("attach")} disabled={streaming || disabled || readingImage} onClick={() => fileInput.current?.click()}>
+            <ImagePlus />
+          </Button>
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(event) => {
+              const file = clipboardImage(event.clipboardData);
+              if (!file || streaming || disabled || readingImage) return;
+              event.preventDefault();
+              void attach(file);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            rows={1}
+            maxLength={2000}
+            placeholder={t("placeholder")}
+            aria-label={t("placeholder")}
+            className="max-h-32 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 text-base outline-none placeholder:text-muted-foreground"
+            style={{ fieldSizing: "content" } as CSSProperties}
+            disabled={disabled}
+          />
+          {streaming ? (
+            <Button size="icon" type="button" variant="secondary" onClick={onStop} aria-label={t("stop")}>
+              <Square className="fill-current" />
+            </Button>
+          ) : (
+            <Button size="icon" type="submit" disabled={(!text.trim() && !imageData) || readingImage || disabled} aria-label={t("send")}>
+              <ArrowUp />
+            </Button>
+          )}
+        </form>
+      </GlassToolbar>
     </div>
   );
 }

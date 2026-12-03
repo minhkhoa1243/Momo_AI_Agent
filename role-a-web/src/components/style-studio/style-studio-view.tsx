@@ -11,13 +11,16 @@
  * Trình duyệt KHÔNG gọi thẳng agent nữa (bản apps/web gọi NEXT_PUBLIC_AGENT_API_URL): trên cloud agent cần
  * AGENT_API_KEY, chỉ BFF giữ được bí mật đó.
  */
+import { ShoppingBag, Sparkles, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import { useTheme } from "next-themes";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { CountBadge } from "@/components/ui/design";
 import { SAVED_CHANGED_EVENT } from "@/components/shell/glass-topbar";
 import { OutfitStage, type OutfitItemData, type OutfitSlot, type ProductInfoPortContext } from "@/components/style-studio/outfit-ui";
+import { useCart } from "@/hooks/use-cart";
 import { useViewer } from "@/hooks/use-viewer";
 import { ApiCallError, api } from "@/lib/api-client";
 import type {
@@ -29,7 +32,10 @@ import type {
   ProductCutoutBatchResponse,
   ProductCutoutResponse,
 } from "@/lib/contracts/outfit";
-import type { ProductCard, SearchResponse } from "@/lib/contracts/product";
+import { productSlot, type ProductCard, type SearchResponse } from "@/lib/contracts/product";
+import type { SavedItem } from "@/lib/contracts/cart";
+import { guestOutfits } from "@/lib/guest-outfits";
+import { guestStore } from "@/lib/guest-store";
 import { STUDIO_SEED_KEY } from "@/lib/session-keys";
 import type { SavedOutfit } from "@/lib/store/types";
 import { FALLBACK_CATALOG, OUTFIT_STYLES, getItemsBySubkind, getRecommendations, type ItemSubkind } from "@/lib/style-studio/outfit-catalog";
@@ -42,9 +48,10 @@ import { momoSplat3DProvider } from "@/lib/style-studio/splat3d-provider";
 import { parseStudioPrompt } from "@/lib/studio-prompt";
 import "./style-studio.css";
 import "./style-studio-ports.css";
+import "./studio-workspace.css";
 
 const OCCASIONS: Occasion[] = ["casual", "work", "date", "party", "sport"];
-/** Dịp mặc → style (theme, chữ, màu nền) có sẵn trong outfit-catalog. */
+/** Match each occasion to its default outfit. */
 const OCCASION_STYLE: Record<Occasion, string> = { casual: "weekend", work: "minimal-office", date: "smart-casual", party: "monochrome", sport: "street-denim" };
 const OUTFIT_REFERENCE_QUERY: Record<Occasion, string> = {
   casual: "casual outfit", work: "work", date: "date night outfit", party: "party outfit", sport: "athleisure",
@@ -123,16 +130,16 @@ function Studio({ params }: { params: UrlParams }) {
   const locale = useLocale();
   const { info } = useViewer();
   const user = info?.viewer.kind === "user" ? info.viewer : null;
+  const cart = useCart();
+  const tc = useTranslations("cart");
 
+  const [cartOpen, setCartOpen] = useState(() => params.has("cart"));
   const [styleIndex, setStyleIndex] = useState(() => initialStyleIndex(params));
   const [pickedProduct] = useState(() => readSeedProduct(params));
   const pickedSlotId = pickedProduct ? toSlot(productToUi(pickedProduct)).slotId : null;
   const [slots, setSlots] = useState<OutfitSlot[]>(() => {
-    const base = buildDemoSlots(initialStyleIndex(params));
-    if (!pickedProduct) return base;
-    const seeded = toSlot(productToUi(pickedProduct));
-    const filtered = pickedProduct.category === "dresses" ? base.filter((s) => s.slotId !== "bottom") : base;
-    return upsertSlot(filtered, seeded);
+    const base = params.has("cart") ? [] : buildDemoSlots(initialStyleIndex(params));
+    return pickedProduct ? upsertSlot(base, toSlot(productToUi(pickedProduct))) : base;
   });
   const pickedImage = pickedProduct?.images?.[0];
   const [cutoutState, setCutoutState] = useState<"working" | "unavailable" | null>(() =>
@@ -528,36 +535,16 @@ function Studio({ params }: { params: UrlParams }) {
     };
   }, [slots, pickedImage, pickedProduct?.id, findCleanReplacement]);
 
-  // Màu nhấn + mực của style hiện tại → thanh tab chung (globals.css: --room-accent/--room-ink chuyển dần).
-  // Mực của style là màu TỐI (cho nền sáng) → chế độ tối thì KHÔNG đè, giữ --room-ink sáng của .dark
-  // (style inline trên <html> thắng mọi rule CSS → chữ thanh tab đen trùng nền tối).
-  const { resolvedTheme } = useTheme();
-  const dark = resolvedTheme === "dark";
-  useEffect(() => {
-    const root = document.documentElement.style;
-    root.setProperty("--room-accent", style.theme.accent);
-    if (style.theme.ink && !dark) root.setProperty("--room-ink", style.theme.ink);
-    else root.removeProperty("--room-ink");
-    return () => {
-      root.removeProperty("--room-accent");
-      root.removeProperty("--room-ink");
-    };
-  }, [style.theme.accent, style.theme.ink, dark]);
-
   async function save() {
-    if (!user) {
-      setNote({ kind: "info", text: t("loginToSave"), login: true });
-      return;
-    }
+    if (!info || !slots.length) return;
     setBusy("save");
     try {
-      const out = await api<SavedOutfit>("/api/outfits", {
-        method: "POST",
-        json: {
-          comboId: `studio:${style.id}`, items: slots.map(slotToComboItem), totalPrice: Math.round(outfitTotal(slots)),
-          reason: (title ?? style.title).slice(0, 500), occasion, sourceImageUrl: null, flatlayUrl: null, renderUrl: null,
-        },
-      });
+      const payload = {
+        comboId: `studio:${style.id}`, items: slots.map(slotToComboItem), totalPrice: Math.round(outfitTotal(slots)),
+        reason: (title ?? style.title).slice(0, 500), occasion: occasion ?? STYLE_OCCASION[style.id],
+        sourceImageUrl: null, flatlayUrl: null, renderUrl: null,
+      };
+      const out = user ? await api<SavedOutfit>("/api/outfits", { method: "POST", json: payload }) : guestOutfits.save(payload);
       setSavedId(out.id);
       window.dispatchEvent(new Event(SAVED_CHANGED_EVENT));
       setNote({ kind: "info", text: t("saved") });
@@ -572,7 +559,7 @@ function Studio({ params }: { params: UrlParams }) {
     const next = o.items.map(comboItemToSlot).filter((s): s is OutfitSlot => s !== null);
     if (!next.length) return;
     pickStyle(o.comboId.startsWith("studio:") ? o.comboId.slice(7) : OCCASION_STYLE[o.occasion ?? "casual"]);
-    setSlots(next);
+    setSlots(next.reduce<OutfitSlot[]>(upsertSlot, []));
     setTitle(o.reason);
     setOccasion(o.occasion);
     setLocked(new Set());
@@ -584,16 +571,16 @@ function Studio({ params }: { params: UrlParams }) {
   const openedRef = useRef<string | null>(null);
   useEffect(() => {
     const id = params.get("outfit");
-    if (!user || !id || openedRef.current === id) return;
+    if (!info || !id || openedRef.current === id) return;
     openedRef.current = id;
-    api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" })
-      .then((d) => {
+    const source = user ? api<{ items: SavedOutfit[] }>("/api/outfits", { cache: "no-store" }) : Promise.resolve({ items: guestOutfits.list() });
+    source.then((d) => {
         const o = d.items.find((x) => x.id === id);
         if (o) openSaved(o);
       })
       .catch(fail);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ mở 1 lần khi biết là user
-  }, [user]);
+  }, [info]);
 
   // ---------- Tự phối ngay các món thật quanh món vừa gửi từ Chat (/studio?seed=1) ----------
   const autoSeedComposedRef = useRef(false);
@@ -651,12 +638,11 @@ function Studio({ params }: { params: UrlParams }) {
   async function compose(over: {
     budget?: number | null;
     occasion?: Occasion | null;
-    fallbackDemoIndex?: number;
     styleQuery?: string;
     silentPrefetch?: boolean;
   } = {}) {
     const b = over.budget !== undefined ? over.budget : budget;
-    const o = over.occasion !== undefined ? over.occasion : occasion;
+    const o = over.occasion ?? occasion ?? STYLE_OCCASION[style.id];
     const key = deckKey(o, audience, b, over.styleQuery);
 
     if (over.silentPrefetch) {
@@ -664,7 +650,9 @@ function Studio({ params }: { params: UrlParams }) {
       prefetchingKeysRef.current.add(key);
     }
 
-    if (!over.silentPrefetch && slots.every((s) => locked.has(s.slotId))) {
+    if (!over.silentPrefetch && slots.length && slots.every((s) => locked.has(s.slotId)) &&
+        (slots.some((s) => s.slotId === "full_body") || ["top", "bottom"].every((id) => slots.some((s) => s.slotId === id))) &&
+        slots.some((s) => s.slotId === "shoes")) {
       setNote({ kind: "info", text: t("allLocked") });
       return;
     }
@@ -685,11 +673,9 @@ function Studio({ params }: { params: UrlParams }) {
 
     try {
       const present = new Set(slots.map((s) => s.slotId));
-      const hasLockedDress = slots.some(
-        (s) => locked.has(s.slotId) && (s.item.productMeta?.extra as { category?: string } | undefined)?.category === "dresses",
-      );
+      const hasDress = present.has("full_body");
       const missing = buildDemoSlots(styleIndex).filter(
-        (s) => !s.removable && !present.has(s.slotId) && !(hasLockedDress && s.slotId === "bottom"),
+        (s) => !s.removable && !present.has(s.slotId) && !(hasDress && (s.slotId === "top" || s.slotId === "bottom")),
       );
       const planned = [...slots, ...missing];
       const empty = new Set(missing.map((s) => s.slotId));
@@ -708,8 +694,9 @@ function Studio({ params }: { params: UrlParams }) {
         signal,
         json: {
           items: req, constraints: { budget: b, occasion: o }, num_combos: 5, seed: seed.current++,
-          style_query: over.styleQuery, gender: audience, locale: locale === "en" ? "en" : "vi",
-          include_flatlay: false, fast_mode: true,
+          style_query: over.styleQuery, gender: audience,
+          user_preferences: !user ? guestStore.getProfile() : undefined, locale: locale === "en" ? "en" : "vi",
+          include_flatlay: false, fast_mode: !over.styleQuery,
         },
       });
       if (!over.silentPrefetch && reqSeq !== composeSeqRef.current) return;
@@ -738,10 +725,6 @@ function Studio({ params }: { params: UrlParams }) {
           setNote({ kind: "info", text: t("noStyleReference") });
         } else if (res.reference_status === "used") {
           setNote({ kind: "info", text: t("noStyleProducts"), references: res.references, referencePhoto: res.reference_photo });
-        } else if (over.fallbackDemoIndex !== undefined) {
-          setSlots(buildDemoSlots(over.fallbackDemoIndex));
-          setTitle(null);
-          changed();
         } else {
           setNote({ kind: "info", text: t("noCombo") });
         }
@@ -754,9 +737,9 @@ function Studio({ params }: { params: UrlParams }) {
         prewarmCutouts(options.slice(1));
       }
 
-      if (over.styleQuery) setSuggestions(options);
+      setSuggestions(options);
       showSuggestion(first);
-      if (o && over.fallbackDemoIndex === undefined) pickStyle(OCCASION_STYLE[o]);
+      if (o) pickStyle(OCCASION_STYLE[o]);
       setNote({
         kind: "info",
         references: res.references,
@@ -768,13 +751,7 @@ function Studio({ params }: { params: UrlParams }) {
       if (over.silentPrefetch) return;
       if (e instanceof DOMException && e.name === "AbortError") return;
       if (reqSeq !== composeSeqRef.current) return;
-      if (over.fallbackDemoIndex !== undefined) {
-        setSlots(buildDemoSlots(over.fallbackDemoIndex));
-        setTitle(null);
-        changed();
-      } else {
-        fail(e);
-      }
+      fail(e);
     } finally {
       if (over.silentPrefetch) {
         prefetchingKeysRef.current.delete(key);
@@ -914,19 +891,32 @@ function Studio({ params }: { params: UrlParams }) {
     }
   }, [occasion, style.id, styleKeyword, budget, slots, effectiveAudienceForSlots]);
 
+  function placeCartItem(product: SavedItem) {
+    if (busy || !productSlot(product) ||
+        !isStudioGarment(product.title, product.category) || !isUsableProductImage(product.images[0])) return;
+    const next = { ...toSlot(productToUi(product)), removable: true };
+    const placed = upsertSlot(slots, next);
+    const remaining = new Set(placed.map((slot) => slot.slotId));
+    setSlots(placed);
+    setLocked((current) => new Set([...current, next.slotId].filter((id) => remaining.has(id))));
+    setSuggestions([]);
+    setSelectedCombo(undefined);
+    if (window.matchMedia("(max-width: 640px)").matches) setCartOpen(false);
+    changed();
+  }
+
   const productInfo = {
     renderHoverBadge: ({ item }: ProductInfoPortContext) => <BuyBadge item={item} />,
   };
 
   const chatBot = {
-    dockPosition: "bottom-right" as const,
     renderTab: () => (
       <Assistant
         slots={slots}
         locked={locked}
         onToggleLock={(id) => setLocked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
         occasion={occasion}
-        onOccasion={(o) => { const next = occasion === o ? null : o; setOccasion(next); setStyleKeyword(null); if (next) pickStyle(OCCASION_STYLE[next]); }}
+        onOccasion={(o) => { setOccasion(o); setStyleKeyword(null); void compose({ occasion: o }); }}
         audience={audience}
         onAudience={(choice) => setAudience((current) => current === choice ? null : choice)}
         budget={budget}
@@ -946,11 +936,43 @@ function Studio({ params }: { params: UrlParams }) {
 
   return (
     <main className="app-shell">
-      <div className="studio-layout" id="studio">
+      <div className="studio-layout" id="studio"
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("application/x-momo-item")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = busy ? "none" : "copy";
+        }}
+        onDrop={(event) => {
+          const id = event.dataTransfer.getData("application/x-momo-item");
+          if (!id) return;
+          event.preventDefault();
+          const product = cart.items.find((item) => item.id === id);
+          if (product) placeCartItem(product);
+        }}>
+        <details className="studio-cart" open={cartOpen} onToggle={(event) => setCartOpen(event.currentTarget.open)}>
+          <summary className="surface-pill frost-control pressable"><ShoppingBag size={17} aria-hidden /> {tc("cart")} <CountBadge>{cart.items.length}</CountBadge></summary>
+          <div className="studio-cart__items">
+            <p>{cart.failed ? tc("failed") : !cart.ready ? tc("loading") : cart.items.length ? tc("placeHint") : tc("empty")}</p>
+            {cart.items.map((product) => {
+              const slot = productSlot(product);
+              const valid = Boolean(slot && isUsableProductImage(product.images[0]) && isStudioGarment(product.title, product.category));
+              const usable = valid && !busy;
+              return <button key={product.id} type="button" disabled={!usable} draggable={usable}
+                onClick={() => placeCartItem(product)}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData("application/x-momo-item", product.id);
+                  event.dataTransfer.effectAllowed = "copy";
+                }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {product.images[0] && <img src={product.images[0]} alt="" />}
+                <span>{product.title}<small>{slot && valid ? tc(`slots.${slot}`) : tc("cannotPlace")}</small></span>
+              </button>;
+            })}
+          </div>
+        </details>
         <OutfitStage
           eyebrow={style.eyebrow}
           title={title ?? style.title}
-          theme={style.theme}
           slots={slots}
           shufflePulse={pulse}
           ports={{ splat3D: momoSplat3DProvider, productInfo, chatBot }}
@@ -965,7 +987,9 @@ function Studio({ params }: { params: UrlParams }) {
             return getRecommendations(FALLBACK_CATALOG, upper ? "upper-accessory" : "accessory", query, undefined, upper && slots.some((s) => s.slotId === "hat") && afterLayer >= 10).map(catalogToUi);
           }}
           onSelectSlotItem={(slotId, item) => {
-            const sub = findCatalog(item.id)?.subkind ?? (slotId in SUBKIND_TO_CATEGORY ? (slotId as ItemSubkind) : subkindOf(item));
+            const sub = findCatalog(item.id)?.subkind ?? subkindOf(item);
+            const existing = slots.find((slot) => slot.slotId === slotId);
+            if (!existing || toSlot(item, sub).slotId !== slotId) return;
             setSlots((prev) => upsertSlot(prev, toSlot(item, sub)));
             changed();
           }}
@@ -974,6 +998,7 @@ function Studio({ params }: { params: UrlParams }) {
           }}
           onRemoveSlot={(slotId) => {
             setSlots((prev) => prev.filter((s) => s.slotId !== slotId));
+            setLocked((prev) => new Set([...prev].filter((id) => id !== slotId)));
             changed();
           }}
           onInsertFromGap={(_a, _b, item) => {
@@ -981,6 +1006,7 @@ function Studio({ params }: { params: UrlParams }) {
             changed();
           }}
           onScrambleOutfit={(direction) => {
+            if (busy) return;
             const next = (styleIndex + direction + OUTFIT_STYLES.length) % OUTFIT_STYLES.length;
             const nextStyle = OUTFIT_STYLES[next] ?? OUTFIT_STYLES[0];
             const nextOccasion = STYLE_OCCASION[nextStyle.id] ?? "casual";
@@ -988,6 +1014,7 @@ function Studio({ params }: { params: UrlParams }) {
             const afterNextOcc = afterNextStyle ? (STYLE_OCCASION[afterNextStyle.id] ?? "casual") : null;
             setStyleIndex(next);
             setOccasion(nextOccasion);
+            setStyleKeyword(null);
             setTitle(null);
             setPulse(true);
             setTimeout(() => setPulse(false), 280);
@@ -1009,7 +1036,7 @@ function Studio({ params }: { params: UrlParams }) {
               }
               return;
             }
-            void compose({ occasion: nextOccasion, fallbackDemoIndex: next });
+            void compose({ occasion: nextOccasion });
             if (afterNextOcc && afterNextOcc !== nextOccasion && (comboDeckRef.current.get(deckKey(afterNextOcc, audience, budget, null))?.length ?? 0) === 0) {
               void compose({ occasion: afterNextOcc, silentPrefetch: true });
             }
@@ -1068,8 +1095,17 @@ function Assistant(props: {
 }) {
   const t = useTranslations("styleStudio");
   const to = useTranslations("studio.occasions");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (open) close.current?.focus(); }, [open]);
+
+  function collapse() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
   const total = outfitTotal(props.slots);
   const ordered = [...props.slots].sort((a, b) => a.layer - b.layer);
   const photo = props.note?.referencePhoto;
@@ -1081,122 +1117,122 @@ function Assistant(props: {
     if (text.trim() && !props.busy && props.onPrompt(text.trim())) setText("");
   }
 
-  if (!open) {
-    return (
-      <button type="button" className="studio-assistant-pill" onClick={() => setOpen(true)} aria-label={t("openAssistant")}>
-        ✦ {t("assistant")}
-        {total > 0 && <span>{formatVnd(total)}</span>}
-      </button>
-    );
-  }
-
   return (
-    <section className="studio-assistant" aria-label={t("assistant")}>
-      <header>
-        <strong>✦ {t("assistant")}</strong>
-        <button type="button" onClick={() => setOpen(false)} aria-label={t("collapse")}>–</button>
-      </header>
+    <div className="studio-assistant-anchor">
+      <Button ref={trigger} variant="outline" onClick={() => open ? collapse() : setOpen(true)}
+        aria-expanded={open} aria-controls="studio-assistant-panel" aria-label={t("openAssistant")}>
+        <Sparkles aria-hidden />{t("assistant")}
+      </Button>
+      {open && (
+        <section id="studio-assistant-panel" className="studio-assistant system-card system-card--elevated animate-surface-rise"
+          aria-label={t("assistant")} onKeyDown={(event) => { if (event.key === "Escape") collapse(); }}>
+          <header>
+            <strong className="eyebrow-label">{t("assistant")}</strong>
+            <Button ref={close} variant="ghost" size="icon" onClick={collapse} aria-label={t("collapse")}><X /></Button>
+          </header>
 
-      <p className={`studio-assistant__note${props.note?.kind === "error" ? " is-error" : ""}`} aria-live="polite">
-        {props.busy === "compose" ? t("composing") : (props.note?.text ?? t("intro"))}
-        {props.note?.login && (
-          <Link href="/login?next=/studio" className="studio-assistant__login">
-            {t("login")}
-          </Link>
-        )}
-      </p>
+          <p className={`studio-assistant__note${props.note?.kind === "error" ? " is-error" : ""}`} aria-live="polite">
+            {props.busy === "compose" ? t("composing") : (props.note?.text ?? t("intro"))}
+            {props.note?.login && (
+              <Link href="/login?next=/studio" className="studio-assistant__login">
+                {t("login")}
+              </Link>
+            )}
+          </p>
 
-      {photoLink && (
-        <a className="studio-assistant__photo" href={photoLink.url} target="_blank" rel="noopener noreferrer">
-          {/* The source photo can come from any public publisher returned by image search. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={photoLink.image_url} alt={photoLink.title} loading="lazy" referrerPolicy="no-referrer"
-            onError={(event) => { event.currentTarget.hidden = true; }} />
-          <span>
-            <strong>{t(photoLink.provider === "google_images" ? "googlePhoto" : "editorialPhoto")} ↗</strong>
-            <small>{photoLink.query}</small>
-          </span>
-        </a>
+          {photoLink && (
+            <a className="studio-assistant__photo" href={photoLink.url} target="_blank" rel="noopener noreferrer">
+              {/* The source photo can come from any public publisher returned by image search. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={photoLink.image_url} alt={photoLink.title} loading="lazy" referrerPolicy="no-referrer"
+                onError={(event) => { event.currentTarget.hidden = true; }} />
+              <span>
+                <strong>{t(photoLink.provider === "google_images" ? "googlePhoto" : "editorialPhoto")} ↗</strong>
+                <small>{photoLink.query}</small>
+              </span>
+            </a>
+          )}
+
+          {refs?.length ? (
+            <ul className="studio-assistant__references" aria-label={t("styleReferences")}>
+              {refs.map((ref) => (
+                <li key={ref.url}><a href={ref.url} target="_blank" rel="noopener noreferrer">{ref.title} ↗</a></li>
+              ))}
+            </ul>
+          ) : null}
+
+          {props.suggestions.length > 1 ? (
+            <div className="studio-assistant__chips" role="group" aria-label={t("outfitOptions")}>
+              {props.suggestions.map((option, index) => {
+                const selected = option.combo.id === props.selectedCombo;
+                const price = formatVnd(option.combo.total_price);
+                return (
+                  <button key={option.combo.id} type="button" aria-pressed={selected} className={selected ? "is-on" : ""}
+                    onClick={() => props.onSuggestion(option)} disabled={props.busy !== null}>
+                    {t("outfitOption", { number: index + 1 })}{price ? ` · ${price}` : ""}
+                  </button>
+                );
+              })}
+            </div>
+          ) : props.suggestions.length === 1 ? <p className="studio-assistant__note">{t("onlyOneOutfit")}</p> : null}
+
+          <details className="studio-assistant__list">
+            <summary>
+              {t("buyList")} · <b>{total > 0 ? formatVnd(total) : "—"}</b>
+            </summary>
+            <ul>
+              {ordered.map((s) => (
+                <li key={s.slotId}>
+                  <button type="button" className={props.locked.has(s.slotId) ? "is-locked" : ""} onClick={() => props.onToggleLock(s.slotId)} aria-pressed={props.locked.has(s.slotId)} title={t("lockHint")}>
+                    {props.locked.has(s.slotId) ? "●" : "○"}
+                  </button>
+                  <span>{s.label}: {s.item.name}</span>
+                  {s.item.productMeta?.buyUrl ? (
+                    <a href={s.item.productMeta.buyUrl} target="_blank" rel="noopener noreferrer sponsored">{s.item.productMeta.price || t("buy")} ↗</a>
+                  ) : (
+                    <em>{s.item.productMeta?.price || ""}</em>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+
+          <div className="studio-assistant__chips" role="group" aria-label={t("audience")}>
+            {STYLING_AUDIENCES.map((choice) => (
+              <button key={choice} type="button" aria-pressed={props.audience === choice} className={props.audience === choice ? "is-on" : ""} onClick={() => props.onAudience(choice)} disabled={props.busy !== null}>
+                {t(choice === "male" ? "men" : "women")}
+              </button>
+            ))}
+          </div>
+
+          <div className="studio-assistant__chips">
+            {OCCASIONS.map((o) => (
+              <button key={o} type="button" aria-pressed={props.occasion === o} className={props.occasion === o ? "is-on" : ""} onClick={() => props.onOccasion(o)} disabled={props.busy !== null}>
+                {to(o)}
+              </button>
+            ))}
+            {props.budget != null && (
+              <button type="button" className="is-on" onClick={props.onClearBudget} aria-label={t("clearBudget")}>
+                ≤ {formatVnd(props.budget)} ×
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={submit} className="studio-assistant__form">
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t("placeholder")} aria-label={t("placeholder")} maxLength={200} />
+            <button type="submit" disabled={!text.trim() || props.busy !== null} aria-label={t("send")}>➤</button>
+          </form>
+
+          <div className="studio-assistant__actions">
+            <button type="button" onClick={props.onCompose} disabled={props.busy !== null}>
+              {props.busy === "compose" ? "…" : t("compose")}
+            </button>
+            <button type="button" onClick={props.onSave} disabled={props.busy !== null || props.savedDone || !props.slots.length}>
+              {props.savedDone ? t("savedShort") : props.busy === "save" ? "…" : t("save")}
+            </button>
+          </div>
+        </section>
       )}
-
-      {refs?.length ? (
-        <ul className="studio-assistant__references" aria-label={t("styleReferences")}>
-          {refs.map((ref) => (
-            <li key={ref.url}><a href={ref.url} target="_blank" rel="noopener noreferrer">{ref.title} ↗</a></li>
-          ))}
-        </ul>
-      ) : null}
-
-      {props.suggestions.length > 1 ? (
-        <div className="studio-assistant__chips" role="group" aria-label={t("outfitOptions")}>
-          {props.suggestions.map((option, index) => {
-            const selected = option.combo.id === props.selectedCombo;
-            const price = formatVnd(option.combo.total_price);
-            return (
-              <button key={option.combo.id} type="button" aria-pressed={selected} className={selected ? "is-on" : ""}
-                onClick={() => props.onSuggestion(option)} disabled={props.busy !== null}>
-                {t("outfitOption", { number: index + 1 })}{price ? ` · ${price}` : ""}
-              </button>
-            );
-          })}
-        </div>
-      ) : props.suggestions.length === 1 ? <p className="studio-assistant__note">{t("onlyOneOutfit")}</p> : null}
-
-      <details className="studio-assistant__list">
-        <summary>
-          {t("buyList")} · <b>{total > 0 ? formatVnd(total) : "—"}</b>
-        </summary>
-        <ul>
-          {ordered.map((s) => (
-            <li key={s.slotId}>
-              <button type="button" className={props.locked.has(s.slotId) ? "is-locked" : ""} onClick={() => props.onToggleLock(s.slotId)} aria-pressed={props.locked.has(s.slotId)} title={t("lockHint")}>
-                {props.locked.has(s.slotId) ? "●" : "○"}
-              </button>
-              <span>{s.label}: {s.item.name}</span>
-              {s.item.productMeta?.buyUrl ? (
-                <a href={s.item.productMeta.buyUrl} target="_blank" rel="noopener noreferrer sponsored">{s.item.productMeta.price || t("buy")} ↗</a>
-              ) : (
-                <em>{s.item.productMeta?.price || ""}</em>
-              )}
-            </li>
-          ))}
-        </ul>
-      </details>
-
-      <div className="studio-assistant__chips" role="group" aria-label={t("audience")}>
-        {STYLING_AUDIENCES.map((choice) => (
-          <button key={choice} type="button" aria-pressed={props.audience === choice} className={props.audience === choice ? "is-on" : ""} onClick={() => props.onAudience(choice)} disabled={props.busy !== null}>
-            {t(choice === "male" ? "men" : "women")}
-          </button>
-        ))}
-      </div>
-
-      <div className="studio-assistant__chips">
-        {OCCASIONS.map((o) => (
-          <button key={o} type="button" aria-pressed={props.occasion === o} className={props.occasion === o ? "is-on" : ""} onClick={() => props.onOccasion(o)} disabled={props.busy !== null}>
-            {to(o)}
-          </button>
-        ))}
-        {props.budget != null && (
-          <button type="button" className="is-on" onClick={props.onClearBudget} aria-label={t("clearBudget")}>
-            ≤ {formatVnd(props.budget)} ×
-          </button>
-        )}
-      </div>
-
-      <form onSubmit={submit} className="studio-assistant__form">
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t("placeholder")} aria-label={t("placeholder")} maxLength={200} />
-        <button type="submit" disabled={!text.trim() || props.busy !== null} aria-label={t("send")}>➤</button>
-      </form>
-
-      <div className="studio-assistant__actions">
-        <button type="button" onClick={props.onCompose} disabled={props.busy !== null}>
-          {props.busy === "compose" ? "…" : t("compose")}
-        </button>
-        <button type="button" onClick={props.onSave} disabled={props.busy !== null || props.savedDone}>
-          {props.savedDone ? t("savedShort") : props.busy === "save" ? "…" : t("save")}
-        </button>
-      </div>
-    </section>
+    </div>
   );
 }

@@ -7,7 +7,7 @@
  * Không bao giờ chuyển tiếp Cookie/Authorization của người dùng sang agent.
  */
 import { normalizeAgentEvent, type UiEvent } from "@/lib/contracts/events";
-import { SearchResponseSchema, compareFromCard, type SearchRequest, type SearchResponse } from "@/lib/contracts/product";
+import { SOURCES, SearchResponseSchema, compareFromCard, type SearchRequest, type SearchResponse } from "@/lib/contracts/product";
 import { parseJson, readSse } from "@/lib/sse";
 import type { AgentClient, AgentEvent, ChatRequest, HealthResult, OutfitCall, OutfitClient, OutfitResult, ViewerProfile } from "./types";
 
@@ -78,7 +78,7 @@ export class HttpAgentClient implements AgentClient {
       sources: req.filters?.sources ?? [],
       locale: req.locale,
       profile: toAgentProfile(req.profile),
-      limit: 8,
+      limit: 12,
     };
     // Render free: agent đang khởi động/ngủ dậy → proxy của Render trả 502/503/504 ngay, request CHƯA tới uvicorn
     // → gửi lại POST là an toàn. Thử lại có giãn cách tới khi hết AGENT_TIMEOUT_MS.
@@ -126,12 +126,26 @@ export class HttpAgentClient implements AgentClient {
   async search(req: SearchRequest & { requestId: string; userId: string }, signal: AbortSignal): Promise<SearchResponse> {
     const page = Math.max(1, Number.parseInt(req.cursor ?? "1", 10) || 1);
     const pageSize = Math.min(50, req.limit ?? 24);
+    const intent = req.intent;
+    const keyword = intent?.keywords_vi?.[0] || intent?.keywords_en?.[0];
+    const query = intent?.is_refinement && keyword ? [keyword, intent.brand].filter(Boolean).join(" ") : req.query;
+    const lower = [req.filters?.price_min, intent?.price_min].filter((price): price is number => price != null);
+    const upper = [req.filters?.price_max, intent?.price_max].filter((price): price is number => price != null);
+    const priceMin = lower.length ? Math.max(...lower) : null;
+    const priceMax = upper.length ? Math.min(...upper) : null;
+    const allowed = intent?.include_sources;
+    const excluded = intent?.exclude_sources ?? intent?.excluded_sources;
+    const sources = SOURCES.filter((source) => (!allowed?.length || allowed.includes(source))
+      && !excluded?.includes(source) && (!req.filters?.sources?.length || req.filters.sources.includes(source)));
+    if (!sources.length || (priceMin !== null && priceMax !== null && priceMin > priceMax)) {
+      return { items: [], total: 0 };
+    }
     const body = {
-      query: req.query,
+      query,
       chips: req.chips,
-      price_min: req.filters?.price_min ?? null,
-      price_max: req.filters?.price_max ?? null,
-      sources: req.filters?.sources ?? [],
+      price_min: priceMin,
+      price_max: priceMax,
+      sources: sources.length === SOURCES.length ? [] : sources,
       category: req.intent?.category ?? null,
       gender: req.intent?.gender ?? null,
       sort_by: req.sort ?? "relevance",
@@ -243,13 +257,17 @@ function errorEvent(e: unknown, code: string): UiEvent {
 }
 
 /** UserProfileContext của B: số nguyên cho chiều cao/cân nặng, bỏ field rỗng. */
-function toAgentProfile(p: ViewerProfile | null | undefined) {
+export function toAgentProfile(p: ViewerProfile | null | undefined) {
   if (!p) return null;
   const out = {
     gender: p.gender ?? null,
     size: p.size ?? null,
     height_cm: p.height_cm ? Math.round(p.height_cm) : null,
     weight_kg: p.weight_kg ? Math.round(p.weight_kg) : null,
+    top_size: p.top_size ?? null,
+    bottom_size: p.bottom_size ?? null,
+    liked_colors: p.liked_colors ?? [],
+    avoided_colors: p.avoided_colors ?? [],
     styles: p.styles ?? [],
     default_budget: p.default_budget ?? null,
     preferred_sources: p.preferred_sources ?? [],

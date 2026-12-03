@@ -1,6 +1,6 @@
 "use client";
 /** Danh sách tin nhắn + mọi trạng thái của 1 câu trả lời (A4, A5, A12). */
-import { AlertTriangle, BookmarkCheck, Check, Copy, Loader2, RefreshCw, Search, SlidersHorizontal, Sparkles, UserCheck } from "lucide-react";
+import { AlertTriangle, BookmarkCheck, Check, ChevronDown, Copy, RefreshCw, Search, SlidersHorizontal, Sparkles, UserCheck } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
@@ -70,7 +70,7 @@ function StoreSearchLinks({ part }: { part: Extract<MessagePart, { type: "produc
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>{t("searchOtherShops")}</span>
       {links.map(({ label, url }) => (
-        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="glass-pill rounded-full px-3 py-1.5 font-medium">
+        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="surface-pill rounded-full px-3 py-1.5 font-medium">
           {label} ↗
         </a>
       ))}
@@ -91,15 +91,15 @@ interface Props {
 export function MessageList({ messages, agentName, onQuickReply, onRetry, onViewAll, onRunAction, reorderingId }: Props) {
   const t = useTranslations("chat");
 
-  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
+  const lastAssistantId = messages.findLast((m) => m.role === "assistant")?.id;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-3 py-4 sm:px-4">
+    <div className="chat-content product-grid-frame flex flex-col gap-6">
       {messages.map((m) =>
         m.role === "user" ? (
-          <div key={m.id} className="flex justify-end">
+          <div key={m.id} data-chat-query className="flex justify-end">
             <div
-              className="animate-glass-rise max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-md px-4 py-2.5 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_26px_-14px_rgba(15,26,21,0.55)] transition-[background] duration-700"
+              className="chat-query animate-surface-rise max-w-[85%] whitespace-pre-wrap break-words px-4 py-2.5 text-sm font-medium"
               style={{ background: "var(--bubble-user-bg)", color: "var(--bubble-user-fg)" }}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -128,15 +128,15 @@ export function MessageList({ messages, agentName, onQuickReply, onRetry, onView
 function ActionIcon({ action }: { action: string }) {
   switch (action) {
     case "open_style_studio":
-      return <Sparkles className="size-3.5 text-room-accent" />;
+      return <Sparkles className="size-3.5 text-primary" />;
     case "open_search_page":
-      return <Search className="size-3.5 text-room-accent" />;
+      return <Search className="size-3.5 text-primary" />;
     case "save_outfit":
-      return <BookmarkCheck className="size-3.5 text-room-accent" />;
+      return <BookmarkCheck className="size-3.5 text-primary" />;
     case "update_profile":
-      return <UserCheck className="size-3.5 text-room-accent" />;
+      return <UserCheck className="size-3.5 text-primary" />;
     default:
-      return <SlidersHorizontal className="size-3.5 text-room-accent" />;
+      return <SlidersHorizontal className="size-3.5 text-primary" />;
   }
 }
 
@@ -144,40 +144,66 @@ function AssistantMessage({
   m, agentName, isLast, reordering, onQuickReply, onRetry, onViewAll, onRunAction,
 }: { m: ChatMessage; agentName?: string; isLast: boolean; reordering: boolean } & Pick<Props, "onQuickReply" | "onRetry" | "onViewAll" | "onRunAction">) {
   const t = useTranslations("chat");
-  const tc = useTranslations("chips");
   const [copied, setCopied] = useState(false);
   const products = m.parts.find((p): p is Extract<MessagePart, { type: "products" }> => p.type === "products");
   const clarify = m.parts.find((p): p is Extract<MessagePart, { type: "clarify" }> => p.type === "clarify");
   const actions = m.parts.filter((p): p is Extract<MessagePart, { type: "action" }> => p.type === "action");
   const error = m.parts.find((p): p is Extract<MessagePart, { type: "error" }> => p.type === "error");
 
-  return (
-    <div className="animate-glass-rise flex flex-col gap-2">
-      <span className="flex items-center gap-2">
-        <span className="size-5 rounded-full bg-[radial-gradient(circle_at_32%_28%,#ffffff_0%,#cfe3d3_45%,#8bb395_100%)] shadow-[0_2px_8px_rgba(31,52,44,0.25)]" aria-hidden />
-        <span className="eyebrow-label">{agentName || t("agentLabel")}</span>
-      </span>
+  if (products) {
+    return (
+      <div className="flex flex-col gap-3">
+        {products.items.length > 0 ? (
+          <div className="product-grid" role="group" aria-label={t("productResults")} aria-busy={reordering}>
+            {products.items.map((product) => <ProductCard key={product.id} p={product} />)}
+          </div>
+        ) : <p role="status" className="text-sm text-muted-foreground">{t("noProducts")}</p>}
+        {products.total > products.items.length && (
+          <Link href={searchHref(products)} onClick={() => onViewAll(products)} className="surface-pill pressable flex min-h-9 w-fit items-center gap-2 px-3 text-xs font-semibold">
+            {t("viewAll", { total: products.total })} <span aria-hidden>→</span>
+          </Link>
+        )}
+        <details className="chat-search-options">
+          <summary className="surface-pill pressable flex min-h-9 w-fit cursor-pointer items-center gap-2 px-3 text-xs font-semibold">
+            {t("searchOptions")} <ChevronDown className="size-4" aria-hidden />
+          </summary>
+          <div className="flex flex-col items-start gap-2 py-2">
+            <StoreSearchLinks part={products} />
+            {isLast && <Button variant="outline" size="sm" onClick={onRetry}><RefreshCw />{t("retry")}</Button>}
+            <ResponseActions actions={actions} onRunAction={onRunAction} />
+          </div>
+        </details>
+      </div>
+    );
+  }
 
-      {m.pending && !m.content && !m.parts.length && (
-        <div className="flex flex-col gap-2" aria-live="polite">
-          <p className="glass-pill inline-flex items-center gap-2 self-start rounded-full px-3.5 py-1.5 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin text-room-accent" />
-            {t.has(`status.${m.status}`) ? t(`status.${m.status}`) : (m.statusMessage || t("status.working"))}
-          </p>
-          {m.status === "searching_sources" && (
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="glass h-[72px] rounded-2xl" />
-              ))}
+  if (m.pending && !clarify && !error && actions.length === 0) {
+    return (
+      <div role="status">
+        <span className="sr-only">{t("status.working")}</span>
+        <div className="product-grid" aria-hidden="true">
+          {[0, 1, 2, 3].map((item) => (
+            <div key={item}>
+              <Skeleton className="product-tile__media" />
+              <Skeleton className="mt-2 h-3 w-4/5" />
+              <Skeleton className="mt-2 h-3 w-1/2" />
+              <Skeleton className="mt-2 h-3 w-2/3" />
             </div>
-          )}
+          ))}
         </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="animate-surface-rise flex flex-col gap-2">
+      {(m.content || clarify) && !error && <span className="eyebrow-label">{agentName || t("agentLabel")}</span>}
+      {m.content && !clarify && !error && (
+        <div className="surface max-w-[92%] self-start whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed">{m.content}</div>
       )}
 
-      {m.content && <div className="glass max-w-[92%] self-start whitespace-pre-wrap rounded-[22px] rounded-tl-md px-4 py-2.5 text-sm leading-relaxed">{m.content}</div>}
-
       {clarify && (
-        <div className="glass flex max-w-[92%] flex-col gap-2.5 self-start rounded-[22px] rounded-tl-md px-4 py-3 text-sm">
+        <div className="surface flex max-w-[92%] flex-col gap-2.5 self-start rounded-[22px] rounded-tl-md px-4 py-3 text-sm">
           <p>{clarify.question}</p>
           <div className="flex flex-wrap gap-2">
             {clarify.quickReplies.map((r) => (
@@ -189,48 +215,10 @@ function AssistantMessage({
         </div>
       )}
 
-      {products && products.items.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {products.relaxed.length > 0 && <p className="text-xs text-warning">{t("relaxed", { list: products.relaxed.join(", ") })}</p>}
-          {reordering && (
-            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <Loader2 className="size-3 animate-spin" /> {tc("reordering")}
-            </p>
-          )}
-          <div className={`grid gap-0.5 transition-opacity sm:grid-cols-2 ${reordering ? "opacity-60" : ""}`}>
-            {products.items.map((p) => (
-              <ProductCard key={p.id} p={p} />
-            ))}
-          </div>
-          {products.total > products.items.length && (
-            <Link href={searchHref(products)} onClick={() => onViewAll(products)} className="glass-pill self-start rounded-full px-4 py-1.5 text-xs font-semibold transition-transform hover:-translate-y-px">
-              {t("viewAll", { total: products.total })} →
-            </Link>
-          )}
-        </div>
-      )}
-
-      {products && <StoreSearchLinks part={products} />}
-
-      {actions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {actions.map((act, idx) => (
-            <button
-              key={`${act.action}-${idx}`}
-              type="button"
-              onClick={() => onRunAction?.(act)}
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-transform hover:-translate-y-px"
-            >
-              <ActionIcon action={act.action} />
-              <span>{act.label || act.action}</span>
-              <span aria-hidden>→</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <ResponseActions actions={actions} onRunAction={onRunAction} />
 
       {error && (
-        <div className="glass flex items-start gap-2 rounded-2xl border-destructive/40 px-3.5 py-2.5 text-sm" role="alert">
+        <div className="surface flex items-start gap-2 rounded-2xl border-destructive/40 px-3.5 py-2.5 text-sm" role="alert">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="flex-1">
             <p>
@@ -248,7 +236,7 @@ function AssistantMessage({
         </div>
       )}
 
-      {!m.pending && m.content && (
+      {!m.pending && m.content && !clarify && !error && (
         <div className="flex gap-1">
           <Button
             size="icon-sm"
@@ -269,6 +257,26 @@ function AssistantMessage({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function ResponseActions({ actions, onRunAction }: {
+  actions: Extract<MessagePart, { type: "action" }>[];
+  onRunAction: Props["onRunAction"];
+}) {
+  if (!actions.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {actions.map((action, index) => (
+        <button key={action.action + "-" + index} type="button"
+          onClick={() => onRunAction?.(action)}
+          className="surface-pill pressable inline-flex min-h-9 items-center gap-1.5 px-3.5 text-xs font-semibold">
+          <ActionIcon action={action.action} />
+          <span>{action.label || action.action}</span>
+          <span aria-hidden>→</span>
+        </button>
+      ))}
     </div>
   );
 }

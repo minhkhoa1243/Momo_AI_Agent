@@ -14,6 +14,7 @@ export interface CandidateProduct {
   title: string;
   brand?: string | null;
   category: Category;
+  slot?: import("./product").ProductSlot | null;
   gender?: Gender | null;
   price: number;
   original_price?: number | null;
@@ -79,6 +80,7 @@ export interface ComposeRequest {
   num_combos?: number;
   seed?: number | null;
   style_query?: string | null;
+  user_preferences?: import("./profile").UserPreferences | null;
   locale?: "vi" | "en";
   include_flatlay?: boolean;
   fast_mode?: boolean;
@@ -126,7 +128,7 @@ export interface RenderJob {
   ai_label: string;
 }
 
-export type StudioReferenceSlot = "top" | "bottom" | "shoes" | "hat" | "eyewear" | "necklace" | "bag";
+export type StudioReferenceSlot = import("./product").ProductSlot | "hat" | "eyewear" | "necklace" | "bag" | "outfit_reference";
 export interface StudioReference {
   slot: StudioReferenceSlot;
   title: string;
@@ -136,9 +138,10 @@ export interface StudioJob {
   id: string;
   stage: "image" | "model" | "done" | "failed";
   photo_url: string | null;
+  back_photo_url?: string | null;
   model_url: string | null;
   progress: number | null;
-  error: "image_configuration" | "image_quota" | "image_failed" | "model_configuration" | "model_quota" | "model_failed" | null;
+  error: "image_configuration" | "image_access" | "image_billing" | "image_quota" | "image_failed" | "back_image_access" | "back_image_billing" | "back_image_quota" | "back_image_failed" | "model_configuration" | "model_quota" | "model_failed" | null;
 }
 export const STUDIO_JOB_ID = /^[a-f0-9]{32}$/;
 

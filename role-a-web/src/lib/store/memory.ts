@@ -5,7 +5,10 @@ import {
   type Conversation, type ConversationPatch, type ImportedConversation, type NewSavedOutfit, type Profile, type SavedOutfit, type Store, type StoredMessage,
 } from "./types";
 
+import type { SavedItem } from "@/lib/contracts/cart";
+
 interface UserData {
+  cart: Map<string, SavedItem>;
   conversations: Map<string, Conversation>;
   messages: Map<string, StoredMessage[]>;
   profile: Profile;
@@ -19,7 +22,7 @@ export class MemoryStore implements Store {
   private u(userId: string): UserData {
     let d = this.users.get(userId);
     if (!d) {
-      d = { conversations: new Map(), messages: new Map(), profile: { ...EMPTY_PROFILE }, outfits: [] };
+      d = { conversations: new Map(), messages: new Map(), profile: { ...EMPTY_PROFILE }, outfits: [], cart: new Map() };
       this.users.set(userId, d);
     }
     return d;
@@ -75,6 +78,18 @@ export class MemoryStore implements Store {
       d.messages.set(id, it.messages.map((m) => ({ ...m, id: newId() })));
     }
     return items.length;
+  }
+
+  async listSavedItems(userId: string) {
+    return [...this.u(userId).cart.values()].reverse();
+  }
+
+  async addSavedItem(userId: string, product: SavedItem) {
+    this.u(userId).cart.set(product.id, product);
+  }
+
+  async removeSavedItem(userId: string, id: string) {
+    this.u(userId).cart.delete(id);
   }
 
   async getProfile(userId: string) {

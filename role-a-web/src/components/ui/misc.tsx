@@ -13,7 +13,7 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
   return (
     <input
       className={cn(
-        "glass-pill h-11 w-full rounded-2xl px-4 text-sm text-foreground outline-none transition-shadow placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/70",
+        "surface-pill h-11 w-full rounded-2xl px-4 text-sm text-foreground outline-none transition-shadow placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/70",
         className,
       )}
       {...props}
@@ -28,8 +28,8 @@ export function Chip({ active, className, type = "button", ...props }: Component
       type={type}
       aria-pressed={active}
       className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-[transform,background,color] duration-200 hover:-translate-y-px disabled:pointer-events-none disabled:opacity-50",
-        active ? "ink-pill" : "glass-pill text-foreground",
+        "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold pressable disabled:pointer-events-none disabled:opacity-50",
+        active ? "ink-pill" : "surface-pill text-foreground",
         className,
       )}
       {...props}

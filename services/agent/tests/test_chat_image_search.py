@@ -105,7 +105,9 @@ async def test_chat_photo_searches_readable_devotus_brand_before_alternatives(ha
     )
     other = matched.model_copy(update={"id": "other", "title": "Quần dài jean Hades", "brand": "Hades"})
     shorts = matched.model_copy(update={"id": "shorts", "title": "BASIC SHORT JEANS"})
-    other_devotus = matched.model_copy(update={"id": "jeans", "title": "Baggy washed jeans Devotus"})
+    other_devotus = matched.model_copy(
+        update={"id": "jeans", "title": "Baggy washed jeans Devotus", "url": "https://example.test/products/baggy-jeans"}
+    )
     calls = []
 
     class BrandedVision(VisionLLM):

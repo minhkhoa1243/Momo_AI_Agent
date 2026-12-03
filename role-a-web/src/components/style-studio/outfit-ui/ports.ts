@@ -53,7 +53,6 @@ export type ChatBotTabPortContext = {
  * Extension Port 2 — AI Stylist / ChatBot Tab Port (NOT built by default).
  */
 export type ChatBotTabPort = {
-  dockPosition?: "right" | "left" | "bottom-right";
   renderTab?: (ctx: ChatBotTabPortContext) => ReactNode;
 };
 
