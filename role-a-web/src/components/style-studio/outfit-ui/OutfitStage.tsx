@@ -52,7 +52,8 @@ export function OutfitStage({
   onScrambleOutfit,
   onRemoteSearch,
   shufflePulse = false,
-  ports
+  ports,
+  saveOutfit
 }: OutfitStageProps) {
   const t = useTranslations("cart");
   const [yaw, setYaw] = useState(0);
@@ -154,7 +155,10 @@ export function OutfitStage({
         </div>
       </div>
 
-      <StudioDock rotation={{ angle: yaw, max: MAX_YAW, onChange: (deg) => { setIsTurning(false); setYaw(clampYaw(deg)); } }}>
+      <StudioDock
+        rotation={{ angle: yaw, max: MAX_YAW, onChange: (deg) => { setIsTurning(false); setYaw(clampYaw(deg)); } }}
+        save={saveOutfit}
+      >
         {ports?.chatBot?.renderTab?.({
           eyebrow, title, slots,
           selectSlotItem: onSelectSlotItem,

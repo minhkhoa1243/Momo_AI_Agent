@@ -385,6 +385,7 @@
     }
   },
   "styleStudio": {
+    "viewSavedSets": "Xem set đã lưu trong Giỏ hàng",
     "openSearch": "Mở tìm kiếm thay {label}",
     "backToChat": "Về trò chuyện",
     "navChat": "Trò chuyện",

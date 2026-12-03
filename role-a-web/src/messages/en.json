@@ -385,6 +385,7 @@
     }
   },
   "styleStudio": {
+    "viewSavedSets": "View saved sets in Cart",
     "openSearch": "Open search to swap the {label}",
     "backToChat": "Back to chat",
     "navChat": "Chat",

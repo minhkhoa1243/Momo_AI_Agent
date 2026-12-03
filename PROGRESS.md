@@ -34,6 +34,12 @@
 
 <!-- MỚI NHẤT Ở TRÊN CÙNG. Dùng đúng mẫu ở AGENTS.md. Không sửa entry của người khác. -->
 
+### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Style Studio: nút "Lưu outfit" ở thanh dưới
+- **Đã làm:** Thêm nút "Lưu outfit" vào thanh dưới Studio (giữa nút xoay và "Styling assistant"), gọi lại `save()` có sẵn: đăng nhập → `POST /api/outfits`, khách → `guestOutfits` (localStorage); set hiện ở Cart → Saved outfit sets. Lưu xong nút thành "Đã lưu ✓", là link tới `/saved#saved-sets-heading`; đổi món bất kỳ thì nút trở lại "Lưu outfit" (qua `changed()` sẵn có). Thêm chuỗi `styleStudio.viewSavedSets`.
+- **File:** `role-a-web/src/components/style-studio/outfit-ui/{StudioDock,OutfitStage}.tsx`, `role-a-web/src/components/style-studio/outfit-ui/types.ts`, `role-a-web/src/components/style-studio/style-studio-view.tsx`, `role-a-web/src/messages/{vi,en}.json`.
+- **Test:** `tsc --noEmit` sạch; ESLint file sửa 0 lỗi; Vitest 117 passed. Thử trên `next dev` cổng 3100 ở chế độ khách: bấm "Save outfit" → localStorage có 1 set (3 món, 4.730.000đ), số Cart 1 → 2, nút thành "Saved ✓"; bấm nó → mở `/saved`, mục Saved outfit sets hiện "Weekend in the city". Đã xoá set thử sau đó.
+- **Còn dở / tiếp theo:** Chưa commit. Chưa thử lưu khi đã đăng nhập (đường `/api/outfits` dùng chung với nút lưu của trợ lý phối đồ, không đổi).
+
 ### 2026-12-03 · PhamMinhKhoa2550104 + Claude Code · Style Studio: kéo xoay trên toàn bộ bộ đồ
 - **Đã làm:** Vùng kéo xoay giờ là khung bao toàn bộ món đồ (`.garment-snap-tile`, rail phụ kiện) + hình elip vòng sàn, nới 40 px mỗi phía (thay vùng quanh vòng ở entry trước). Trên món đồ/nút: nhấn-thả tại chỗ vẫn là bấm; kéo ngang quá 8 px mới xoay và cú click sau đó bị nuốt; kéo dọc để trang cuộn. Ô nhập, ô tìm, danh sách gợi ý, nút xáo đồ không bao giờ xoay. Ảnh món đồ tắt kéo-thả ảnh của trình duyệt.
 - **File:** `role-a-web/src/components/style-studio/outfit-ui/PodiumTurnRing.tsx`, `role-a-web/src/components/style-studio/style-studio.css`.

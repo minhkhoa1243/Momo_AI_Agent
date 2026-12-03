@@ -50,4 +50,6 @@ export type OutfitStageProps = {
   shufflePulse?: boolean;
   /** Extension ports for ChatBot Tab and Product Info (quick actions such as add-to-cart). */
   ports?: OutfitStagePorts;
+  /** Nút "Lưu outfit" ở thanh dưới: lưu set đang phối vào Cart → Saved outfit sets. */
+  saveOutfit?: { onSave: () => void; saving: boolean; saved: boolean; disabled: boolean };
 };

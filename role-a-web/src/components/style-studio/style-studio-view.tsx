@@ -907,6 +907,7 @@ function Studio({ params }: { params: UrlParams }) {
           slots={slots}
           shufflePulse={pulse}
           ports={{ productInfo, chatBot }}
+          saveOutfit={{ onSave: () => void save(), saving: busy === "save", saved: Boolean(savedId), disabled: !info || busy !== null || !slots.length }}
           onRemoteSearch={remoteSearch}
           getSlotRecommendations={(slot, query) => {
             const current = findCatalog(slot.item.id);
