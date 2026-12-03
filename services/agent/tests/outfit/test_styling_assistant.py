@@ -411,6 +411,7 @@ def test_hoodie_filed_as_outerwear_can_fill_the_top_slot():
     assert scope.accepts(product("h", "outerwear", "Áo hoodie nỉ bông unisex nam nữ", 239_000), "tops")
     assert not scope.accepts(product("p", "outerwear", "Áo khoác phao nữ dáng dài", 459_000), "tops")
 
+
 def test_styling_rejects_explicit_opposite_gender_despite_neutral_metadata():
     scope = StylingScope("casual", "casual", "male", None, False)
     assert not scope.accepts(product("w", "tops", "Áo thun nữ", 100_000, gender="unisex"), "tops")
@@ -425,8 +426,15 @@ async def test_styling_uses_catalog_for_narrow_queries_and_live_for_missing_slot
 
     def stored(row):
         return Product(
-            id=row.id, source=row.source, external_id=row.id, title=row.title, category=row.category,
-            price=row.price, images=row.images, attributes=row.attributes, shop_name="test",
+            id=row.id,
+            source=row.source,
+            external_id=row.id,
+            title=row.title,
+            category=row.category,
+            price=row.price,
+            images=row.images,
+            attributes=row.attributes,
+            shop_name="test",
             url=f"https://shop.example/products/{row.id}",
         )
 
@@ -453,10 +461,14 @@ async def test_styling_uses_catalog_for_narrow_queries_and_live_for_missing_slot
     connectors = Connectors()
     engine = ComposeService(
         BPipelineProductSearch(connectors, RankingEngine(), repo=Catalog()),
-        None, MemoryJobStore(), SimpleNamespace(debug_trace=True),
+        None,
+        MemoryJobStore(),
+        SimpleNamespace(debug_trace=True),
     )
     result = await engine.run(request(gender="male", style_query="streetwear"))
     assert len(connectors.calls) == 1
     assert {item.product.id for item in result.combos[0].items} == {"boxy", "tui-hop", "dunk"}
-    steps = [step.detail for step in result.trace if step.name == "search_styling_slot" and step.detail["slot"] == "shoes"]
+    steps = [
+        step.detail for step in result.trace if step.name == "search_styling_slot" and step.detail["slot"] == "shoes"
+    ]
     assert steps[-1]["tier"] == 3 and steps[-1]["fetched"] == 2 and steps[-1]["after_gender"] == 1

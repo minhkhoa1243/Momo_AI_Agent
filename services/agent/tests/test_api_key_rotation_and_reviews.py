@@ -645,6 +645,3 @@ async def test_agent_runtime_fails_over_to_backup_cloud_llm_on_gemini_403(tmp_pa
     assert telemetry["fallback_reason"] == "gemini_auth_failover:openrouter"
     reply = "".join(d["text"] for ev, d in events if ev == "token")
     assert "bụi" in reply
-
-
-

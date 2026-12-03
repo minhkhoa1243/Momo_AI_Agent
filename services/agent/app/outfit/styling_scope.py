@@ -128,9 +128,18 @@ class StylingScope:
 
     def accepts_audience(self, item: CandidateProduct) -> bool:
         attributes = item.attributes
-        evidence = " ".join(str(attributes.get(key) or "") for key in (
-            "category", "subcategory", "source_category", "tags", "gender", "age_group", "audience",
-        ))
+        evidence = " ".join(
+            str(attributes.get(key) or "")
+            for key in (
+                "category",
+                "subcategory",
+                "source_category",
+                "tags",
+                "gender",
+                "age_group",
+                "audience",
+            )
+        )
         text = _scope_text(f"{item.title} {evidence}")
         age_text = re.sub(r"\bbaby tees?\b", "tee", text)
         return (
@@ -141,16 +150,28 @@ class StylingScope:
 
     def accepts_garment(self, item: CandidateProduct, category: Category) -> bool:
         if (
-            item.source == "demo" or item.price <= 0 or is_placeholder_product(item)
-            or item.attributes.get("studio_ready") is False or not self._slot_ok(item, category)
-            or is_multipack_title(item.title) or is_unrequested_intimate_or_swim(item.title, "")
+            item.source == "demo"
+            or item.price <= 0
+            or is_placeholder_product(item)
+            or item.attributes.get("studio_ready") is False
+            or not self._slot_ok(item, category)
+            or is_multipack_title(item.title)
+            or is_unrequested_intimate_or_swim(item.title, "")
         ):
             return False
         # Preserve the distinction between đẹp (pretty) and dép (slippers).
         title = _scope_text(re.sub(r"\bđẹp\b", " ", item.title, flags=re.IGNORECASE))
-        evidence = _scope_text(" ".join(str(item.attributes.get(key) or "") for key in (
-            "category", "subcategory", "source_category", "tags",
-        )))
+        evidence = _scope_text(
+            " ".join(
+                str(item.attributes.get(key) or "")
+                for key in (
+                    "category",
+                    "subcategory",
+                    "source_category",
+                    "tags",
+                )
+            )
+        )
         text = f"{title} {evidence}"
         if _matches(text, _UTILITY):
             return False

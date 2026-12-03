@@ -2277,7 +2277,11 @@ class MomoAgentRuntime:
                             exc,
                             len(fallback_clouds),
                         )
-                        reason = "gemini_auth_failover" if any(t in err_up for t in ("403", "PERMISSION_DENIED", "401", "UNAUTHENTICATED")) else "gemini_429_failover"
+                        reason = (
+                            "gemini_auth_failover"
+                            if any(t in err_up for t in ("403", "PERMISSION_DENIED", "401", "UNAUTHENTICATED"))
+                            else "gemini_429_failover"
+                        )
                         async for status_ev in _run_failover_rotation(reason):
                             yield status_ev
                     else:

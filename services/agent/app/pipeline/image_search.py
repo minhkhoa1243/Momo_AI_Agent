@@ -17,11 +17,33 @@ from app.providers.llm import LLMProvider, TokenUsage
 from app.schemas.product import Product
 
 GarmentType = Literal[
-    "t-shirt", "polo", "dress_shirt", "tank_top", "hoodie", "jacket", "sweater", "cardigan",
-    "shorts", "trousers", "jeans", "skirt", "dress", "shoes", "bags", "accessories",
+    "t-shirt",
+    "polo",
+    "dress_shirt",
+    "tank_top",
+    "hoodie",
+    "jacket",
+    "sweater",
+    "cardigan",
+    "shorts",
+    "trousers",
+    "jeans",
+    "skirt",
+    "dress",
+    "shoes",
+    "bags",
+    "accessories",
 ]
 Neckline = Literal[
-    "crew_neck", "v_neck", "polo_collar", "shirt_collar", "hooded", "turtleneck", "mock_neck", "none", "unknown",
+    "crew_neck",
+    "v_neck",
+    "polo_collar",
+    "shirt_collar",
+    "hooded",
+    "turtleneck",
+    "mock_neck",
+    "none",
+    "unknown",
 ]
 Sleeve = Literal["sleeveless", "short_sleeve", "three_quarter", "long_sleeve", "not_applicable"]
 Length = Literal["cropped", "regular", "long", "mini", "midi", "maxi", "short", "full_length"]
@@ -35,12 +57,20 @@ _TYPES = {
     "tank_top": ("tops", "áo ba lỗ", r"ao ba lo|ao sat nach|tank tops?"),
     "cardigan": ("outerwear", "áo cardigan", r"cardigans?|ao len cai cuc"),
     "hoodie": ("outerwear", "áo hoodie", r"hoodies?|hooded sweatshirts?|ao ni co mu"),
-    "jacket": ("outerwear", "áo khoác", r"ao khoac|jacket[s]?|bomber[s]?|blazer[s]?|windbreaker[s]?|vest|trenches?|coats?|parka[s]?|mang to"),
+    "jacket": (
+        "outerwear",
+        "áo khoác",
+        r"ao khoac|jacket[s]?|bomber[s]?|blazer[s]?|windbreaker[s]?|vest|trenches?|coats?|parka[s]?|mang to",
+    ),
     "sweater": ("tops", "áo len", r"ao len|sweater[s]?|sweatshirt[s]?|ao ni|pullover[s]?"),
     "t-shirt": ("tops", "áo thun", r"ao thun|ao phong|ao tee|t shirts?|tee[s]?"),
     "shorts": ("bottoms", "quần short", r"quan dui|quan ngan|quan short|shorts?|jorts?"),
     "jeans": ("bottoms", "quần jean", r"jeans?|denim"),
-    "trousers": ("bottoms", "quần dài", r"quan (?:tay|au|dai|ong rong|ong suong|ong dung|kaki)|trousers?|slacks?|pants?"),
+    "trousers": (
+        "bottoms",
+        "quần dài",
+        r"quan (?:tay|au|dai|ong rong|ong suong|ong dung|kaki)|trousers?|slacks?|pants?",
+    ),
     "skirt": ("bottoms", "chân váy", r"chan vay|vay (?:chu a|xep ly)|skirts?"),
     "dress": ("dresses", "váy đầm", r"dam|vay|dress(?:es)?"),
     "shoes": ("shoes", "giày", r"giay|doi giay|sneaker[s]?|shoes?|sandal[s]?|dep|boots?|loafer[s]?"),
@@ -58,9 +88,22 @@ _SHOE_TYPES = {
     "dép": r"slides?|flip flops?",
 }
 _COLORS = {
-    "black": "đen", "white": "trắng", "gray": "xám", "beige": "be", "cream": "kem", "brown": "nâu",
-    "blue": "xanh dương", "navy": "xanh navy", "green": "xanh lá", "olive": "xanh rêu", "red": "đỏ",
-    "pink": "hồng", "yellow": "vàng", "orange": "cam", "purple": "tím", "denim": "xanh denim",
+    "black": "đen",
+    "white": "trắng",
+    "gray": "xám",
+    "beige": "be",
+    "cream": "kem",
+    "brown": "nâu",
+    "blue": "xanh dương",
+    "navy": "xanh navy",
+    "green": "xanh lá",
+    "olive": "xanh rêu",
+    "red": "đỏ",
+    "pink": "hồng",
+    "yellow": "vàng",
+    "orange": "cam",
+    "purple": "tím",
+    "denim": "xanh denim",
 }
 _NECKLINES = {
     "crew_neck": r"co tron|crew neck|round neck",
@@ -102,12 +145,29 @@ _FITS = {
     "straight": r"ong dung|ong suong|straight",
 }
 _DETAILS_VI = {
-    "short_sleeve": "tay ngắn", "long_sleeve": "tay dài", "sleeveless": "sát nách", "three_quarter": "tay lỡ",
-    "crew_neck": "cổ tròn", "v_neck": "cổ tim", "turtleneck": "cổ lọ", "mock_neck": "cổ cao",
-    "cropped": "dáng ngắn", "long": "dáng dài", "mini": "mini", "midi": "midi", "maxi": "maxi",
-    "plain_solid": "trơn", "graphic_print": "in họa tiết", "striped": "kẻ sọc", "plaid": "caro",
-    "textured": "vải gân", "embroidered": "thêu", "wide_leg": "ống rộng", "straight": "ống suông",
-    "slim": "ôm", "oversized": "oversize",
+    "short_sleeve": "tay ngắn",
+    "long_sleeve": "tay dài",
+    "sleeveless": "sát nách",
+    "three_quarter": "tay lỡ",
+    "crew_neck": "cổ tròn",
+    "v_neck": "cổ tim",
+    "turtleneck": "cổ lọ",
+    "mock_neck": "cổ cao",
+    "cropped": "dáng ngắn",
+    "long": "dáng dài",
+    "mini": "mini",
+    "midi": "midi",
+    "maxi": "maxi",
+    "plain_solid": "trơn",
+    "graphic_print": "in họa tiết",
+    "striped": "kẻ sọc",
+    "plaid": "caro",
+    "textured": "vải gân",
+    "embroidered": "thêu",
+    "wide_leg": "ống rộng",
+    "straight": "ống suông",
+    "slim": "ôm",
+    "oversized": "oversize",
 }
 _FORMATS = {"jpeg": "JPEG", "png": "PNG", "webp": "WEBP"}
 _DATA_URL = re.compile(r"data:image/(jpeg|png|webp);base64,")
@@ -239,9 +299,20 @@ class PhotoGarment(BaseModel):
         kind = self.garmentCategory
         title = _fold(product.title)
         attrs = product.attributes
-        details = _fold(" ".join(str(attrs.get(key) or "") for key in (
-            "neckline", "collar", "sleeve", "sleeve_length", "garment_length", "pattern", "fit",
-        )))
+        details = _fold(
+            " ".join(
+                str(attrs.get(key) or "")
+                for key in (
+                    "neckline",
+                    "collar",
+                    "sleeve",
+                    "sleeve_length",
+                    "garment_length",
+                    "pattern",
+                    "fit",
+                )
+            )
+        )
         feature_text = f"{title} {details}"
         if not _has(title, _TYPES[kind][2]):
             return None
@@ -297,8 +368,7 @@ class PhotoGarment(BaseModel):
         title_color = infer_color(product.title)
         attr_color = normalize_color(str(attrs.get("color") or ""))
         color_matches = requested_color is not None and (
-            requested_color == (title_color or attr_color)
-            or _has(title, re.escape(_fold(self.primaryColor or "")))
+            requested_color == (title_color or attr_color) or _has(title, re.escape(_fold(self.primaryColor or "")))
         )
         if requested_color and (title_color or attr_color) and not color_matches:
             return None

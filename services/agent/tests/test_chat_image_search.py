@@ -25,9 +25,7 @@ class VisionLLM(LocalHeuristicProvider):
     async def generate_vision_structured(self, *, images, prompt, response_model, **kwargs):
         assert images[0].startswith(b"\xff\xd8\xff")
         assert "dưới 500k" in json.loads(prompt)["shopper_request"]
-        return response_model(
-            items=[_vision_item()]
-        ), TokenUsage()
+        return response_model(items=[_vision_item()]), TokenUsage()
 
 
 def _service(search, llm=None) -> AgentOrchestrator:
@@ -121,8 +119,13 @@ async def test_chat_photo_searches_readable_devotus_brand_before_alternatives(ha
             return response_model(
                 items=[
                     _vision_item(
-                        "jeans", vietnameseType="quần jean", label="quần jean ống rộng", primaryColor="xanh dương",
-                        visibleBrand="DEVOTUS", brandEvidence="readable_text", garmentLength="full_length",
+                        "jeans",
+                        vietnameseType="quần jean",
+                        label="quần jean ống rộng",
+                        primaryColor="xanh dương",
+                        visibleBrand="DEVOTUS",
+                        brandEvidence="readable_text",
+                        garmentLength="full_length",
                         listedName="RIPPLE JEAN - BLUE",
                     )
                 ]
@@ -141,6 +144,7 @@ async def test_chat_photo_searches_readable_devotus_brand_before_alternatives(ha
     assert [p["id"] for p in events["products"]["items"]] == (["devotus", "jeans"] if has_brand_match else ["other"])
     if not has_brand_match:
         assert calls[-1] is None and "Chưa tìm được món đúng hãng Devotus" in events["token"]["text"]
+
 
 def _vision_item(garment="shoes", **details):
     return {
@@ -219,18 +223,25 @@ async def _events_for(search, item, message="Tìm món này"):
     ],
 )
 async def test_photo_subtype_sleeve_color_and_pattern_are_not_relaxed(garment, term, collar, sleeve, expected_id):
-    search = CatalogStub(_catalog(
-        ("Áo thun trơn đen cổ tròn tay ngắn nam", "tops"),
-        ("Áo polo trơn đen tay ngắn nam", "tops"),
-        ("Áo thun trơn đen tay dài cổ tròn nam", "tops"),
-        ("Áo thun đen cổ tròn tay ngắn in hình nam", "tops"),
-        ("Áo thun trơn trắng cổ tròn tay ngắn nam", "tops"),
-        ("Áo thun trơn đen cổ tim tay ngắn nam", "tops"),
-        ("Áo sơ mi đen tay dài nam", "tops"),
-    ))
+    search = CatalogStub(
+        _catalog(
+            ("Áo thun trơn đen cổ tròn tay ngắn nam", "tops"),
+            ("Áo polo trơn đen tay ngắn nam", "tops"),
+            ("Áo thun trơn đen tay dài cổ tròn nam", "tops"),
+            ("Áo thun đen cổ tròn tay ngắn in hình nam", "tops"),
+            ("Áo thun trơn trắng cổ tròn tay ngắn nam", "tops"),
+            ("Áo thun trơn đen cổ tim tay ngắn nam", "tops"),
+            ("Áo sơ mi đen tay dài nam", "tops"),
+        )
+    )
     item = _vision_item(
-        garment, vietnameseType=term, primaryColor="đen", pattern="plain_solid",
-        collarOrNeckline=collar, sleeveLength=sleeve, gender="nam",
+        garment,
+        vietnameseType=term,
+        primaryColor="đen",
+        pattern="plain_solid",
+        collarOrNeckline=collar,
+        sleeveLength=sleeve,
+        gender="nam",
         queries=["áo cho thú cưng", "a long sleeve shirt", "polo"],
     )
     events = await _events_for(search, item)
@@ -245,16 +256,36 @@ async def test_photo_subtype_sleeve_color_and_pattern_are_not_relaxed(garment, t
 @pytest.mark.parametrize(
     ("garment", "details", "valid", "wrong"),
     [
-        ("trousers", {"fit": "wide_leg", "garmentLength": "full_length"},
-         ("Quần dài ống rộng đen", "bottoms"), ("Quần jean skinny đen", "bottoms")),
-        ("cardigan", {"sleeveLength": "long_sleeve", "pattern": "textured"},
-         ("Áo cardigan đen tay dài", "outerwear"), ("Áo hoodie đen tay dài", "outerwear")),
-        ("skirt", {"garmentLength": "midi", "pattern": "plaid"},
-         ("Chân váy midi caro đen", "bottoms"), ("Chân váy maxi trơn đen", "bottoms")),
-        ("jacket", {"sleeveLength": "long_sleeve", "pattern": "plain_solid"},
-         ("Áo khoác gió đen tay dài", "outerwear"), ("Áo khoác cardigan đen", "outerwear")),
-        ("shorts", {"garmentLength": "short", "fit": "regular", "pattern": "plain_solid", "gender": "nam"},
-         ("Quần short thể thao đen", "bottoms"), ("Quần dài thể thao đen", "bottoms")),
+        (
+            "trousers",
+            {"fit": "wide_leg", "garmentLength": "full_length"},
+            ("Quần dài ống rộng đen", "bottoms"),
+            ("Quần jean skinny đen", "bottoms"),
+        ),
+        (
+            "cardigan",
+            {"sleeveLength": "long_sleeve", "pattern": "textured"},
+            ("Áo cardigan đen tay dài", "outerwear"),
+            ("Áo hoodie đen tay dài", "outerwear"),
+        ),
+        (
+            "skirt",
+            {"garmentLength": "midi", "pattern": "plaid"},
+            ("Chân váy midi caro đen", "bottoms"),
+            ("Chân váy maxi trơn đen", "bottoms"),
+        ),
+        (
+            "jacket",
+            {"sleeveLength": "long_sleeve", "pattern": "plain_solid"},
+            ("Áo khoác gió đen tay dài", "outerwear"),
+            ("Áo khoác cardigan đen", "outerwear"),
+        ),
+        (
+            "shorts",
+            {"garmentLength": "short", "fit": "regular", "pattern": "plain_solid", "gender": "nam"},
+            ("Quần short thể thao đen", "bottoms"),
+            ("Quần dài thể thao đen", "bottoms"),
+        ),
     ],
 )
 async def test_photo_live_fallback_only_counts_valid_matches(garment, details, valid, wrong):
@@ -279,13 +310,18 @@ async def test_photo_medium_fills_and_reranks_from_visual_evidence():
             self.calls.append((intent.raw_query, all_sources))
             return ParallelSearchResult(
                 products=products[:1] if len(self.calls) == 1 else products,
-                failed_sources=[], cache_hit=False,
+                failed_sources=[],
+                cache_hit=False,
             )
 
     search = ExpandingSearch(products)
     item = _vision_item(
-        "t-shirt", vietnameseType="áo thun", collarOrNeckline="crew_neck", sleeveLength="short_sleeve",
-        primaryColor="đen", pattern="plain_solid",
+        "t-shirt",
+        vietnameseType="áo thun",
+        collarOrNeckline="crew_neck",
+        sleeveLength="short_sleeve",
+        primaryColor="đen",
+        pattern="plain_solid",
     )
     events = await _events_for(search, item)
     ids = [p["id"] for p in events["products"]["items"]]
@@ -295,9 +331,13 @@ async def test_photo_medium_fills_and_reranks_from_visual_evidence():
 
 @pytest.mark.asyncio
 async def test_photo_keeps_searching_after_upstream_error_and_labels_text_fallback():
-    search = CatalogStub(_catalog(
-        ("Giày sneaker vải trắng đẹp", "shoes"), ("Giày sneaker tissue vệ sinh giày", "accessories"),
-    ), fail_first=True)
+    search = CatalogStub(
+        _catalog(
+            ("Giày sneaker vải trắng đẹp", "shoes"),
+            ("Giày sneaker tissue vệ sinh giày", "accessories"),
+        ),
+        fail_first=True,
+    )
     events = await _events_for(search, None, "Tìm cho tôi giày sneaker tương tự")
     assert [card["id"] for card in events["products"]["items"]] == ["photo-0"]
     assert events["telemetry"]["fallback_reason"] == "photo_analysis_unavailable"
@@ -330,8 +370,13 @@ async def test_unavailable_vision_does_not_guess_from_generic_shoe_request(messa
 @pytest.mark.asyncio
 async def test_gemini_validates_fenced_photo_json_before_visual_search():
     item = _vision_item(
-        "t-shirt", vietnameseType="áo thun", label="áo thun đen tay ngắn", primaryColor="đen",
-        pattern="plain_solid", collarOrNeckline="crew_neck", sleeveLength="short_sleeve",
+        "t-shirt",
+        vietnameseType="áo thun",
+        label="áo thun đen tay ngắn",
+        primaryColor="đen",
+        pattern="plain_solid",
+        collarOrNeckline="crew_neck",
+        sleeveLength="short_sleeve",
     )
 
     def generate_content(*, contents, config, **kwargs):
@@ -341,9 +386,12 @@ async def test_gemini_validates_fenced_photo_json_before_visual_search():
 
     gemini = GeminiProvider()
     gemini._client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
-    search = CatalogStub(_catalog(
-        ("Áo thun trơn đen tay ngắn", "tops"), ("Áo polo đen tay ngắn", "tops"),
-    ))
+    search = CatalogStub(
+        _catalog(
+            ("Áo thun trơn đen tay ngắn", "tops"),
+            ("Áo polo đen tay ngắn", "tops"),
+        )
+    )
     req = ChatStreamRequest(message="Tìm món này", image_data=_photo())
     events = dict([_event(chunk) async for chunk in _service(search, gemini).stream_chat(req)])
     assert [card["id"] for card in events["products"]["items"]] == ["photo-0"]

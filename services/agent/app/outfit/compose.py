@@ -738,7 +738,9 @@ class ComposeService:
                     relevance = sum(weights[item.product.id] for item in choice)
                     rating = sum((item.product.rating or 0) / 5 for item in items)
                     available.append((scores.total + STYLE_WEIGHT * relevance + 0.02 * rating, combo))
-                step.update(fit=len(available), over_budget=over_budget, pools={slot: len(pool) for slot, pool in pools.items()})
+                step.update(
+                    fit=len(available), over_budget=over_budget, pools={slot: len(pool) for slot, pool in pools.items()}
+                )
                 return available
 
         async with tr.step("search_styling_candidates", blueprint=scope.bp.key) as step:

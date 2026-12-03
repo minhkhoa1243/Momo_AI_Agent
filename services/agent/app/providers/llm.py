@@ -1032,9 +1032,7 @@ class OpenAIProvider(LLMProvider):
         user_content: list[dict[str, Any]] = [
             {
                 "type": "image_url",
-                "image_url": {
-                    "url": f"data:{_vision_image_mime(img)};base64,{base64.b64encode(img).decode('ascii')}"
-                },
+                "image_url": {"url": f"data:{_vision_image_mime(img)};base64,{base64.b64encode(img).decode('ascii')}"},
             }
             for img in images
         ]

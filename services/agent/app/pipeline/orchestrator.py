@@ -274,15 +274,15 @@ class AgentOrchestrator:
                     connector_timeout_cap_seconds=5.0 if tier == 2 else 3.0,
                 )
             except Exception as exc:
-                logger.error("Photo product search failed (tier %d, %s): %s", tier + 1, item.garmentCategory, type(exc).__name__)
+                logger.error(
+                    "Photo product search failed (tier %d, %s): %s", tier + 1, item.garmentCategory, type(exc).__name__
+                )
                 failed_sources.add("photo_product_search")
                 continue
 
             failed_sources.update(result.failed_sources)
             scores = {
-                product.id: score
-                for product in result.products
-                if (score := item.product_match(product)) is not None
+                product.id: score for product in result.products if (score := item.product_match(product)) is not None
             }
             ranked = self._ranking.rank(
                 [product for product in result.products if product.id in scores],
@@ -299,12 +299,18 @@ class AgentOrchestrator:
                     visual_scores[card.id] = score
             logger.info(
                 "Photo search tier %d (%s): %d candidates, %d valid, failed sources=%s",
-                tier + 1, item.garmentCategory, len(result.products), len(ranked), result.failed_sources,
+                tier + 1,
+                item.garmentCategory,
+                len(result.products),
+                len(ranked),
+                result.failed_sources,
             )
 
         ranked = sorted(cards.values(), key=lambda card: visual_scores[card.id], reverse=True)
         if any(any("placehold.co" not in url for url in card.images) for card in ranked):
-            ranked = [card for card in ranked if not card.images or any("placehold.co" not in url for url in card.images)]
+            ranked = [
+                card for card in ranked if not card.images or any("placehold.co" not in url for url in card.images)
+            ]
         return dedupe_ranked_cards(ranked), sorted(failed_sources)
 
     async def _stream_photo_search(
@@ -364,9 +370,12 @@ class AgentOrchestrator:
                 if not brand and (visible_brand := item.visible_brand()):
                     detected = self._intent_parser.parse_deterministic(visible_brand, req.locale)
                     try:
-                        brand = await asyncio.wait_for(
-                            self._intent_parser.resolve_brand(visible_brand, detected), timeout=2
-                        ) or visible_brand
+                        brand = (
+                            await asyncio.wait_for(
+                                self._intent_parser.resolve_brand(visible_brand, detected), timeout=2
+                            )
+                            or visible_brand
+                        )
                     except Exception as exc:
                         logger.info("Photo brand lookup failed (%s)", type(exc).__name__)
                         brand = visible_brand

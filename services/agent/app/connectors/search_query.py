@@ -50,9 +50,7 @@ def strip_marketplace_terms(text: str) -> str:
 def build_live_product_query(intent: ParsedIntent, *, keyword_limit: int = 1) -> str:
     """Translate an intent into a storefront query, keeping its product and brand together."""
     terms = [
-        strip_marketplace_terms(
-            re.sub(r"^(?:local brand|brand|thương hiệu)(?:\s+|$)", "", word.strip(), flags=re.I)
-        )
+        strip_marketplace_terms(re.sub(r"^(?:local brand|brand|thương hiệu)(?:\s+|$)", "", word.strip(), flags=re.I))
         for word in intent.keywords_vi
     ]
     terms = [term for term in terms if term]
