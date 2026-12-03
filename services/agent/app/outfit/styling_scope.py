@@ -32,7 +32,7 @@ from .style_blueprints import (
 
 CORE_SLOTS: tuple[Category, ...] = ("tops", "bottoms", "shoes")
 _UTILITY = (
-    r"ao mua|quan ao mua|rain ?coats?|ponchos?|bao ho|protective gear|dong phuc hoc sinh|school uniform|"
+    r"ao mua|ao khoac (?:di mua|chong mua)|quan ao mua|rain ?coats?|ponchos?|bao ho|protective gear|safety boots?|school uniform|"
     r"dong phuc|ao phan quang|reflective vest"
 )
 _AGE = (
@@ -126,46 +126,47 @@ class StylingScope:
             return classified == "tops" or (classified == "outerwear" and _matches(_scope_text(item.title), _LAYER_TOP))
         return item.category == category and classified == category
 
-    def accepts(self, item: CandidateProduct, category: Category) -> bool:
-        if item.source == "demo" or item.price <= 0 or is_placeholder_product(item):
-            return False
-        if not self._slot_ok(item, category):
-            return False
-        if is_multipack_title(item.title) or is_unrequested_intimate_or_swim(item.title, ""):
-            return False
-        title = _scope_text(item.title)
+    def accepts_audience(self, item: CandidateProduct) -> bool:
         attributes = item.attributes
-        evidence_raw = " ".join(
-            str(attributes.get(k) or "")
-            for k in (
-                "category",
-                "subcategory",
-                "source_category",
-                "tags",
-                "gender",
-                "age_group",
-                "audience",
-            )
-        )
-        evidence = _scope_text(evidence_raw)
-        text = f"{title} {evidence}"
-        # "baby tee" is an adult garment name, not childrenswear.
+        evidence = " ".join(str(attributes.get(key) or "") for key in (
+            "category", "subcategory", "source_category", "tags", "gender", "age_group", "audience",
+        ))
+        text = _scope_text(f"{item.title} {evidence}")
         age_text = re.sub(r"\bbaby tees?\b", "tee", text)
-        if is_unrequested_childrenswear(age_text, "") or _matches(age_text, _AGE):
+        return (
+            not is_unrequested_childrenswear(age_text, "")
+            and not _matches(age_text, _AGE)
+            and self._gender_ok(item, f"{_raw_text(item.title)} {_raw_text(evidence)}", text)
+        )
+
+    def accepts_garment(self, item: CandidateProduct, category: Category) -> bool:
+        if (
+            item.source == "demo" or item.price <= 0 or is_placeholder_product(item)
+            or item.attributes.get("studio_ready") is False or not self._slot_ok(item, category)
+            or is_multipack_title(item.title) or is_unrequested_intimate_or_swim(item.title, "")
+        ):
             return False
-        if not self._gender_ok(item, f"{_raw_text(item.title)} {_raw_text(evidence_raw)}", text):
+        # Preserve the distinction between đẹp (pretty) and dép (slippers).
+        title = _scope_text(re.sub(r"\bđẹp\b", " ", item.title, flags=re.IGNORECASE))
+        evidence = _scope_text(" ".join(str(item.attributes.get(key) or "") for key in (
+            "category", "subcategory", "source_category", "tags",
+        )))
+        text = f"{title} {evidence}"
+        if _matches(text, _UTILITY):
             return False
-        if not self.utility and _matches(text, _UTILITY):
+        if category == "shoes" and _matches(title, r"giay (?:da bong|bong da|golf)|football boots?|soccer cleats?"):
             return False
         if category == "outerwear":
-            return _matches(title, _OPTIONAL.get(self.theme, "")) or (self.utility and _matches(title, _UTILITY))
+            return _matches(title, _OPTIONAL.get(self.theme, ""))
         if category not in CORE_SLOTS:
             return False
         rule = self.bp.slots[category]
         if rule.exclude and _matches(text, rule.exclude) and not (rule.unless and _matches(title, rule.unless)):
             return False
-        # Occasion themes keep a positive garment cue (e.g. sport needs athletic wear). Styles do not.
         return not rule.require or _matches(title, rule.require)
+
+    def accepts(self, item: CandidateProduct, category: Category) -> bool:
+        return self.accepts_audience(item) and self.accepts_garment(item, category)
 
     def _gender_ok(self, item: CandidateProduct, raw: str, folded: str) -> bool:
         """Blocklist, not allowlist: keep explicit and neutral/unisex items, reject the opposite gender."""
@@ -173,11 +174,9 @@ class StylingScope:
             return True
         female, male, unisex = _gender_markers(raw, folded)
         meta = (item.gender or "").lower()
-        if unisex or meta == "unisex":
-            return True
         if self.gender == "male":
-            return not female and meta != "female"
-        return not male and meta != "male"
+            return meta != "female" and (unisex or not female)
+        return meta != "male" and (unisex or not male)
 
     def style_score(self, item: CandidateProduct, category: Category) -> float:
         """Soft rank: style cues in the title, then explicit gender over unisex. Never used to reject."""
@@ -199,7 +198,9 @@ def resolve_scope(req: ComposeRequest) -> StylingScope:
     prompt_occasion = match_occasion(prompt)
     leftover = free_text(_strip_occasions(prompt))
     dynamic = None
-    if style:
+    if req.constraints.occasion == "sport":
+        blueprint = PRESETS["sport"]
+    elif style:
         blueprint = PRESETS[style]
     elif leftover:
         # Free text outside the curated map: heuristic now, the LLM planner may refine it in compose.
@@ -215,7 +216,8 @@ def resolve_scope(req: ComposeRequest) -> StylingScope:
     gender = req.gender or prompt_gender or (req.user_preferences.gender if req.user_preferences else None)
     _, prompt_budget = price_bounds(prompt)
     clear_budget = _matches(text, r"no budget|bo ngan sach|khong gioi han")
-    budget = None if clear_budget else prompt_budget if prompt_budget is not None else req.constraints.budget
+    amounts = [value for value in (prompt_budget, req.constraints.budget) if value is not None]
+    budget = None if clear_budget else min(amounts, default=None)
     if budget is None and req.user_preferences and not clear_budget:
         budget = req.user_preferences.default_budget
     occasion: Occasion = _THEME_OCCASION.get(theme, theme)  # type: ignore[assignment]

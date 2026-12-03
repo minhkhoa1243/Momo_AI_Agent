@@ -66,10 +66,11 @@ class StyleBlueprint:
         out = [strict, medium, [with_gender(broad, gender)]]
         seen: set[str] = set()
         deduped = []
-        for tier in out:
+        for tier in out[:2]:
             tier = [q for q in tier if not (q in seen or seen.add(q))]
             deduped.append(tier)
-        return deduped
+        # Tier 3 uses live sources, even when its wording matched a catalog query.
+        return [*deduped, out[2]]
 
     def boost_pattern(self, category: Category) -> str:
         rule = self.slots[category]

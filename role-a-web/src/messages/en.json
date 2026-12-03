@@ -484,6 +484,7 @@
     "overBudget": "over budget",
     "relaxed": "constraints relaxed to find results",
     "noCombo": "No matching outfit yet — try a higher budget or another occasion.",
+    "noScopedBudget": "No complete three-piece outfit fits your {budget} budget yet.",
     "noScopedOutfit": "No complete outfit matches the selected audience and style right now.",
     "allLocked": "You're keeping every item — unlock at least one.",
     "promptHelp": "I understand occasion and budget, e.g. \"work, under 1 million\", \"date 800k\", \"no budget\".",

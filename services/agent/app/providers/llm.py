@@ -37,6 +37,10 @@ class TokenUsage:
         return max(1, round(cost_usd * usd_to_vnd))
 
 
+def _vision_image_mime(image: bytes) -> str:
+    return "image/jpeg" if image.startswith(b"\xff\xd8\xff") else "image/png"
+
+
 def _extract_json_block(text: str) -> str:
     """Strip markdown fences or surrounding prose to isolate a JSON object/array."""
     cleaned = text.strip()
@@ -574,7 +578,7 @@ class GeminiProvider(LLMProvider):
             parts: list[Any] = [
                 types.Part.from_bytes(
                     data=img,
-                    mime_type="image/jpeg" if img[:3] == b"\xff\xd8\xff" else "image/png",
+                    mime_type=_vision_image_mime(img),
                 )
                 for img in images
             ]
@@ -1028,7 +1032,9 @@ class OpenAIProvider(LLMProvider):
         user_content: list[dict[str, Any]] = [
             {
                 "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{base64.b64encode(img).decode('ascii')}"},
+                "image_url": {
+                    "url": f"data:{_vision_image_mime(img)};base64,{base64.b64encode(img).decode('ascii')}"
+                },
             }
             for img in images
         ]

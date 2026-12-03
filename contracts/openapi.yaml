@@ -525,7 +525,7 @@ components:
         conversation_id: { type: string, nullable: true }
         user_id: { type: string, nullable: true }
         message: { type: string }
-        image_data: { type: string, maxLength: 1200000, description: Optional JPEG data URL for visual product search }
+        image_data: { type: string, maxLength: 1200000, description: Optional JPEG, PNG or WebP data URL for visual product search }
         history:
           type: array
           items: { $ref: "#/components/schemas/ChatMessage" }

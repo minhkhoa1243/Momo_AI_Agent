@@ -98,6 +98,23 @@ describe("Style Studio — ghép dữ liệu thật vào UI của apps/web", () 
     expect(scopedStudioSuggestions([combo], "streetwear")[0].stylingLabel).toBeUndefined();
   });
 
+  it("places a suggested jacket in the top row with the matching shopping list", () => {
+    const combo: Combo = {
+      id: "da-lat", total_price: 890000, outfit_total: 890000, within_budget: true, reason: "Layered",
+      score: { color: 1, formality: 1, occasion: 1, total: 1 },
+      items: [
+        { slot: "outerwear", locked: false, product: { id: "wool", source: "tiki", title: "Áo khoác len nam", category: "outerwear", price: 340000, images: ["https://placehold.co/a.jpg", "https://shop.example/wool.jpg"] } },
+        { slot: "bottoms", locked: false, product: { id: "pants", source: "tiki", title: "Quần nhung tăm", category: "bottoms", price: 250000, images: ["https://shop.example/pants.jpg"] } },
+        { slot: "shoes", locked: false, product: { id: "boots", source: "tiki", title: "Giày boot cổ thấp", category: "shoes", price: 300000, images: ["https://shop.example/boots.jpg"] } },
+      ],
+    };
+    const [option] = scopedStudioSuggestions([combo], "casual", "Đi Đà Lạt");
+    expect(option.slots.map((slot) => slot.slotId)).toEqual(["top", "bottom", "shoes"]);
+    expect(option.slots[0].item.image).toBe("https://shop.example/wool.jpg");
+    expect(option.slots[0].item.productMeta?.extra?.subkind).toBe("outerwear");
+    expect(outfitTotal(option.slots)).toBe(890000);
+  });
+
   it("keeps distinct outfits, filters unusable images and preserves locked pieces", () => {
     const base = buildDemoSlots(0);
     const combo = (id: string, shoe: string, img: string): Combo => ({

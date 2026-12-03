@@ -250,12 +250,15 @@ export function studioSuggestions(
 export function scopedStudioSuggestions(combos: Combo[], theme: StylingTheme, label?: string | null): StudioSuggestion[] {
   const results: StudioSuggestion[] = [];
   for (const combo of combos) {
-    const slots = combo.items.flatMap(({ slot, product }) =>
-      product && Number.isSafeInteger(product.price) && product.price > 0 &&
-        isStudioGarment(product.title, product.category) && product.category === slot &&
-        isUsableProductImage(product.images[0])
-        ? [{ ...toSlot(candidateToUi(product)), preserveProductOnCutoutFailure: true }] : [],
-    );
+    const slots = combo.items.flatMap(({ slot, product }) => {
+      const image = product?.images.find(isUsableProductImage);
+      if (!product || !image || !Number.isSafeInteger(product.price) || product.price <= 0 ||
+          !isStudioGarment(product.title, product.category) || product.category !== slot) {
+        return [];
+      }
+      const item = candidateToUi({ ...product, images: [image, ...product.images.filter((url) => url !== image)] });
+      return [primaryGarmentSlot(item)];
+    });
     const ids = new Set(slots.map(({ slotId }) => slotId));
     if (ids.size !== combo.items.length || !["top", "bottom", "shoes"].every((id) => ids.has(id))) continue;
     if (combo.outfit_total !== undefined && outfitTotal(slots) !== combo.outfit_total) continue;
@@ -338,6 +341,10 @@ export function chatSeedSlot(product: ProductCard): OutfitSlot {
       item = productToUi(title);
     }
   }
+  return primaryGarmentSlot(item);
+}
+
+function primaryGarmentSlot(item: OutfitItemData): OutfitSlot {
   const slot = toSlot(item);
   const placement = slot.slotId === "outerwear" ? { ...toSlot(item, "top"), label: slot.label } : slot;
   return { ...placement, preserveProductOnCutoutFailure: true };

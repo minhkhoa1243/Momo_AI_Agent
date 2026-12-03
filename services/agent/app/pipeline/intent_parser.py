@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.connectors.normalizers import has_shorts_phrase, infer_color, normalize_color, remove_dress_homographs
+from app.connectors.search_query import strip_marketplace_terms
 from app.connectors.shopify_haravan import DEFAULT_VN_LOCAL_BRANDS
 from app.providers.database import normalize_vi
 from app.providers.llm import LLMProvider, TokenUsage
@@ -220,14 +221,14 @@ _NEGATED_COLOR_RE = re.compile(
 
 SOURCE_KEYWORDS: dict[ProductSource, tuple[str, ...]] = {
     ProductSource.SHOPEE: ("shopee",),
-    ProductSource.LAZADA: ("lazada",),
+    ProductSource.LAZADA: ("lazada", "lzd"),
     ProductSource.TIKI: ("tiki",),
-    ProductSource.TIKTOK_SHOP: ("tiktok shop", "tiktok"),
-    ProductSource.LOCAL_BRAND: ("local brand",),
+    ProductSource.TIKTOK_SHOP: ("tiktok shop", "tiktokshop", "tik tok shop", "tik tok", "tiktok", "tts"),
+    ProductSource.LOCAL_BRAND: ("local brand", "local brands", "localbrand", "localbrands"),
 }
 _SOURCE_BY_NAME = {name: source for source, names in SOURCE_KEYWORDS.items() for name in names}
 _SOURCE_NAME = "|".join(re.escape(name) for name in sorted(_SOURCE_BY_NAME, key=len, reverse=True))
-_EXCLUDE_SOURCE_PREFIX = r"khong (?:lay|tim)(?: (?:tren|o))?|tru|without|exclude|no"
+_EXCLUDE_SOURCE_PREFIX = r"khong(?: (?:lay|tim|mua))?(?: (?:tren|o))?|tru|bo qua|without|exclude|no"
 _INCLUDE_SOURCE_PREFIX = r"chi(?: tim)?(?: (?:tren|o))?|tren|o|on|from|only"
 _SOURCE_SEPARATOR = r",(?:\s*(?:va|hoac|and|or)\b)?|/|\b(?:va|hoac|and|or)\b"
 _SOURCE_CLAUSE = re.compile(
@@ -353,33 +354,11 @@ def _brand_candidate(message: str) -> tuple[str | None, bool]:
 
 
 _NON_BRAND_TERMS = {
-    "nam",
-    "nu",
-    "men",
-    "women",
-    "male",
-    "female",
-    "unisex",
-    "tre em",
-    "do",
-    "quan ao",
-    "thoi trang",
-    "fashion",
-    "clothes",
-    "hang moi",
-    "shopee",
-    "tiki",
-    "lazada",
-    "tiktok",
-    "tiktok shop",
-    "local brand",
-    "tim kiem",
-    "search",
-    "review",
-    "reviews",
-    "price",
-    "gia",
-    "xin chao",
+    "nam", "nu", "men", "women", "male", "female", "unisex", "tre em",
+    "do", "quan ao", "thoi trang", "fashion", "clothes", "hang moi",
+    "shopee", "tiki", "lazada", "lzd", "tiktok", "tiktok shop", "tiktokshop", "tik tok", "tik tok shop", "tts",
+    "local brand", "local brands", "localbrand", "localbrands",
+    "tim kiem", "search", "review", "reviews", "price", "gia", "xin chao",
 }
 
 _ITEM_BRAND = re.compile(
@@ -395,7 +374,9 @@ def _brand_from_item_query(message: str) -> str | None:
     if not item:
         return None
     tail = re.split(
-        r"(?:^|\s+)(?:dưới|duoi|trên|tren|under|over|tối đa|từ|from|tại|ở|on|nam|nữ|men|women|budget)\b|\s*[<>≤≥]|"
+        r"(?:^|\s+)(?:dưới|duoi|trên|tren|under|over|tối đa|từ|from|tại|ở|on|nam|nữ|men|women|budget|"
+        r"shopee|lazada|lzd|tiki|tik\s*tok\s*shop|tiktokshop|tiktok|tik\s*tok|local\s*brands?|localbrand|localbrands|"
+        r"không\s+lấy|khong\s+lay|trừ|tru)\b|\s*[<>≤≥]|"
         r"\s+(?=\d[\d.,]*(?:k|tr|m|₫|đ)\b|\d{3,}\b)",
         message[item.end() :].strip(),
         maxsplit=1,
@@ -443,9 +424,19 @@ def _normalize_slang_and_typos(norm_clean: str) -> str:
 def _extract_sources(text: str) -> tuple[list[ProductSource], list[ProductSource]]:
     included: list[ProductSource] = []
     excluded: list[ProductSource] = []
+    spans: list[tuple[int, int]] = []
     for clause in _SOURCE_CLAUSE.finditer(text):
-        target = excluded if re.fullmatch(_EXCLUDE_SOURCE_PREFIX, clause["prefix"]) else included
+        spans.append(clause.span())
+        target = excluded if re.fullmatch(_EXCLUDE_SOURCE_PREFIX, clause["prefix"].strip()) else included
         target.extend(_SOURCE_BY_NAME[name] for name in _SOURCE_TOKEN.findall(clause["names"]))
+    remainder = text
+    for start, end in reversed(spans):
+        remainder = remainder[:start] + " " + remainder[end:]
+    excluded_set = set(excluded)
+    for name in _SOURCE_TOKEN.findall(remainder):
+        src = _SOURCE_BY_NAME[name]
+        if src not in excluded_set:
+            included.append(src)
     return list(dict.fromkeys(included)), list(dict.fromkeys(excluded))
 
 
@@ -602,6 +593,9 @@ class IntentParser:
                 intent.exclude_sources = rule_intent.exclude_sources
             if has_source_instruction or (not intent.include_sources and rule_intent.include_sources):
                 intent.include_sources = rule_intent.include_sources
+            if has_source_instruction:
+                intent.keywords_vi = [cleaned for kw in intent.keywords_vi if (cleaned := strip_marketplace_terms(kw))]
+                intent.keywords_en = [cleaned for kw in intent.keywords_en if (cleaned := strip_marketplace_terms(kw))]
             if has_shorts_phrase(message):
                 intent.keywords_vi = list(dict.fromkeys([*rule_intent.keywords_vi, *intent.keywords_vi]))
                 intent.material = rule_intent.material
@@ -919,9 +913,17 @@ class IntentParser:
             "over",
             "shopee",
             "lazada",
+            "lzd",
             "tiktok",
+            "tiktokshop",
+            "tik",
+            "tok",
+            "tts",
             "tiki",
             "shop",
+            "localbrand",
+            "localbrands",
+            "tru",
             "below",
             "million",
             "trieu",
@@ -1076,7 +1078,7 @@ class IntentParser:
             "hey",
             "thanks",
         }
-        keyword_text = without_vnd_amounts(garment_text)
+        keyword_text = strip_marketplace_terms(without_vnd_amounts(garment_text))
         raw_tokens = [t for t in re.split(r"[\s,./!?&+()-]+", re.sub(r"['’]s\b", "", keyword_text.strip())) if t]
         keywords_vi: list[str] = list(base.get("keywords_vi", [])) if is_refinement else []
         if not is_refinement:

@@ -108,7 +108,7 @@ def build_gemini_client(api_key: str, *, vertexai: bool | None = None) -> Any:
     use_vertex = is_vertex_express_key(key) if vertexai is None else bool(vertexai)
     if use_vertex:
         return genai.Client(vertexai=True, api_key=key)
-    return genai.Client(api_key=key)
+    return genai.Client(vertexai=False, api_key=key)
 
 
 class ApiKeyPool:

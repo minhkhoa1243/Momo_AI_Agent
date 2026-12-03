@@ -547,3 +547,104 @@ def test_google_keys_prioritized_first_and_vertex_300_credits_wired_to_premium_o
     chain = build_render_chain(o_cfg)
     assert isinstance(chain[0], NanoBananaRender)
     assert chain[0].available() is True
+
+
+def test_previous_products_followup_ignores_casual_sao_while_keeping_star_rating_queries():
+    from app.pipeline.agent_runtime import is_previous_products_followup
+
+    empty_preview = ParsedIntent(raw_query="")
+    # Casual Vietnamese "sao" questions must NOT be misclassified as star-rating lookups
+    for casual in (
+        "này chưa được bụi lắm á, bạn thấy sao",
+        "mấy mẫu này sao chưa ngầu lắm",
+        "bạn thấy sao?",
+    ):
+        assert is_previous_products_followup(casual, empty_preview, has_previous_products=True) is False
+
+    # Existing review/rating/comparison rules remain 100% intact
+    for eval_q in (
+        "đánh giá sao?",
+        "mấy sao vậy?",
+        "bao nhiêu sao?",
+        "số sao mấy mẫu này",
+        "mẫu nào 5 sao?",
+        "reviews?",
+        "so sánh giá",
+        "cái nào tốt",
+    ):
+        assert is_previous_products_followup(eval_q, empty_preview, has_previous_products=True) is True
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_fails_over_to_backup_cloud_llm_on_gemini_403(tmp_path):
+    repo = LocalSQLiteCatalogRepo(tmp_path / "auth_failover.db")
+    obs = ObservabilityService(Settings(_env_file=None), repo)
+    gov = ApiBudgetGovernor(rate_limit_cooldown_seconds=90)
+    search = ParallelSearchEngine(
+        connectors=[IndexedCatalogConnector(repo=repo, llm=LocalHeuristicProvider())],
+        cache=InMemoryTTLCache(),
+        api_budget=gov,
+    )
+
+    class _HealthyOpenRouterProvider(LLMProvider):
+        name = "openrouter"
+
+        async def generate_structured(self, prompt, response_model, system_instruction="", temperature=0.1):
+            return (
+                AgentDecision(
+                    action="finish",
+                    reply="Đúng là mấy mẫu bomber vừa rồi hơi gọn gàng, để mình tìm thêm mẫu bomber wash bụi kiểu Mỹ cho bạn nhé!",
+                    selected_product_ids=[],
+                    detected_locale="vi",
+                ),
+                TokenUsage(model="openrouter/free"),
+            )
+
+        async def generate_text(self, prompt, system_instruction="", temperature=0.3):
+            return None, TokenUsage(model="openrouter/free")
+
+        async def embed_text(self, text: str) -> list[float] | None:
+            return None
+
+    fake_gemini = GeminiProvider.__new__(GeminiProvider)
+    fake_gemini._key_pool = ApiKeyPool("gemini", ["AQ.RestrictedKey"])
+    fake_gemini._clients_by_key = {}
+    fake_gemini._override_client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=lambda **kw: (_ for _ in ()).throw(
+                RuntimeError("403 PERMISSION_DENIED: Agent Platform API has not been used in project")
+            )
+        )
+    )
+    fake_gemini._model = "gemini-3.5-flash-lite"
+    fake_gemini._fallback_models = []
+    fake_gemini.last_error = None
+
+    router = MultiProviderLLMRouter([fake_gemini, _HealthyOpenRouterProvider()])
+    runtime = MomoAgentRuntime(
+        llm=router,
+        repo=repo,
+        ranking_engine=RankingEngine(),
+        observability=obs,
+        gemini_provider=fake_gemini,
+        search_engine=search,
+        api_budget=gov,
+    )
+
+    chunks = [
+        c
+        async for c in runtime.run_stream(
+            ChatStreamRequest(message="này chưa được bụi lắm á, bạn thấy sao", locale="vi"),
+            "tr-403-failover",
+        )
+    ]
+    events = _parse_sse(chunks)
+    telemetry = next(d for ev, d in events if ev == "telemetry")
+    assert telemetry["pipeline_mode"] == "structured_agent_failover"
+    assert telemetry["llm_provider"] == "openrouter"
+    assert telemetry["fallback_reason"] == "gemini_auth_failover:openrouter"
+    reply = "".join(d["text"] for ev, d in events if ev == "token")
+    assert "bụi" in reply
+
+
+

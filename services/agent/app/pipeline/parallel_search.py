@@ -59,6 +59,7 @@ class ParallelSearchEngine:
         cache_ttl_seconds: int = 300,
         fallback_connectors: list[BaseConnector] | None = None,
         api_budget: ApiBudgetGovernor | None = None,
+        affiliate_rewriter: Callable[[Product], Product] | None = None,
     ):
         self._connectors = connectors
         self._fallback_connectors = list(fallback_connectors or [])
@@ -66,6 +67,12 @@ class ParallelSearchEngine:
         self._timeout = timeout_seconds
         self._cache_ttl = cache_ttl_seconds
         self._api_budget = api_budget
+        self._affiliate_rewriter = affiliate_rewriter
+
+    def _apply_affiliate(self, products: list[Product]) -> list[Product]:
+        if self._affiliate_rewriter is None:
+            return products
+        return [self._affiliate_rewriter(p) for p in products]
 
     @staticmethod
     def _cache_key(
@@ -213,8 +220,9 @@ class ParallelSearchEngine:
         if use_cache:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
+                cached_prods = self._apply_affiliate([Product.model_validate(p) for p in cached.get("products", [])])
                 return ParallelSearchResult(
-                    products=[Product.model_validate(p) for p in cached.get("products", [])],
+                    products=cached_prods,
                     failed_sources=cached.get("failed_sources", []),
                     cache_hit=True,
                     connector_stats=cached.get("connector_stats", []),
@@ -259,11 +267,26 @@ class ParallelSearchEngine:
                 active = [
                     c for c in active if not (c.name == "shopee_tiktok_search" and self._uses_only_gemini_grounding(c))
                 ]
-            elif only_shopee_tiktok:
-                promoted = [c for c in extra if c.name == "shopee_tiktok_search"]
+
+        # When the user explicitly targets specific platform(s), promote matching live connectors from
+        # `extra` into `active` so the first search wave hits dedicated platform APIs immediately.
+        if intent.include_sources and not intent.require_studio_ready:
+            requested_vals = {s.value for s in intent.include_sources}
+            promote_names: set[str] = set()
+            if requested_vals & {"shopee", "tiktok_shop"}:
+                promote_names.add("shopee_tiktok_search")
+            if "tiki" in requested_vals:
+                promote_names.add("tiki_live")
+            if "local_brand" in requested_vals:
+                promote_names.add("shopify_storefront")
+            if promote_names:
+                promoted = [c for c in extra if c.name in promote_names]
                 if promoted:
                     active.extend(promoted)
-                    extra = [c for c in extra if c.name not in {"shopee_tiktok_search", "gemini_web_search"}]
+                    drop_extra = set(promote_names)
+                    if requested_vals <= {"shopee", "tiktok_shop"}:
+                        drop_extra.add("gemini_web_search")
+                    extra = [c for c in extra if c.name not in drop_extra]
 
         if all_sources:
             active.extend(extra)
@@ -322,7 +345,7 @@ class ParallelSearchEngine:
                         # The live listing supersedes the indexed copy, including its price.
                         deduped[p.id] = p
 
-        products = list(deduped.values())
+        products = self._apply_affiliate(list(deduped.values()))
         if use_cache and products:
             await self._cache.set_json(
                 cache_key,

@@ -82,7 +82,8 @@ export class HttpAgentClient implements AgentClient {
     };
     // Render free: agent đang khởi động/ngủ dậy → proxy của Render trả 502/503/504 ngay, request CHƯA tới uvicorn
     // → gửi lại POST là an toàn. Thử lại có giãn cách tới khi hết AGENT_TIMEOUT_MS.
-    const overall = AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]);
+    const timeoutMs = req.imageData ? Math.max(this.timeoutMs, 60_000) : this.timeoutMs;
+    const overall = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let res: Response;
     for (let attempt = 0; ; attempt++) {
       try {

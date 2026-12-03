@@ -179,6 +179,13 @@ class Settings(BaseSettings):
     lazada_app_key: str = ""
     lazada_app_secret: str = ""
     accesstrade_api_token: str = ""
+    accesstrade_pub_id: str = ""
+    accesstrade_tiktok_campaign_id: str = ""
+    accesstrade_tiki_campaign_id: str = ""
+    accesstrade_shopee_campaign_id: str = ""
+    accesstrade_lazada_campaign_id: str = ""
+    # Comma-separated domain=campaign_id pairs for any brand/store v6 deep link (e.g. bitis.com.vn=5320689651876146371,adidas.com.vn=5493145244551778830)
+    accesstrade_domain_campaigns: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:

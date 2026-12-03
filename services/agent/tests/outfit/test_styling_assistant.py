@@ -103,9 +103,9 @@ async def test_styling_outfit_obeys_every_slot_and_total(products, audience, occ
     assert {call.category for call in search.calls} == set(CORE_SLOTS)
     assert all(call.keyword.endswith(f" {suffix}") for call in search.calls)
     if budget:
-        assert all(call.price_max == budget - 1 for call in search.calls)
+        assert all(call.price_max == budget - 2 for call in search.calls)
     for combo in result.combos:
-        assert {item.slot for item in combo.items} == set(CORE_SLOTS)
+        assert {"tops" if item.slot == "outerwear" else item.slot for item in combo.items} == set(CORE_SLOTS)
         assert all(scope.accepts(item.product, item.slot) for item in combo.items)
         assert not {item.product.id for item in combo.items} & {
             "raincoat",
@@ -141,15 +141,13 @@ async def test_alternate_queries_find_affordable_outfit_without_relaxing_scope()
 
 
 @pytest.mark.asyncio
-async def test_low_budget_chooses_cheapest_complete_outfit_in_the_same_scope():
+async def test_impossible_budget_never_returns_or_retrieves_an_over_budget_outfit():
     search, engine = service(SPORT)
     result = await engine.run(request(gender="male", constraints={"occasion": "sport"}, style_query="budget 10k"))
-    [combo] = result.combos
     assert result.assistant_budget == 10_000
-    assert not combo.within_budget
-    assert combo.outfit_total == 980_000
-    assert {item.product.id for item in combo.items} == {"top", "bottom", "training"}
-    assert any(call.price_max is None for call in search.calls)
+    assert result.combos == []
+    assert set(result.unavailable_slot_ids) == set(CORE_SLOTS)
+    assert all(call.price_max is not None and call.price_max <= 10_000 for call in search.calls)
 
 
 @pytest.mark.asyncio
@@ -161,13 +159,15 @@ async def test_locked_products_contribute_to_total_and_incompatible_locks_are_re
     req.items[2].locked = True
     req.items[2].product = next(entry for entry in SPORT if entry.id == "sandal")
     result = await engine.run(req)
-    [combo] = result.combos
-    assert combo.total_price == 700_000
-    assert combo.outfit_total == 1_350_000
-    assert not combo.within_budget
+    assert result.combos == []
+    assert all(call.category != "tops" and call.price_max <= 350_000 for call in search.calls)
+    assert "shoes" in result.unavailable_slot_ids
+
+    req.constraints.budget = 1_350_000
+    [combo] = (await engine.run(req)).combos
+    assert combo.total_price == 700_000 and combo.outfit_total == 1_350_000 and combo.within_budget
     assert next(item for item in combo.items if item.slot == "tops").locked
     assert next(item for item in combo.items if item.slot == "shoes").product.id == "training"
-    assert all(call.category != "tops" for call in search.calls)
 
 
 @pytest.mark.asyncio
@@ -245,7 +245,7 @@ def market_service(products=MARKET, llm=None):
 
 
 def titles(combo):
-    return {item.slot: fold(item.product.title) for item in combo.items}
+    return {"tops" if item.slot == "outerwear" else item.slot: fold(item.product.title) for item in combo.items}
 
 
 KIDS_OR_UTILITY = {"raincoat-u", "kid-tee", "kid-jean", "kid-sandal"}
@@ -262,7 +262,7 @@ async def test_men_streetwear_without_occasion_uses_garment_queries_and_unisex_l
     # The aesthetic word is never sent as a marketplace keyword.
     assert all("streetwear" not in (call.keyword or "") for call in search.calls)
     for combo in result.combos:
-        assert {item.slot for item in combo.items} == set(CORE_SLOTS)
+        assert {"tops" if item.slot == "outerwear" else item.slot for item in combo.items} == set(CORE_SLOTS)
         ids = {item.product.id for item in combo.items}
         assert not ids & (WOMENS | KIDS_OR_UTILITY)
     best = titles(result.combos[0])
@@ -291,7 +291,7 @@ async def test_women_styles_never_include_mens_or_kids_items(prompt, label):
     assert result.combos and not result.unavailable_slot_ids
     assert all(call.keyword.endswith(" nữ") for call in search.calls if "local brand" not in call.keyword)
     for combo in result.combos:
-        assert {item.slot for item in combo.items} == set(CORE_SLOTS)
+        assert {"tops" if item.slot == "outerwear" else item.slot for item in combo.items} == set(CORE_SLOTS)
         assert not {item.product.id for item in combo.items} & (MENS | KIDS_OR_UTILITY)
 
 
@@ -410,3 +410,53 @@ def test_hoodie_filed_as_outerwear_can_fill_the_top_slot():
     scope = StylingScope("streetwear", "casual", "male", None, False)
     assert scope.accepts(product("h", "outerwear", "Áo hoodie nỉ bông unisex nam nữ", 239_000), "tops")
     assert not scope.accepts(product("p", "outerwear", "Áo khoác phao nữ dáng dài", 459_000), "tops")
+
+def test_styling_rejects_explicit_opposite_gender_despite_neutral_metadata():
+    scope = StylingScope("casual", "casual", "male", None, False)
+    assert not scope.accepts(product("w", "tops", "Áo thun nữ", 100_000, gender="unisex"), "tops")
+
+
+@pytest.mark.asyncio
+async def test_styling_uses_catalog_for_narrow_queries_and_live_for_missing_slot():
+    from app.outfit.adapters.product_search import BPipelineProductSearch
+    from app.pipeline.parallel_search import ParallelSearchResult
+    from app.pipeline.ranking import RankingEngine
+    from app.schemas.product import Product
+
+    def stored(row):
+        return Product(
+            id=row.id, source=row.source, external_id=row.id, title=row.title, category=row.category,
+            price=row.price, images=row.images, attributes=row.attributes, shop_name="test",
+            url=f"https://shop.example/products/{row.id}",
+        )
+
+    class Catalog:
+        async def search_products(self, *, query_terms, category, **kwargs):
+            assert all("streetwear" not in query and not query.endswith(" nam") for query in query_terms)
+            assert "gender" not in kwargs
+            ids = {"boxy", "tui-hop", "kid-sandal"}
+            return [stored(row) for row in MARKET if row.id in ids and row.category == category]
+
+        async def query_structured(self, **kwargs):
+            return []
+
+    class Connectors:
+        def __init__(self):
+            self.calls = []
+
+        async def search(self, intent, *, all_sources, **kwargs):
+            assert all_sources and intent.category == "shoes" and intent.gender is None
+            self.calls.append(intent)
+            rows = [stored(row) for row in MARKET if row.id in {"dunk", "kid-sandal"}]
+            return ParallelSearchResult(products=rows, failed_sources=[], cache_hit=False)
+
+    connectors = Connectors()
+    engine = ComposeService(
+        BPipelineProductSearch(connectors, RankingEngine(), repo=Catalog()),
+        None, MemoryJobStore(), SimpleNamespace(debug_trace=True),
+    )
+    result = await engine.run(request(gender="male", style_query="streetwear"))
+    assert len(connectors.calls) == 1
+    assert {item.product.id for item in result.combos[0].items} == {"boxy", "tui-hop", "dunk"}
+    steps = [step.detail for step in result.trace if step.name == "search_styling_slot" and step.detail["slot"] == "shoes"]
+    assert steps[-1]["tier"] == 3 and steps[-1]["fetched"] == 2 and steps[-1]["after_gender"] == 1

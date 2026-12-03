@@ -82,7 +82,8 @@ _PREV_PRODUCTS_FOLLOWUP_RE = re.compile(
     r"\b(?:"
     r"reviews?|ratings?|stars?|feedback|comments?|pros|cons|quality|legit|worth\s+it|"
     r"compare|comparison|which\s+(?:one|is\s+best|is\s+better|should\s+i)|best\s+one|cheapest\s+one|"
-    r"danh\s+gia|binh\s+luan|sao|chat\s+luong|co\s+tot\s+khong|co\s+nen\s+mua|so\s+sanh|"
+    r"danh\s+gia|binh\s+luan|(?:may|bao\s+nhieu|so|diem)\s+sao|\d+(?:[.,]\d+)?\s*sao|"
+    r"chat\s+luong|co\s+tot\s+khong|co\s+nen\s+mua|so\s+sanh|"
     r"cai\s+nao\s+(?:tot|on|re|dep|dang\s+mua)|mon\s+nao\s+(?:tot|on|re|dep)"
     r")\b",
     re.IGNORECASE,
@@ -2253,10 +2254,22 @@ class MomoAgentRuntime:
                     async for status_ev in self._run_gemini_native_loop(env, t0=t0):
                         yield status_ev
                 except Exception as exc:
+                    err_up = str(exc).upper()
                     is_rotatable_fail = (
                         ApiBudgetGovernor.is_rate_limit_error(exc)
                         or isinstance(exc, TimeoutError)
-                        or ("TIMEOUT" in str(exc).upper() or "UNAVAILABLE" in str(exc).upper() or "503" in str(exc))
+                        or any(
+                            tok in err_up
+                            for tok in (
+                                "TIMEOUT",
+                                "UNAVAILABLE",
+                                "503",
+                                "403",
+                                "PERMISSION_DENIED",
+                                "401",
+                                "UNAUTHENTICATED",
+                            )
+                        )
                     )
                     if is_rotatable_fail and fallback_clouds:
                         logger.warning(
@@ -2264,7 +2277,8 @@ class MomoAgentRuntime:
                             exc,
                             len(fallback_clouds),
                         )
-                        async for status_ev in _run_failover_rotation("gemini_429_failover"):
+                        reason = "gemini_auth_failover" if any(t in err_up for t in ("403", "PERMISSION_DENIED", "401", "UNAUTHENTICATED")) else "gemini_429_failover"
+                        async for status_ev in _run_failover_rotation(reason):
                             yield status_ev
                     else:
                         raise

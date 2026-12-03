@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from app.browser_agent import VisualBrowserAgent
 from app.config import Settings, get_settings
 from app.connectors import (
+    AccesstradeDatafeedsConnector,
     AccesstradeTikTokConnector,
     AgenticWebExtractor,
     BaseConnector,
@@ -183,7 +184,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
     if shopify_storefront is not None:
         fallback_connectors.append(shopify_storefront)
 
-    # Legacy Affiliate Connectors — disabled by default unless explicitly opted in
+    # Optional Affiliate & AccessTrade Connectors — enable via ENABLE_AFFILIATE_CONNECTORS=true
     if cfg.enable_affiliate_connectors:
         connectors.extend(
             [
@@ -199,10 +200,48 @@ def build_container(settings: Settings | None = None) -> AppContainer:
                 ),
                 AccesstradeTikTokConnector(
                     api_token=cfg.accesstrade_api_token,
-                    timeout_seconds=cfg.source_timeout_seconds,
+                    timeout_seconds=max(cfg.source_timeout_seconds, 6.0),
+                    pub_id=cfg.accesstrade_pub_id,
+                    tiktok_campaign_id=cfg.accesstrade_tiktok_campaign_id,
+                ),
+                AccesstradeDatafeedsConnector(
+                    api_token=cfg.accesstrade_api_token,
+                    timeout_seconds=max(cfg.source_timeout_seconds, 6.0),
                 ),
             ]
         )
+
+    affiliate_rewriter = None
+    if cfg.enable_affiliate_connectors and cfg.accesstrade_pub_id.strip():
+        from app.connectors.affiliate import build_accesstrade_deeplink, parse_accesstrade_domain_campaigns
+        from app.schemas.product import ProductSource
+
+        pub_id = cfg.accesstrade_pub_id.strip()
+        campaign_ids = {
+            src: cid.strip()
+            for src, cid in (
+                (ProductSource.TIKTOK_SHOP, cfg.accesstrade_tiktok_campaign_id),
+                (ProductSource.TIKI, cfg.accesstrade_tiki_campaign_id),
+                (ProductSource.SHOPEE, cfg.accesstrade_shopee_campaign_id),
+                (ProductSource.LAZADA, cfg.accesstrade_lazada_campaign_id),
+            )
+            if cid and cid.strip()
+        }
+        domain_campaigns = parse_accesstrade_domain_campaigns(cfg.accesstrade_domain_campaigns)
+
+        def _rewrite_affiliate(product):
+            if product.affiliate_url:
+                return product
+            deep = build_accesstrade_deeplink(
+                product.url,
+                product.source,
+                pub_id,
+                campaign_ids=campaign_ids,
+                domain_campaigns=domain_campaigns,
+            )
+            return product.model_copy(update={"affiliate_url": deep}) if deep else product
+
+        affiliate_rewriter = _rewrite_affiliate
 
     intent_parser = IntentParser(llm=llm, find_brand=repo.find_brand)
     search_engine = ParallelSearchEngine(
@@ -212,6 +251,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
         cache_ttl_seconds=cfg.search_cache_ttl_seconds,
         fallback_connectors=fallback_connectors,
         api_budget=api_budget,
+        affiliate_rewriter=affiliate_rewriter,
     )
     ranking_engine = RankingEngine()
     outfit_tools = OutfitToolsService(search_engine=search_engine, ranking_engine=ranking_engine)

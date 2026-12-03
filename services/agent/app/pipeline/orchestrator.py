@@ -12,7 +12,7 @@ from typing import Any
 from app.connectors.normalizers import infer_gender, normalize_color, normalize_product_images
 from app.pipeline.agent_runtime import MomoAgentRuntime, classify_turn_mode, is_previous_products_followup
 from app.pipeline.cross_platform_eval import evaluate_cross_platform_offers
-from app.pipeline.image_search import PhotoGarment, identify_photo
+from app.pipeline.image_search import InvalidPhoto, PhotoGarment, PhotoGarments, identify_photo
 from app.pipeline.intent_parser import IntentParser, apply_profile_defaults
 from app.pipeline.outfit_tools import OutfitToolsService, complementary_slots_for
 from app.pipeline.parallel_search import ParallelSearchEngine, ParallelSearchResult
@@ -243,6 +243,70 @@ class AgentOrchestrator:
         # product facts deterministically from those same cards to prevent summary/card drift.
         return await self._rag.summarize(intent, cards, relaxed, failed_sources)
 
+    async def _search_photo_garment(
+        self, item: PhotoGarment, intent: ParsedIntent, session_key: str
+    ) -> tuple[list[ProductCard], list[str]]:
+        cards: dict[str, ProductCard] = {}
+        visual_scores: dict[str, float] = {}
+        failed_sources: set[str] = set()
+        attempted: set[str] = set()
+        category = None if item.garmentCategory == "cardigan" else item.category
+        # Keep general ranking gates for catalog safety, prices, sources and brand.
+        # The photo-specific matcher above them enforces details independently of the query tier.
+        rank_intent = intent.model_copy(
+            update={"raw_query": item.keyword, "keywords_vi": [item.keyword], "category": category}
+        )
+        for tier, query in enumerate(item.search_queries()):
+            if tier == 1 and (len(dedupe_ranked_cards(list(cards.values()))) >= 4 or query in attempted):
+                continue
+            if tier == 2 and cards:
+                break
+            attempted.add(query)
+            # Keep searchable terms in keywords_vi too: live connectors prefer it over raw_query.
+            search_intent = rank_intent.model_copy(
+                update={"raw_query": query, "keywords_vi": [query], "gender": intent.gender if tier == 0 else None}
+            )
+            try:
+                result = await self._search.search(
+                    search_intent,
+                    all_sources=tier == 2,
+                    session_key=session_key,
+                    connector_timeout_cap_seconds=5.0 if tier == 2 else 3.0,
+                )
+            except Exception as exc:
+                logger.error("Photo product search failed (tier %d, %s): %s", tier + 1, item.garmentCategory, type(exc).__name__)
+                failed_sources.add("photo_product_search")
+                continue
+
+            failed_sources.update(result.failed_sources)
+            scores = {
+                product.id: score
+                for product in result.products
+                if (score := item.product_match(product)) is not None
+            }
+            ranked = self._ranking.rank(
+                [product for product in result.products if product.id in scores],
+                rank_intent,
+                relevance_threshold=0.10,
+            )
+            real_cards = [card for card in ranked if any("placehold.co" not in url for url in card.images)]
+            if self._repo.name == "supabase":
+                ranked = real_cards
+            for card in ranked:
+                score = card.final_score + scores[card.id] / 10
+                if score > visual_scores.get(card.id, -1):
+                    cards[card.id] = card
+                    visual_scores[card.id] = score
+            logger.info(
+                "Photo search tier %d (%s): %d candidates, %d valid, failed sources=%s",
+                tier + 1, item.garmentCategory, len(result.products), len(ranked), result.failed_sources,
+            )
+
+        ranked = sorted(cards.values(), key=lambda card: visual_scores[card.id], reverse=True)
+        if any(any("placehold.co" not in url for url in card.images) for card in ranked):
+            ranked = [card for card in ranked if not card.images or any("placehold.co" not in url for url in card.images)]
+        return dedupe_ranked_cards(ranked), sorted(failed_sources)
+
     async def _stream_photo_search(
         self, req: ChatStreamRequest, trace_id: str, started: float
     ) -> AsyncGenerator[str, None]:
@@ -250,7 +314,8 @@ class AgentOrchestrator:
         yield format_sse("status", {"step": "analyzing_image"})
         try:
             photo, usage = await identify_photo(self._llm, req.image_data or "", req.message, req.locale)
-        except ValueError:
+        except InvalidPhoto as exc:
+            logger.info("Invalid photo in trace %s: %s", trace_id, exc)
             yield format_sse(
                 "error",
                 {
@@ -262,17 +327,24 @@ class AgentOrchestrator:
                 },
             )
             return
-        except Exception:
+        except Exception as exc:
+            logger.warning("Photo analysis failed via %s (%s)", self._llm.name, type(exc).__name__)
             photo, usage = None, TokenUsage()
+
+        text_fallback = photo is None
+        if text_fallback:
+            logger.warning("No valid photo analysis returned by %s for trace %s", self._llm.name, trace_id)
+            if hint := PhotoGarment.from_hint(req.message, req.locale):
+                photo = PhotoGarments(items=[hint])
 
         if photo is None:
             yield format_sse(
                 "error",
                 {
                     "code": "IMAGE_SEARCH_UNAVAILABLE",
-                    "message": "I couldn't analyze the photo right now. Try again in a moment."
+                    "message": "I couldn't analyze the photo. Try again or give the item's type and color so I can search by description."
                     if en
-                    else "Tạm thời chưa phân tích được ảnh. Bạn thử lại sau ít phút nhé.",
+                    else "Chưa phân tích được ảnh. Bạn thử lại hoặc nhập loại và màu của món đồ để tìm theo mô tả nhé.",
                     "retryable": True,
                 },
             )
@@ -285,17 +357,25 @@ class AgentOrchestrator:
             min_prices = [p for p in (req.price_min, filters.price_min) if p is not None]
             max_prices = [p for p in (req.price_max, filters.price_max) if p is not None]
 
+            session_key = ApiBudgetGovernor.session_key(req.conversation_id, req.user_id)
+
             async def find(item: PhotoGarment):
                 brand = filters.brand
                 if not brand and (visible_brand := item.visible_brand()):
                     detected = self._intent_parser.parse_deterministic(visible_brand, req.locale)
-                    brand = await self._intent_parser.resolve_brand(visible_brand, detected) or visible_brand
+                    try:
+                        brand = await asyncio.wait_for(
+                            self._intent_parser.resolve_brand(visible_brand, detected), timeout=2
+                        ) or visible_brand
+                    except Exception as exc:
+                        logger.info("Photo brand lookup failed (%s)", type(exc).__name__)
+                        brand = visible_brand
                 intent = ParsedIntent(
                     raw_query=item.keyword,
                     locale=req.locale,
                     category=item.category,
                     keywords_vi=[item.keyword],
-                    color=normalize_color(item.color),
+                    color=normalize_color(item.primaryColor),
                     gender=filters.gender,
                     brand=brand,
                     price_min=max(min_prices, default=None),
@@ -303,17 +383,15 @@ class AgentOrchestrator:
                     chips=[*filters.chips, *req.chips],
                     include_sources=req.sources or filters.include_sources,
                     exclude_sources=filters.exclude_sources,
+                    exclude_colors=filters.exclude_colors,
                 )
                 intent = apply_profile_defaults(intent, req.profile)
-                products, relaxed, failed = await self._execute_search_with_relaxation(intent, group_by_product=False)
-                result = (item.matching_products(products), relaxed, failed)
+                result = await self._search_photo_garment(item, intent, session_key)
                 if not brand or result[0]:
                     return intent, result, None
                 fallback_intent = intent.model_copy(update={"brand": None})
-                alternatives, relaxed, failed = await self._execute_search_with_relaxation(
-                    fallback_intent, group_by_product=False
-                )
-                return fallback_intent, (item.matching_products(alternatives), relaxed, [*result[2], *failed]), brand
+                alternatives, failed = await self._search_photo_garment(item, fallback_intent, session_key)
+                return fallback_intent, (alternatives, [*result[1], *failed]), brand
 
             found = await asyncio.gather(*(find(item) for item in photo.items))
             if len(found) == 1:
@@ -331,12 +409,8 @@ class AgentOrchestrator:
                     {
                         "items": [c.model_dump(mode="json") for c in cards.values()],
                         "total": len(cards),
-                        "relaxed_constraints": list(
-                            dict.fromkeys(entry for _, (_, relaxed, _), _ in found for entry in relaxed)
-                        ),
-                        "failed_sources": list(
-                            dict.fromkeys(entry for _, (_, _, failed), _ in found for entry in failed)
-                        ),
+                        "relaxed_constraints": [],
+                        "failed_sources": list(dict.fromkeys(entry for _, (_, failed), _ in found for entry in failed)),
                     },
                 )
             labels = ", ".join(item.label for item in photo.items)
@@ -351,6 +425,20 @@ class AgentOrchestrator:
                     else "Chưa tìm được sản phẩm tương tự với tiêu chí của bạn."
                 )
             )
+            if text_fallback:
+                summary = (
+                    f"I couldn't analyze the photo. I searched for {labels} using your message."
+                    if en
+                    else f"Mình chưa phân tích được ảnh. Mình tìm {labels} theo mô tả bạn nhập."
+                )
+                if not cards:
+                    summary += " No suitable products were found." if en else " Chưa tìm được sản phẩm phù hợp."
+            elif not cards:
+                summary += (
+                    " Try a clearer crop or add the garment name in your message."
+                    if en
+                    else " Bạn thử cắt ảnh rõ món đồ hoặc thêm tên món đồ vào tin nhắn nhé."
+                )
             missing_brands = ", ".join(dict.fromkeys(brand for _, _, brand in found if brand))
             if missing_brands:
                 summary += (
@@ -368,7 +456,7 @@ class AgentOrchestrator:
             )
         latency_ms = int((time.perf_counter() - started) * 1000)
         photo_failed_sources = (
-            list(dict.fromkeys(entry for _, (_, _, failed), _ in found for entry in failed)) if photo.items else []
+            list(dict.fromkeys(entry for _, (_, failed), _ in found for entry in failed)) if photo.items else []
         )
         photo_telemetry = {
             "trace_id": trace_id,
@@ -378,7 +466,7 @@ class AgentOrchestrator:
             "routing_decision": "photo_search",
             "llm_provider": self._llm.name,
             "gemini_model": None,
-            "fallback_reason": None,
+            "fallback_reason": "photo_analysis_unavailable" if text_fallback else None,
             "latency_ms": latency_ms,
             "result_count": len(cards),
             "failed_sources": photo_failed_sources,

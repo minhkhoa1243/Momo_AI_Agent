@@ -1,4 +1,5 @@
 from app.connectors.affiliate import (
+    AccesstradeDatafeedsConnector,
     AccesstradeTikTokConnector,
     ApifyManagedConnector,
     LazadaAffiliateConnector,
@@ -23,6 +24,7 @@ from app.connectors.yody import YodyPublicConnector
 __all__ = [
     "DEFAULT_VN_LOCAL_BRANDS",
     "DEFAULT_VN_WOOCOMMERCE_STORES",
+    "AccesstradeDatafeedsConnector",
     "AccesstradeTikTokConnector",
     "AgenticWebExtractor",
     "ApifyManagedConnector",
