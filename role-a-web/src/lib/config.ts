@@ -53,7 +53,7 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     guestDailySearches: int(env.GUEST_DAILY_SEARCHES, 10),
     guestDailyOutfits: int(env.GUEST_DAILY_OUTFITS, 1),
     userHourlyRequests: int(env.USER_HOURLY_REQUESTS, 60),
-    quotaDisabled: env.QUOTA_DISABLED === "true",
+    quotaDisabled: env.QUOTA_DISABLED !== "false",
     debugTrace: env.DEBUG_TRACE !== "false",
   };
 }

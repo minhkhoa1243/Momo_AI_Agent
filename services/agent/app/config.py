@@ -154,11 +154,11 @@ class Settings(BaseSettings):
     enable_agent_runtime: bool = True
     agent_max_steps: int = 4
     agent_timeout_seconds: float = 22.0
-    # Session & Global API Budget Governor (live_first -> automatic switch to db_connectors when high)
-    api_budget_session_live_limit: int = 4
-    api_budget_session_total_limit: int = 16
+    # Session & Global API Budget Governor (high defaults so normal usage never hits artificial caps)
+    api_budget_session_live_limit: int = 1000
+    api_budget_session_total_limit: int = 5000
     api_budget_session_window_seconds: int = 300
-    api_budget_global_rpm_limit: int = 10
+    api_budget_global_rpm_limit: int = 600
     api_budget_429_cooldown_seconds: int = 90
     connector_block_cooldown_seconds: int = 300
     enable_live_shopify: bool | None = None

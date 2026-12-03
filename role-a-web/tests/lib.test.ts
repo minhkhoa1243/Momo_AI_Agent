@@ -17,24 +17,31 @@ describe("chip tiêu chí", () => {
 });
 
 describe("quota (A3)", () => {
-  it("khách: 10 lượt tìm/ngày, lượt 11 bị chặn; user không bị giới hạn khách", async () => {
+  it("mặc định không giới hạn lượt dùng", async () => {
     const store = new MemoryQuota();
-    const guest = { kind: "guest" as const, id: "g1" };
-    for (let i = 0; i < 10; i++) expect((await checkQuota(guest, "1.1.1.1", "search", store)).ok).toBe(true);
-    const blocked = await checkQuota(guest, "1.1.1.1", "search", store);
-    expect(blocked).toMatchObject({ ok: false, scope: "guest" });
-    expect((await checkQuota({ kind: "user", id: "u" }, "1.1.1.1", "search", store)).ok).toBe(true);
+    const guest = { kind: "guest" as const, id: "g-unlimited" };
+    for (let i = 0; i < 15; i++) expect((await checkQuota(guest, "1.1.1.1", "search", store)).ok).toBe(true);
+    expect((await checkQuota(guest, "1.1.1.1", "outfit", store)).ok).toBe(true);
   });
 
-  it("khách: 1 lượt render outfit/ngày; xóa cookie (id mới) vẫn bị chặn theo IP sau 3 lần", async () => {
+  it("khi bật enforce: khách 10 lượt tìm/ngày, lượt 11 bị chặn; user không bị giới hạn khách", async () => {
     const store = new MemoryQuota();
-    for (let i = 0; i < 3; i++) expect((await checkQuota({ kind: "guest", id: `g${i}` }, "9.9.9.9", "outfit", store)).ok).toBe(true);
-    expect((await checkQuota({ kind: "guest", id: "g-new" }, "9.9.9.9", "outfit", store)).ok).toBe(false);
+    const guest = { kind: "guest" as const, id: "g1" };
+    for (let i = 0; i < 10; i++) expect((await checkQuota(guest, "1.1.1.1", "search", store, { enforce: true })).ok).toBe(true);
+    const blocked = await checkQuota(guest, "1.1.1.1", "search", store, { enforce: true });
+    expect(blocked).toMatchObject({ ok: false, scope: "guest" });
+    expect((await checkQuota({ kind: "user", id: "u" }, "1.1.1.1", "search", store, { enforce: true })).ok).toBe(true);
+  });
+
+  it("khi bật enforce: khách 1 lượt render outfit/ngày; xóa cookie vẫn bị chặn theo IP sau 3 lần", async () => {
+    const store = new MemoryQuota();
+    for (let i = 0; i < 3; i++) expect((await checkQuota({ kind: "guest", id: `g${i}` }, "9.9.9.9", "outfit", store, { enforce: true })).ok).toBe(true);
+    expect((await checkQuota({ kind: "guest", id: "g-new" }, "9.9.9.9", "outfit", store, { enforce: true })).ok).toBe(false);
   });
 
   it("Redis lỗi → cho qua (fail-open) để không sập demo", async () => {
     const broken: QuotaStore = { name: "broken", consume: async () => Promise.reject(new Error("redis down")) };
-    expect((await checkQuota({ kind: "guest", id: "g" }, "ip", "search", broken)).ok).toBe(true);
+    expect((await checkQuota({ kind: "guest", id: "g" }, "ip", "search", broken, { enforce: true })).ok).toBe(true);
   });
 
   it("cửa sổ thời gian hết → đếm lại", async () => {
@@ -118,12 +125,11 @@ describe("cấu hình", () => {
     expect(text).not.toContain("service-secret");
     expect(text).toContain("https://agent.example");
   });
-  it("QUOTA_DISABLED chỉ bật khi đúng 'true' (mặc định vẫn giới hạn)", () => {
-    expect(readConfig({}).quotaDisabled).toBe(false);
-    expect(readConfig({ QUOTA_DISABLED: "1" }).quotaDisabled).toBe(false);
-    const c = readConfig({ QUOTA_DISABLED: "true" });
-    expect(c.quotaDisabled).toBe(true);
-    expect(describeConfig(c).guest_limits).toContain("KHÔNG GIỚI HẠN");
+  it("mặc định tắt giới hạn lượt dùng (chỉ bật lại khi QUOTA_DISABLED='false')", () => {
+    const def = readConfig({});
+    expect(def.quotaDisabled).toBe(true);
+    expect(describeConfig(def).guest_limits).toContain("KHÔNG GIỚI HẠN");
+    expect(readConfig({ QUOTA_DISABLED: "false" }).quotaDisabled).toBe(false);
   });
 });
 

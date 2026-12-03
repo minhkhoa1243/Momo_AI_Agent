@@ -301,8 +301,8 @@ class MarketplacePublicSearchConnector(BaseConnector):
                 if should_retry_aq_in_ai_studio(key, exc):
                     try:
                         ai_client = build_gemini_client(key, vertexai=False)
-                        self._gemini_clients_by_key[key] = ai_client
                         resp = self._gemini_generate_on_client(ai_client, prompt, config)
+                        self._gemini_clients_by_key[key] = ai_client
                         self._gemini_pool.mark_success(key)
                         return resp
                     except Exception as retry_exc:
@@ -351,7 +351,7 @@ class MarketplacePublicSearchConnector(BaseConnector):
         for key in candidates:
             headers = {"X-API-KEY": key, "Content-Type": "application/json"}
             try:
-                async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 6.0)) as client:
+                async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 8.0)) as client:
                     # Prefer Serper /shopping (returns live Shopee/TikTok Shop prices, ratings, review counts & images!)
                     shop_resp = await client.post(
                         SerperShoppingConnector.ENDPOINT, json=shop_payload, headers=headers

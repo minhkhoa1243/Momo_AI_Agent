@@ -98,14 +98,14 @@ class SerperShoppingConnector(BaseConnector):
     def __init__(
         self,
         api_key: str = "",
-        timeout_seconds: float = 4.5,
+        timeout_seconds: float = 8.0,
         *,
         key_pool: ApiKeyPool | None = None,
         extractor: AgenticWebExtractor | None = None,
     ):
         self._key_pool = key_pool if key_pool is not None else ApiKeyPool("serper", [api_key])
         self.timeout_seconds = timeout_seconds
-        self._http_timeout = min(4.5, timeout_seconds)
+        self._http_timeout = min(8.0, timeout_seconds)
         self._extractor = extractor
         self._coolmate_collection: tuple[float, list[dict[str, Any]]] | None = None
         self._coolmate_collection_lock = asyncio.Lock()

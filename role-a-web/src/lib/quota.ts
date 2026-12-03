@@ -84,9 +84,12 @@ export async function checkQuota(
   ip: string,
   kind: QuotaKind,
   store: QuotaStore = getQuotaStore(),
+  options?: { enforce?: boolean },
 ): Promise<QuotaResult & { scope: "guest" | "user" }> {
   const c = getConfig();
-  if (c.quotaDisabled) return { ok: true, remaining: -1, limit: -1, resetAt: 0, scope: viewer.kind };
+  if (options?.enforce !== true && c.quotaDisabled) {
+    return { ok: true, remaining: -1, limit: -1, resetAt: 0, scope: viewer.kind };
+  }
   try {
     if (viewer.kind === "user") {
       const r = await store.consume(`user:${viewer.id}`, c.userHourlyRequests, HOUR);
